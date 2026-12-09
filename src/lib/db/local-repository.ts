@@ -1,0 +1,369 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  DEFAULT_DASHBOARD_WIDGETS,
+  type ArcExportSnapshot,
+  type ArcRepository,
+  type ListOptions,
+  type TableMap,
+  type UserTableName,
+} from '@/lib/db/repository';
+import type { Profile } from '@/lib/types';
+
+const DATA_DIR = process.env.ARC_DATA_DIR || path.join(process.cwd(), '.arc-data');
+const STORE_FILE = path.join(DATA_DIR, 'arc-store.json');
+
+const ALL_USER_TABLES: UserTableName[] = [
+  'goals',
+  'milestones',
+  'projects',
+  'project_documents',
+  'tasks',
+  'task_subtasks',
+  'exams',
+  'subjects',
+  'chapters',
+  'topics',
+  'study_sessions',
+  'revisions',
+  'practice_questions',
+  'mistakes',
+  'mock_tests',
+  'mock_test_results',
+  'notes',
+  'flashcards',
+  'contacts',
+  'interactions',
+  'content_items',
+  'habits',
+  'habit_logs',
+  'journal_entries',
+  'transactions',
+  'finance_budgets',
+  'savings_goals',
+  'quotes',
+  'ai_conversations',
+  'ai_messages',
+  'ai_memories',
+  'notifications',
+];
+
+interface LocalStoreData {
+  profiles: Profile[];
+  tables: {
+    [K in UserTableName]: TableMap[K][];
+  };
+}
+
+function createEmptyStore(): LocalStoreData {
+  const tables = {} as LocalStoreData['tables'];
+  for (const tbl of ALL_USER_TABLES) {
+    tables[tbl] = [];
+  }
+  return { profiles: [], tables };
+}
+
+let writeQueue: Promise<void> = Promise.resolve();
+
+async function readStore(storeFile = STORE_FILE): Promise<LocalStoreData> {
+  try {
+    const raw = await fs.readFile(/*turbopackIgnore: true*/ storeFile, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<LocalStoreData>;
+    const empty = createEmptyStore();
+    return {
+      profiles: Array.isArray(parsed.profiles) ? parsed.profiles : [],
+      tables: { ...empty.tables, ...(parsed.tables || {}) },
+    };
+  } catch {
+    return createEmptyStore();
+  }
+}
+
+async function writeStore(store: LocalStoreData, storeFile = STORE_FILE): Promise<void> {
+  await fs.mkdir(/*turbopackIgnore: true*/ path.dirname(storeFile), { recursive: true });
+  const payload = JSON.stringify(store, null, 2);
+  const tmpFile = `${storeFile}.tmp`;
+  try {
+    await fs.writeFile(/*turbopackIgnore: true*/ tmpFile, payload, 'utf8');
+    await fs.rename(/*turbopackIgnore: true*/ tmpFile, /*turbopackIgnore: true*/ storeFile);
+  } catch {
+    // Fallback for Windows/OneDrive transient file lock on atomic rename
+    await fs.writeFile(/*turbopackIgnore: true*/ storeFile, payload, 'utf8');
+    await fs.unlink(/*turbopackIgnore: true*/ tmpFile).catch(() => {});
+  }
+}
+
+function withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = writeQueue.then(fn, fn);
+  writeQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+export class LocalRepository implements ArcRepository {
+  private readonly storeFile: string;
+
+  constructor(storeFile = STORE_FILE) {
+    this.storeFile = storeFile;
+  }
+
+  async getOrCreateProfile(userId: string, email: string): Promise<Profile> {
+    return withWriteLock(async () => {
+      const store = await readStore(this.storeFile);
+      const existing = store.profiles.find((p) => p.id === userId);
+      if (existing) return existing;
+
+      const now = new Date().toISOString();
+      const profile: Profile = {
+        id: userId,
+        email,
+        display_name: 'Commander',
+        avatar_url: null,
+        tagline: 'Your Personal Command System.',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        theme: 'system',
+        default_focus_minutes: 25,
+        daily_study_goal_minutes: 360,
+        notifications_enabled: true,
+        dashboard_widgets: DEFAULT_DASHBOARD_WIDGETS,
+        ai_provider: 'groq',
+        ai_model: process.env.ARC_AI_MODEL?.trim() || 'llama-3.3-70b-versatile',
+        ai_allowed_categories: ['tasks', 'projects', 'goals', 'study', 'notes', 'quotes'],
+        created_at: now,
+        updated_at: now,
+      };
+      store.profiles.push(profile);
+      await writeStore(store, this.storeFile);
+      return profile;
+    });
+  }
+
+  async updateProfile(userId: string, patch: Partial<Profile>): Promise<Profile> {
+    return withWriteLock(async () => {
+      const store = await readStore(this.storeFile);
+      const idx = store.profiles.findIndex((p) => p.id === userId);
+      const now = new Date().toISOString();
+      if (idx === -1) {
+        const created: Profile = {
+          id: userId,
+          email: patch.email || 'commander@arc.local',
+          display_name: patch.display_name || 'Commander',
+          avatar_url: patch.avatar_url ?? null,
+          tagline: patch.tagline || 'Your Personal Command System.',
+          timezone: patch.timezone || 'Asia/Kolkata',
+          currency: patch.currency || 'INR',
+          theme: patch.theme || 'system',
+          default_focus_minutes: patch.default_focus_minutes ?? 25,
+          daily_study_goal_minutes: patch.daily_study_goal_minutes ?? 360,
+          notifications_enabled: patch.notifications_enabled ?? true,
+          dashboard_widgets: patch.dashboard_widgets || DEFAULT_DASHBOARD_WIDGETS,
+          ai_provider: patch.ai_provider || 'groq',
+          ai_model: patch.ai_model || 'llama-3.3-70b-versatile',
+          ai_allowed_categories: patch.ai_allowed_categories || [
+            'tasks',
+            'projects',
+            'goals',
+            'study',
+            'notes',
+            'quotes',
+          ],
+          created_at: now,
+          updated_at: now,
+        };
+        store.profiles.push(created);
+        await writeStore(store, this.storeFile);
+        return created;
+      }
+
+      const updated: Profile = {
+        ...store.profiles[idx],
+        ...patch,
+        id: userId,
+        updated_at: now,
+      };
+      store.profiles[idx] = updated;
+      await writeStore(store, this.storeFile);
+      return updated;
+    });
+  }
+
+  async list<K extends UserTableName>(
+    table: K,
+    userId: string,
+    options?: ListOptions
+  ): Promise<TableMap[K][]> {
+    const store = await readStore(this.storeFile);
+    let rows = (store.tables[table] as Array<TableMap[K] & { user_id: string }>).filter(
+      (row) => row.user_id === userId
+    );
+
+    if (options?.eq) {
+      for (const [key, val] of Object.entries(options.eq)) {
+        rows = rows.filter((row) => (row as unknown as Record<string, unknown>)[key] === val);
+      }
+    }
+
+    if (options?.orderBy) {
+      const field = options.orderBy;
+      const dir = options.ascending ? 1 : -1;
+      rows = [...rows].sort((a, b) => {
+        const av = (a as unknown as Record<string, unknown>)[field];
+        const bv = (b as unknown as Record<string, unknown>)[field];
+        if (av === bv) return 0;
+        if (av === null || av === undefined) return 1;
+        if (bv === null || bv === undefined) return -1;
+        return String(av).localeCompare(String(bv)) * dir;
+      });
+    }
+
+    return rows;
+  }
+
+  async getById<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string
+  ): Promise<TableMap[K] | null> {
+    const store = await readStore(this.storeFile);
+    const row = (store.tables[table] as Array<TableMap[K] & { id: string; user_id: string }>).find(
+      (r) => r.id === id && r.user_id === userId
+    );
+    return row || null;
+  }
+
+  async insert<K extends UserTableName>(
+    table: K,
+    userId: string,
+    record: Partial<TableMap[K]>
+  ): Promise<TableMap[K]> {
+    const [created] = await this.insertMany(table, userId, [record]);
+    return created;
+  }
+
+  async insertMany<K extends UserTableName>(
+    table: K,
+    userId: string,
+    records: Partial<TableMap[K]>[]
+  ): Promise<TableMap[K][]> {
+    return withWriteLock(async () => {
+      const store = await readStore(this.storeFile);
+      const now = new Date().toISOString();
+      const createdRows: TableMap[K][] = records.map((record) => {
+        const row = {
+          ...record,
+          id: (record as { id?: string }).id || crypto.randomUUID(),
+          user_id: userId,
+          created_at: (record as { created_at?: string }).created_at || now,
+          updated_at: now,
+        } as unknown as TableMap[K];
+        return row;
+      });
+
+      (store.tables[table] as TableMap[K][]).push(...createdRows);
+      await writeStore(store, this.storeFile);
+      return createdRows;
+    });
+  }
+
+  async update<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string,
+    patch: Partial<TableMap[K]>
+  ): Promise<TableMap[K] | null> {
+    return withWriteLock(async () => {
+      const store = await readStore(this.storeFile);
+      const rows = store.tables[table] as Array<TableMap[K] & { id: string; user_id: string }>;
+      const idx = rows.findIndex((r) => r.id === id && r.user_id === userId);
+      if (idx === -1) return null;
+
+      const updated = {
+        ...rows[idx],
+        ...patch,
+        id,
+        user_id: userId,
+        updated_at: new Date().toISOString(),
+      } as TableMap[K] & { id: string; user_id: string };
+      rows[idx] = updated;
+      await writeStore(store, this.storeFile);
+      return updated;
+    });
+  }
+
+  async remove<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string
+  ): Promise<boolean> {
+    return withWriteLock(async () => {
+      const store = await readStore(this.storeFile);
+      const rows = store.tables[table] as Array<TableMap[K] & { id: string; user_id: string }>;
+      const before = rows.length;
+      const filtered = rows.filter((r) => !(r.id === id && r.user_id === userId));
+      if (filtered.length === before) return false;
+      (store.tables[table] as unknown[]) = filtered;
+
+      // Mirror ON DELETE CASCADE relationships from SQL migration
+      if (table === 'tasks') {
+        store.tables.task_subtasks = store.tables.task_subtasks.filter(
+          (s) => !(s.task_id === id && s.user_id === userId)
+        );
+      } else if (table === 'projects') {
+        store.tables.milestones = store.tables.milestones.filter(
+          (m) => !(m.project_id === id && m.user_id === userId)
+        );
+        store.tables.project_documents = store.tables.project_documents.filter(
+          (d) => !(d.project_id === id && d.user_id === userId)
+        );
+      } else if (table === 'subjects') {
+        store.tables.chapters = store.tables.chapters.filter(
+          (c) => !(c.subject_id === id && c.user_id === userId)
+        );
+        store.tables.topics = store.tables.topics.filter(
+          (t) => !(t.subject_id === id && t.user_id === userId)
+        );
+      } else if (table === 'chapters') {
+        store.tables.topics = store.tables.topics.filter(
+          (t) => !(t.chapter_id === id && t.user_id === userId)
+        );
+      } else if (table === 'mock_tests') {
+        store.tables.mock_test_results = store.tables.mock_test_results.filter(
+          (r) => !(r.mock_test_id === id && r.user_id === userId)
+        );
+      } else if (table === 'contacts') {
+        store.tables.interactions = store.tables.interactions.filter(
+          (i) => !(i.contact_id === id && i.user_id === userId)
+        );
+      } else if (table === 'habits') {
+        store.tables.habit_logs = store.tables.habit_logs.filter(
+          (l) => !(l.habit_id === id && l.user_id === userId)
+        );
+      } else if (table === 'ai_conversations') {
+        store.tables.ai_messages = store.tables.ai_messages.filter(
+          (m) => !(m.conversation_id === id && m.user_id === userId)
+        );
+      }
+
+      await writeStore(store, this.storeFile);
+      return true;
+    });
+  }
+
+  async exportAll(userId: string, email: string): Promise<ArcExportSnapshot> {
+    const profile = await this.getOrCreateProfile(userId, email);
+    const tables = {} as ArcExportSnapshot['tables'];
+    for (const tbl of ALL_USER_TABLES) {
+      (tables as Record<string, unknown[]>)[tbl] = await this.list(tbl, userId);
+    }
+    return {
+      version: 1,
+      exported_at: new Date().toISOString(),
+      profile,
+      tables,
+    };
+  }
+}

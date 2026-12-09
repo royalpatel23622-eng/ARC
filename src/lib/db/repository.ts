@@ -1,0 +1,137 @@
+import type {
+  AiConversation,
+  AiMemory,
+  AiMessage,
+  Chapter,
+  Contact,
+  ContentItem,
+  DashboardWidgetConfig,
+  Exam,
+  FinanceBudget,
+  Flashcard,
+  Goal,
+  Habit,
+  HabitLog,
+  Interaction,
+  JournalEntry,
+  Milestone,
+  Mistake,
+  MockTest,
+  MockTestResult,
+  Note,
+  NotificationItem,
+  PracticeQuestion,
+  Profile,
+  Project,
+  ProjectDocument,
+  Quote,
+  Revision,
+  SavingsGoal,
+  StudySession,
+  Subject,
+  Task,
+  TaskSubtask,
+  Topic,
+  Transaction,
+} from '@/lib/types';
+
+export type TableMap = {
+  profiles: Profile;
+  goals: Goal;
+  milestones: Milestone;
+  projects: Project;
+  project_documents: ProjectDocument;
+  tasks: Task;
+  task_subtasks: TaskSubtask;
+  exams: Exam;
+  subjects: Subject;
+  chapters: Chapter;
+  topics: Topic;
+  study_sessions: StudySession;
+  revisions: Revision;
+  practice_questions: PracticeQuestion;
+  mistakes: Mistake;
+  mock_tests: MockTest;
+  mock_test_results: MockTestResult;
+  notes: Note;
+  flashcards: Flashcard;
+  contacts: Contact;
+  interactions: Interaction;
+  content_items: ContentItem;
+  habits: Habit;
+  habit_logs: HabitLog;
+  journal_entries: JournalEntry;
+  transactions: Transaction;
+  finance_budgets: FinanceBudget;
+  savings_goals: SavingsGoal;
+  quotes: Quote;
+  ai_conversations: AiConversation;
+  ai_messages: AiMessage;
+  ai_memories: AiMemory;
+  notifications: NotificationItem;
+};
+
+export type UserTableName = Exclude<keyof TableMap, 'profiles'>;
+
+export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
+  { id: 'priorities', label: 'Top 3 Priorities', visible: true, order: 0 },
+  { id: 'study', label: 'Study Target & Actual', visible: true, order: 1 },
+  { id: 'tasks', label: 'Today Tasks', visible: true, order: 2 },
+  { id: 'deadlines', label: 'Upcoming Deadlines', visible: true, order: 3 },
+  { id: 'projects', label: 'Current Projects', visible: true, order: 4 },
+  { id: 'network', label: 'Follow-ups & Network', visible: true, order: 5 },
+  { id: 'notes', label: 'Recent Notes', visible: true, order: 6 },
+  { id: 'quote', label: 'Daily Quote', visible: true, order: 7 },
+];
+
+export interface ListOptions {
+  orderBy?: string;
+  ascending?: boolean;
+  eq?: Record<string, string | number | boolean | null>;
+}
+
+export interface ArcExportSnapshot {
+  version: number;
+  exported_at: string;
+  profile: Profile;
+  tables: {
+    [K in UserTableName]: TableMap[K][];
+  };
+}
+
+export interface ArcRepository {
+  getOrCreateProfile(userId: string, email: string): Promise<Profile>;
+  updateProfile(userId: string, patch: Partial<Profile>): Promise<Profile>;
+  list<K extends UserTableName>(
+    table: K,
+    userId: string,
+    options?: ListOptions
+  ): Promise<TableMap[K][]>;
+  getById<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string
+  ): Promise<TableMap[K] | null>;
+  insert<K extends UserTableName>(
+    table: K,
+    userId: string,
+    record: Partial<TableMap[K]>
+  ): Promise<TableMap[K]>;
+  insertMany<K extends UserTableName>(
+    table: K,
+    userId: string,
+    records: Partial<TableMap[K]>[]
+  ): Promise<TableMap[K][]>;
+  update<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string,
+    patch: Partial<TableMap[K]>
+  ): Promise<TableMap[K] | null>;
+  remove<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string
+  ): Promise<boolean>;
+  exportAll(userId: string, email: string): Promise<ArcExportSnapshot>;
+}

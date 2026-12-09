@@ -1,0 +1,219 @@
+import { createSupabaseServerClient } from '@/lib/supabase/server';
+import {
+  DEFAULT_DASHBOARD_WIDGETS,
+  type ArcExportSnapshot,
+  type ArcRepository,
+  type ListOptions,
+  type TableMap,
+  type UserTableName,
+} from '@/lib/db/repository';
+import type { Profile } from '@/lib/types';
+
+const ALL_USER_TABLES: UserTableName[] = [
+  'goals',
+  'milestones',
+  'projects',
+  'project_documents',
+  'tasks',
+  'task_subtasks',
+  'exams',
+  'subjects',
+  'chapters',
+  'topics',
+  'study_sessions',
+  'revisions',
+  'practice_questions',
+  'mistakes',
+  'mock_tests',
+  'mock_test_results',
+  'notes',
+  'flashcards',
+  'contacts',
+  'interactions',
+  'content_items',
+  'habits',
+  'habit_logs',
+  'journal_entries',
+  'transactions',
+  'finance_budgets',
+  'savings_goals',
+  'quotes',
+  'ai_conversations',
+  'ai_messages',
+  'ai_memories',
+  'notifications',
+];
+
+export class SupabaseRepository implements ArcRepository {
+  async getOrCreateProfile(userId: string, email: string): Promise<Profile> {
+    const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    if (data) return data as Profile;
+
+    const { data: inserted, error: insertError } = await supabase
+      .from('profiles')
+      .insert({
+        id: userId,
+        email,
+        display_name: 'Commander',
+        tagline: 'Your Personal Command System.',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        theme: 'system',
+        default_focus_minutes: 25,
+        daily_study_goal_minutes: 360,
+        notifications_enabled: true,
+        dashboard_widgets: DEFAULT_DASHBOARD_WIDGETS,
+        ai_provider: 'groq',
+        ai_model: process.env.ARC_AI_MODEL?.trim() || 'llama-3.3-70b-versatile',
+        ai_allowed_categories: ['tasks', 'projects', 'goals', 'study', 'notes', 'quotes'],
+      })
+      .select('*')
+      .single();
+
+    if (insertError) throw new Error(insertError.message);
+    return inserted as Profile;
+  }
+
+  async updateProfile(userId: string, patch: Partial<Profile>): Promise<Profile> {
+    const supabase = await createSupabaseServerClient();
+    const safePatch = { ...patch };
+    delete (safePatch as { id?: string }).id;
+    const { data, error } = await supabase
+      .from('profiles')
+      .update(safePatch)
+      .eq('id', userId)
+      .select('*')
+      .single();
+
+    if (error) throw new Error(error.message);
+    return data as Profile;
+  }
+
+  async list<K extends UserTableName>(
+    table: K,
+    userId: string,
+    options?: ListOptions
+  ): Promise<TableMap[K][]> {
+    const supabase = await createSupabaseServerClient();
+    let query = supabase.from(table).select('*').eq('user_id', userId);
+
+    if (options?.eq) {
+      for (const [key, val] of Object.entries(options.eq)) {
+        if (val === null) {
+          query = query.is(key, null);
+        } else {
+          query = query.eq(key, val);
+        }
+      }
+    }
+
+    if (options?.orderBy) {
+      query = query.order(options.orderBy, { ascending: Boolean(options.ascending) });
+    }
+
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return (data || []) as TableMap[K][];
+  }
+
+  async getById<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string
+  ): Promise<TableMap[K] | null> {
+    const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase
+      .from(table)
+      .select('*')
+      .eq('user_id', userId)
+      .eq('id', id)
+      .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    return (data as TableMap[K]) || null;
+  }
+
+  async insert<K extends UserTableName>(
+    table: K,
+    userId: string,
+    record: Partial<TableMap[K]>
+  ): Promise<TableMap[K]> {
+    const supabase = await createSupabaseServerClient();
+    const payload = { ...record, user_id: userId };
+    const { data, error } = await supabase.from(table).insert(payload).select('*').single();
+    if (error) throw new Error(error.message);
+    return data as TableMap[K];
+  }
+
+  async insertMany<K extends UserTableName>(
+    table: K,
+    userId: string,
+    records: Partial<TableMap[K]>[]
+  ): Promise<TableMap[K][]> {
+    if (records.length === 0) return [];
+    const supabase = await createSupabaseServerClient();
+    const payload = records.map((r) => ({ ...r, user_id: userId }));
+    const { data, error } = await supabase.from(table).insert(payload).select('*');
+    if (error) throw new Error(error.message);
+    return (data || []) as TableMap[K][];
+  }
+
+  async update<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string,
+    patch: Partial<TableMap[K]>
+  ): Promise<TableMap[K] | null> {
+    const supabase = await createSupabaseServerClient();
+    const safePatch = { ...patch } as Record<string, unknown>;
+    delete safePatch.id;
+    delete safePatch.user_id;
+    const { data, error } = await supabase
+      .from(table)
+      .update(safePatch)
+      .eq('user_id', userId)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    return (data as TableMap[K]) || null;
+  }
+
+  async remove<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string
+  ): Promise<boolean> {
+    const supabase = await createSupabaseServerClient();
+    const { error, count } = await supabase
+      .from(table)
+      .delete({ count: 'exact' })
+      .eq('user_id', userId)
+      .eq('id', id);
+
+    if (error) throw new Error(error.message);
+    return (count ?? 0) > 0;
+  }
+
+  async exportAll(userId: string, email: string): Promise<ArcExportSnapshot> {
+    const profile = await this.getOrCreateProfile(userId, email);
+    const tables = {} as ArcExportSnapshot['tables'];
+    for (const tbl of ALL_USER_TABLES) {
+      (tables as Record<string, unknown[]>)[tbl] = await this.list(tbl, userId);
+    }
+    return {
+      version: 1,
+      exported_at: new Date().toISOString(),
+      profile,
+      tables,
+    };
+  }
+}

@@ -1,0 +1,93 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { createServerClient } from '@supabase/ssr';
+import { getAllowedEmail, isSupabaseConfigured } from '@/lib/config';
+import { LOCAL_SESSION_COOKIE } from '@/lib/auth/session';
+
+const PUBLIC_PATHS = [
+  '/login',
+  '/manifest.webmanifest',
+  '/sw.js',
+  '/favicon.ico',
+];
+
+function isPublicPath(pathname: string): boolean {
+  if (PUBLIC_PATHS.includes(pathname)) return true;
+  if (pathname.startsWith('/icons/')) return true;
+  if (pathname.startsWith('/_next/')) return true;
+  if (pathname.startsWith('/api/health')) return true;
+  if (pathname.startsWith('/api/auth/')) return true;
+  return false;
+}
+
+export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+
+  // Disable public sign-ups explicitly
+  if (pathname === '/signup' || pathname === '/register') {
+    return NextResponse.redirect(new URL('/login?notice=private-only', request.url));
+  }
+
+  if (isPublicPath(pathname)) {
+    return NextResponse.next();
+  }
+
+  // API routes enforce full cryptographic auth in each route handler too,
+  // but we keep proxy fast and clean for page navigation + Supabase cookie refresh.
+  if (isSupabaseConfigured()) {
+    let response = NextResponse.next({ request });
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+
+    const supabase = createServerClient(url, key, {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+          response = NextResponse.next({ request });
+          cookiesToSet.forEach(({ name, value, options }) =>
+            response.cookies.set(name, value, options)
+          );
+        },
+      },
+    });
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    const allowedEmail = getAllowedEmail();
+    const emailAllowed = !allowedEmail || (user?.email?.toLowerCase() === allowedEmail);
+
+    if (!user || !emailAllowed) {
+      if (pathname.startsWith('/api/')) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+      const loginUrl = new URL('/login', request.url);
+      if (user && !emailAllowed) {
+        loginUrl.searchParams.set('error', 'unauthorized-email');
+      }
+      return NextResponse.redirect(loginUrl);
+    }
+
+    return response;
+  }
+
+  // Local Private Mode check (full HMAC verification happens in Node runtime via requireApiAuth & server components)
+  const localCookie = request.cookies.get(LOCAL_SESSION_COOKIE)?.value;
+  if (!localCookie) {
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    return NextResponse.redirect(new URL('/login', request.url));
+  }
+
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: [
+    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+  ],
+};

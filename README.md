@@ -1,36 +1,85 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ARC — Your Personal Command System
 
-## Getting Started
+ARC is a private, single-user personal operating system and installable Progressive Web App (PWA) designed mobile-first for the Samsung Galaxy S24 as well as tablet and desktop browsers.
 
-First, run the development server:
+## Features Implemented
+
+### P0 Core Modules
+- **Private Single-User Authentication**:
+  - **Supabase Auth mode**: Email/password sign-in restricted by `ARC_ALLOWED_EMAIL`, public signups disabled, Row Level Security (`0001_initial_schema.sql`) enforced on every table, and Next.js 16 `proxy.ts` + server-side `requireApiAuth()` guards.
+  - **Local Private Mode**: Automatically active when Supabase env vars are omitted in local development, using server-side `.arc-data/arc-store.json` persistence and HMAC-SHA256 `HttpOnly` cookie auth.
+- **Home / Command Center (`/`)**: Greeting & current date, Top 3 priorities, today's task list, upcoming deadlines, study target & actual time, project progress summaries, follow-ups & recent contacts, recent notes, daily quote, daily progress calculation, and customizable/reorderable dashboard widgets.
+- **Study Center (`/study`)**:
+  - Custom & optional JEE Main / JEE Advanced exam countdowns with editable exam dates.
+  - Subjects, chapters, and topics with optional PCM presets, status tracking, confidence ratings, and notes.
+  - Focus & Pomodoro timer with start/pause/resume/complete/abandon and break reminders (unfinished sessions are excluded from completed study time).
+  - Spaced-repetition revision scheduler (configurable intervals, default `1, 3, 7, 14, 30`).
+  - Practice questions & Mistake Book with error categorization, retest tracking, and recurring pattern breakdown.
+  - Mock test analytics with Recharts score progression, calculated accuracy (when attempted data exists), and weak topics.
+  - Flashcards with active recall flip & 7-day study bar chart reports.
+- **Plan & Execution (`/plan`)**:
+  - Central task manager (priorities, due/start dates, subtasks, recurring tasks, duplicate prevention, daily/week/overdue/calendar/done views, links to projects/goals/subjects).
+  - Unlimited project workspaces with list & Kanban views, milestones, decisions log, risks/blockers, document links, and real calculated progress.
+  - Goals with linked milestones and tasks.
+- **Global Quick Capture**: Accessible on every screen (including offline capture queue with automatic sync on reconnect).
+- **Network CRM (`/network`)**: Contact profiles, interaction logging, follow-up reminders, filters, and episode links without duplicating guest data.
+- **Knowledge Vault (`/vault`)**: Markdown notes across 11 record types, folders, tags, pinning, and links to projects, contacts, goals, and subjects.
+
+### P1 Modules
+- **Content Studio (`/content`)**: Full Startup Diaries pipeline (`Idea → Research → Outreach → Confirmed → Scheduled → Recorded → Editing → Ready → Published`), CRM guest linking, shoot checklist, interview notes, YouTube/shorts notes, manual metrics, and content calendar.
+- **Personal Development (`/personal`)**: Non-guilt habit consistency tracker, daily journal, weekly review, and monthly review.
+- **Personal & Project Finance (`/finance`)**: Income, expenses, savings transfers, monthly budgets, savings goals, business vs personal tagging, project-wise spending, and Recharts expense breakdown (INR default, configurable currency).
+- **Quote Library (`/quotes`)**: Verified starter collection + custom quotes with editable attribution, categories, and favorites.
+- **ARC AI Assistant (`/arc`)**: Server-side Groq/OpenAI-compatible provider adapter, grounded retrieval across permitted records, privacy category controls in Settings, explicit confirmation cards before mutating records, and a clear setup state when `GROQ_API_KEY` is absent (no simulated AI responses).
+- **Universal Search (`/search`)**, **Settings & JSON/CSV Export & Import (`/settings`)**, and **Installable PWA** (`manifest.webmanifest`, `sw.js`, icons).
+
+## Environment Setup
+
+Copy `.env.example` to `.env.local`:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env.local
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Variables in `.env.example`:
+- `NEXT_PUBLIC_SUPABASE_URL` — Your Supabase project URL
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Your Supabase anon/public key
+- `SUPABASE_SERVICE_ROLE_KEY` — Optional server-only service role key
+- `ARC_ALLOWED_EMAIL` — Your personal email address (enforces single-user access)
+- `ARC_LOCAL_PASSWORD` — Optional passphrase override for Local Private Mode
+- `ARC_SESSION_SECRET` — Optional HMAC secret for Local Private Mode session cookies
+- `GROQ_API_KEY` — Server-side API key for ARC AI Assistant
+- `ARC_AI_BASE_URL` — Defaults to `https://api.groq.com/openai/v1`
+- `ARC_AI_MODEL` — Defaults to `llama-3.3-70b-versatile`
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Supabase Database Setup
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Create a new Supabase project.
+2. Disable public sign-ups in **Authentication → Providers → Email** (turn off "Allow new users to sign up") and create your single private user in **Authentication → Users**.
+3. Run the SQL migration in `supabase/migrations/0001_initial_schema.sql` in the Supabase SQL Editor (or via Supabase CLI `supabase db push`).
+4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `ARC_ALLOWED_EMAIL` in `.env.local`.
 
-## Learn More
+## Running Locally
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm install
+npm run dev
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Verification Commands
 
-## Deploy on Vercel
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Deploying to Vercel
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Push this repository to a private GitHub repository.
+2. Import the project in Vercel.
+3. Add all environment variables from `.env.example` in Vercel Project Settings (keep `GROQ_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY` server-only).
+4. Deploy. Vercel builds Next.js 16 App Router cleanly with zero additional microservices.

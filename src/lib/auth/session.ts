@@ -1,0 +1,192 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { cookies } from 'next/headers';
+import { NextResponse } from 'next/server';
+import { getAllowedEmail, isSupabaseConfigured } from '@/lib/config';
+import { createSupabaseServerClient } from '@/lib/supabase/server';
+
+export const LOCAL_SESSION_COOKIE = 'arc_local_session';
+export const LOCAL_USER_ID = '00000000-0000-4000-8000-000000000001';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  mode: 'supabase' | 'local';
+}
+
+interface LocalAuthRecord {
+  email: string;
+  passwordHash: string;
+  salt: string;
+  sessionSecret: string;
+}
+
+const DATA_DIR = process.env.ARC_DATA_DIR || path.join(process.cwd(), '.arc-data');
+const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+
+function timingSafeMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+async function readLocalAuthRecord(): Promise<LocalAuthRecord | null> {
+  try {
+    const raw = await fs.readFile(AUTH_FILE, 'utf8');
+    return JSON.parse(raw) as LocalAuthRecord;
+  } catch {
+    return null;
+  }
+}
+
+async function writeLocalAuthRecord(record: LocalAuthRecord): Promise<void> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.writeFile(AUTH_FILE, JSON.stringify(record, null, 2), 'utf8');
+}
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 64).toString('hex');
+}
+
+async function getLocalSessionSecret(): Promise<string> {
+  const envSecret = process.env.ARC_SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) return envSecret;
+  const record = await readLocalAuthRecord();
+  if (record?.sessionSecret) return record.sessionSecret;
+  return crypto.createHash('sha256').update(process.cwd() + ':arc-local-dev').digest('hex');
+}
+
+export async function isLocalAuthInitialized(): Promise<boolean> {
+  if (process.env.ARC_LOCAL_PASSWORD?.trim()) return true;
+  const record = await readLocalAuthRecord();
+  return Boolean(record?.passwordHash);
+}
+
+export async function verifyOrInitializeLocalCredentials(
+  emailInput: string,
+  passwordInput: string
+): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
+  const allowedEmail = getAllowedEmail();
+  const normalizedEmail = (emailInput || allowedEmail || 'commander@arc.local').trim().toLowerCase();
+  if (allowedEmail && normalizedEmail !== allowedEmail) {
+    return { ok: false, error: 'Access restricted to the configured private email address.' };
+  }
+  if (!passwordInput || passwordInput.length < 6) {
+    return { ok: false, error: 'Passphrase must be at least 6 characters.' };
+  }
+
+  const envPassword = process.env.ARC_LOCAL_PASSWORD?.trim();
+  if (envPassword) {
+    if (!timingSafeMatch(passwordInput, envPassword)) {
+      return { ok: false, error: 'Invalid passphrase.' };
+    }
+    return { ok: true, email: normalizedEmail };
+  }
+
+  const existing = await readLocalAuthRecord();
+  if (!existing) {
+    // First-time local initialization
+    const salt = crypto.randomBytes(16).toString('hex');
+    const sessionSecret = crypto.randomBytes(32).toString('hex');
+    await writeLocalAuthRecord({
+      email: normalizedEmail,
+      passwordHash: hashPassword(passwordInput, salt),
+      salt,
+      sessionSecret,
+    });
+    return { ok: true, email: normalizedEmail };
+  }
+
+  if (existing.email && normalizedEmail !== existing.email) {
+    return { ok: false, error: 'Email does not match the initialized private ARC account.' };
+  }
+
+  const candidateHash = hashPassword(passwordInput, existing.salt);
+  if (!timingSafeMatch(candidateHash, existing.passwordHash)) {
+    return { ok: false, error: 'Invalid passphrase.' };
+  }
+
+  return { ok: true, email: existing.email };
+}
+
+export async function createLocalSessionToken(email: string): Promise<string> {
+  const secret = await getLocalSessionSecret();
+  const exp = Date.now() + 1000 * 60 * 60 * 24 * 14; // 14 days
+  const payload = Buffer.from(
+    JSON.stringify({ uid: LOCAL_USER_ID, email, exp }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export async function verifyLocalSessionToken(token: string): Promise<AuthUser | null> {
+  try {
+    const [payload, sig] = token.split('.');
+    if (!payload || !sig) return null;
+    const secret = await getLocalSessionSecret();
+    const expectedSig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    if (!timingSafeMatch(sig, expectedSig)) return null;
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      uid: string;
+      email: string;
+      exp: number;
+    };
+    if (!parsed.uid || !parsed.exp || Date.now() > parsed.exp) return null;
+    const allowedEmail = getAllowedEmail();
+    if (allowedEmail && parsed.email.toLowerCase() !== allowedEmail) return null;
+    return { id: parsed.uid, email: parsed.email, mode: 'local' };
+  } catch {
+    return null;
+  }
+}
+
+export function isEmailAllowed(email: string | undefined | null): boolean {
+  const allowed = getAllowedEmail();
+  if (!allowed) return true;
+  if (!email) return false;
+  return email.trim().toLowerCase() === allowed;
+}
+
+export async function getAuthenticatedUser(): Promise<AuthUser | null> {
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser();
+      if (error || !user || !user.email) return null;
+      if (!isEmailAllowed(user.email)) return null;
+      return {
+        id: user.id,
+        email: user.email,
+        mode: 'supabase',
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const cookieStore = await cookies();
+  const token = cookieStore.get(LOCAL_SESSION_COOKIE)?.value;
+  if (!token) return null;
+  return verifyLocalSessionToken(token);
+}
+
+export async function requireApiAuth(): Promise<
+  { user: AuthUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }
+> {
+  const user = await getAuthenticatedUser();
+  if (!user) {
+    return {
+      errorResponse: NextResponse.json(
+        { error: 'Unauthorized. Please sign in to ARC.' },
+        { status: 401 }
+      ),
+    };
+  }
+  return { user };
+}
