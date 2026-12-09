@@ -1,3 +1,7 @@
+import {
+  extractSafeErrorInfo,
+  logAuthDiagnostic,
+} from '@/lib/auth/diagnostics';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import {
   DEFAULT_DASHBOARD_WIDGETS,
@@ -44,16 +48,35 @@ const ALL_USER_TABLES: UserTableName[] = [
   'notifications',
 ];
 
+type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
+
 export class SupabaseRepository implements ArcRepository {
-  async getOrCreateProfile(userId: string, email: string): Promise<Profile> {
-    const supabase = await createSupabaseServerClient();
+  async getOrCreateProfile(
+    userId: string,
+    email: string,
+    client?: unknown
+  ): Promise<Profile> {
+    const supabase =
+      (client as SupabaseServerClient | undefined) ||
+      (await createSupabaseServerClient());
     const { data, error } = await supabase
       .from('profiles')
       .select('*')
       .eq('id', userId)
       .maybeSingle();
 
-    if (error) throw new Error(error.message);
+    if (error) {
+      const info = extractSafeErrorInfo(error);
+      logAuthDiagnostic('supabase-repo', {
+        table: 'profiles',
+        operation: 'select',
+        code: info.code,
+        message: info.message,
+      });
+      const wrapped = new Error(error.message) as Error & { code?: string };
+      wrapped.code = error.code;
+      throw wrapped;
+    }
     if (data) return data as Profile;
 
     const { data: inserted, error: insertError } = await supabase
@@ -77,7 +100,18 @@ export class SupabaseRepository implements ArcRepository {
       .select('*')
       .single();
 
-    if (insertError) throw new Error(insertError.message);
+    if (insertError) {
+      const info = extractSafeErrorInfo(insertError);
+      logAuthDiagnostic('supabase-repo', {
+        table: 'profiles',
+        operation: 'insert',
+        code: info.code,
+        message: info.message,
+      });
+      const wrapped = new Error(insertError.message) as Error & { code?: string };
+      wrapped.code = insertError.code;
+      throw wrapped;
+    }
     return inserted as Profile;
   }
 

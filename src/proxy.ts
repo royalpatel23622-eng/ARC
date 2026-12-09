@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
-import { getAllowedEmail, isSupabaseConfigured } from '@/lib/config';
+import { getAllowedEmail, getSupabasePublicConfig } from '@/lib/config';
 import { LOCAL_SESSION_COOKIE } from '@/lib/auth/session';
 
 const PUBLIC_PATHS = [
@@ -31,14 +31,25 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  const sbConfig = getSupabasePublicConfig();
+
+  // Fail loudly on partial or invalid Supabase configuration rather than falling back silently
+  if (sbConfig.partial) {
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json(
+        { error: sbConfig.error || 'Invalid Supabase configuration.' },
+        { status: 500 }
+      );
+    }
+    return NextResponse.redirect(new URL('/login?error=supabase-config', request.url));
+  }
+
   // API routes enforce full cryptographic auth in each route handler too,
   // but we keep proxy fast and clean for page navigation + Supabase cookie refresh.
-  if (isSupabaseConfigured()) {
+  if (sbConfig.configured) {
     let response = NextResponse.next({ request });
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
-    const supabase = createServerClient(url, key, {
+    const supabase = createServerClient(sbConfig.url, sbConfig.key, {
       cookies: {
         getAll() {
           return request.cookies.getAll();

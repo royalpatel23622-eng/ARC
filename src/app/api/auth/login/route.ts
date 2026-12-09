@@ -1,13 +1,17 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
+  extractSafeErrorInfo,
+  logAuthDiagnostic,
+} from '@/lib/auth/diagnostics';
+import {
   createLocalSessionToken,
   isEmailAllowed,
   LOCAL_SESSION_COOKIE,
   LOCAL_USER_ID,
   verifyOrInitializeLocalCredentials,
 } from '@/lib/auth/session';
-import { isSupabaseConfigured } from '@/lib/config';
+import { getSupabasePublicConfig } from '@/lib/config';
 import { getRepository } from '@/lib/db';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
@@ -27,12 +31,29 @@ export async function POST(request: Request) {
       );
     }
 
-    if (isSupabaseConfigured()) {
+    const sb = getSupabasePublicConfig();
+    if (sb.partial) {
+      logAuthDiagnostic('login', {
+        step: 'supabase_config',
+        code: 'PARTIAL_CONFIG',
+        message: sb.error,
+      });
+      return NextResponse.json(
+        { error: sb.error || 'Supabase configuration is incomplete or invalid.' },
+        { status: 500 }
+      );
+    }
+
+    if (sb.configured) {
       const email = parsed.data.email?.trim().toLowerCase();
       if (!email) {
         return NextResponse.json({ error: 'Email is required.' }, { status: 400 });
       }
       if (!isEmailAllowed(email)) {
+        logAuthDiagnostic('login', {
+          step: 'allowlist_precheck',
+          code: 'EMAIL_NOT_ALLOWLISTED',
+        });
         return NextResponse.json(
           { error: 'Access denied: this private ARC instance is restricted to an allowlisted account.' },
           { status: 403 }
@@ -46,6 +67,13 @@ export async function POST(request: Request) {
       });
 
       if (error || !data.user) {
+        const info = extractSafeErrorInfo(error);
+        logAuthDiagnostic('login', {
+          step: 'supabase_sign_in',
+          code: info.code || 'AUTH_SIGN_IN_FAILED',
+          status: info.status ?? 401,
+          message: info.message,
+        });
         return NextResponse.json(
           { error: error?.message || 'Invalid email or password.' },
           { status: 401 }
@@ -54,11 +82,32 @@ export async function POST(request: Request) {
 
       if (!isEmailAllowed(data.user.email)) {
         await supabase.auth.signOut();
+        logAuthDiagnostic('login', {
+          step: 'allowlist_postcheck',
+          code: 'EMAIL_NOT_ALLOWLISTED',
+        });
         return NextResponse.json({ error: 'Access denied for this email.' }, { status: 403 });
       }
 
-      const repo = getRepository();
-      await repo.getOrCreateProfile(data.user.id, data.user.email || email);
+      try {
+        const repo = getRepository();
+        await repo.getOrCreateProfile(data.user.id, data.user.email || email, supabase);
+      } catch (profileErr) {
+        const info = extractSafeErrorInfo(profileErr);
+        logAuthDiagnostic('login', {
+          step: 'profile_sync',
+          code: info.code || 'PROFILE_SYNC_FAILED',
+          status: info.status ?? 500,
+          message: info.message,
+        });
+        const codeTag = info.code ? ` (${info.code})` : '';
+        return NextResponse.json(
+          {
+            error: `Sign-in succeeded, but profile sync failed${codeTag}. Ensure Supabase authenticated grants and RLS policies are applied.`,
+          },
+          { status: 500 }
+        );
+      }
 
       return NextResponse.json({ ok: true, mode: 'supabase', email: data.user.email });
     }
@@ -97,7 +146,18 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
-    console.error('Login error:', error);
-    return NextResponse.json({ error: 'Authentication failed.' }, { status: 500 });
+    const info = extractSafeErrorInfo(error);
+    logAuthDiagnostic('login', {
+      step: 'unhandled_exception',
+      name: info.name,
+      code: info.code || 'INTERNAL_ERROR',
+      status: info.status ?? 500,
+      message: info.message,
+    });
+    const codeTag = info.code || info.name || 'INTERNAL_ERROR';
+    return NextResponse.json(
+      { error: `Authentication error (${codeTag}). Check server logs for details.` },
+      { status: 500 }
+    );
   }
 }

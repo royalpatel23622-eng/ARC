@@ -3,7 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { getAllowedEmail, isSupabaseConfigured } from '@/lib/config';
+import {
+  extractSafeErrorInfo,
+  logAuthDiagnostic,
+} from '@/lib/auth/diagnostics';
+import { getAllowedEmail, getSupabasePublicConfig } from '@/lib/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
 export const LOCAL_SESSION_COOKIE = 'arc_local_session';
@@ -151,21 +155,51 @@ export function isEmailAllowed(email: string | undefined | null): boolean {
 }
 
 export async function getAuthenticatedUser(): Promise<AuthUser | null> {
-  if (isSupabaseConfigured()) {
+  const sb = getSupabasePublicConfig();
+  if (sb.partial) {
+    return null;
+  }
+  if (sb.configured) {
     try {
       const supabase = await createSupabaseServerClient();
       const {
         data: { user },
         error,
       } = await supabase.auth.getUser();
-      if (error || !user || !user.email) return null;
-      if (!isEmailAllowed(user.email)) return null;
+      if (error) {
+        const info = extractSafeErrorInfo(error);
+        if (info.status !== 400 && info.name !== 'AuthSessionMissingError') {
+          logAuthDiagnostic('session', {
+            step: 'get_user',
+            code: info.code || info.name,
+            status: info.status,
+            message: info.message,
+          });
+        }
+        return null;
+      }
+      if (!user || !user.email) return null;
+      if (!isEmailAllowed(user.email)) {
+        logAuthDiagnostic('session', {
+          step: 'allowlist_check',
+          code: 'EMAIL_NOT_ALLOWLISTED',
+        });
+        return null;
+      }
       return {
         id: user.id,
         email: user.email,
         mode: 'supabase',
       };
-    } catch {
+    } catch (err) {
+      const info = extractSafeErrorInfo(err);
+      if (!info.message.includes('During prerendering')) {
+        logAuthDiagnostic('session', {
+          step: 'get_user_exception',
+          code: info.code || info.name,
+          message: info.message,
+        });
+      }
       return null;
     }
   }
@@ -179,6 +213,15 @@ export async function getAuthenticatedUser(): Promise<AuthUser | null> {
 export async function requireApiAuth(): Promise<
   { user: AuthUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }
 > {
+  const sb = getSupabasePublicConfig();
+  if (sb.partial) {
+    return {
+      errorResponse: NextResponse.json(
+        { error: sb.error || 'Supabase configuration is incomplete or invalid.' },
+        { status: 500 }
+      ),
+    };
+  }
   const user = await getAuthenticatedUser();
   if (!user) {
     return {

@@ -100,7 +100,7 @@ export interface ArcExportSnapshot {
 }
 
 export interface ArcRepository {
-  getOrCreateProfile(userId: string, email: string): Promise<Profile>;
+  getOrCreateProfile(userId: string, email: string, client?: unknown): Promise<Profile>;
   updateProfile(userId: string, patch: Partial<Profile>): Promise<Profile>;
   list<K extends UserTableName>(
     table: K,

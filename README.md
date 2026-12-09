@@ -43,7 +43,7 @@ cp .env.example .env.local
 
 Variables in `.env.example`:
 - `NEXT_PUBLIC_SUPABASE_URL` — Your Supabase project URL
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Your Supabase anon/public key
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — Your Supabase public anon/publishable key
 - `SUPABASE_SERVICE_ROLE_KEY` — Optional server-only service role key
 - `ARC_ALLOWED_EMAIL` — Your personal email address (enforces single-user access)
 - `ARC_LOCAL_PASSWORD` — Optional passphrase override for Local Private Mode
@@ -56,8 +56,8 @@ Variables in `.env.example`:
 
 1. Create a new Supabase project.
 2. Disable public sign-ups in **Authentication → Providers → Email** (turn off "Allow new users to sign up") and create your single private user in **Authentication → Users**.
-3. Run the SQL migration in `supabase/migrations/0001_initial_schema.sql` in the Supabase SQL Editor (or via Supabase CLI `supabase db push`).
-4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `ARC_ALLOWED_EMAIL` in `.env.local`.
+3. Run the SQL migrations in `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_quotes_categories.sql`, and `supabase/migrations/0003_authenticated_grants.sql` in the Supabase SQL Editor (or via Supabase CLI `supabase db push`).
+4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`), and `ARC_ALLOWED_EMAIL` in `.env.local`.
 
 ## Running Locally
 

@@ -12,6 +12,8 @@ interface SessionStatusResponse {
   status: {
     mode: 'supabase' | 'local';
     supabaseConfigured: boolean;
+    supabasePartial?: boolean;
+    supabaseError?: string | null;
     allowlistedEmailConfigured: boolean;
   };
 }
@@ -67,7 +69,8 @@ export default function LoginPage() {
     }
   };
 
-  const isLocal = sessionInfo?.status.mode === 'local';
+  const isLocal = sessionInfo?.status.mode === 'local' && !sessionInfo?.status.supabasePartial;
+  const supabaseError = sessionInfo?.status.supabaseError;
   const needsInit = isLocal && !sessionInfo?.localInitialized;
 
   return (
@@ -92,11 +95,21 @@ export default function LoginPage() {
               <span>{needsInit ? 'Initialize Private Access' : 'Private Sign In'}</span>
             </div>
             {!statusLoading && (
-              <Badge tone={isLocal ? 'amber' : 'blue'}>
-                {isLocal ? 'Local Private Mode' : 'Supabase Auth'}
+              <Badge tone={supabaseError ? 'red' : isLocal ? 'amber' : 'blue'}>
+                {supabaseError
+                  ? 'Supabase Config Error'
+                  : isLocal
+                  ? 'Local Private Mode'
+                  : 'Supabase Auth'}
               </Badge>
             )}
           </div>
+
+          {supabaseError && (
+            <p className="rounded-2xl bg-rose-500/12 border border-rose-500/30 p-3 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
+              <strong>Configuration Error:</strong> {supabaseError}
+            </p>
+          )}
 
           {needsInit && (
             <p className="rounded-2xl bg-[#527553]/12 border border-[#527553]/25 p-3 text-xs text-[var(--arc-text)] leading-relaxed">
