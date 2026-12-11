@@ -5,7 +5,7 @@ import { getRuntimeStatus } from '@/lib/config';
 import { getRepository } from '@/lib/db';
 
 const widgetSchema = z.object({
-  id: z.enum(['priorities', 'study', 'tasks', 'deadlines', 'projects', 'network', 'notes', 'quote']),
+  id: z.enum(['priorities', 'study', 'study_todos', 'tasks', 'deadlines', 'projects', 'network', 'notes', 'quote']),
   label: z.string().min(1),
   visible: z.boolean(),
   order: z.number().int().min(0),
@@ -17,7 +17,7 @@ const updateProfileSchema = z.object({
   timezone: z.string().min(1).max(60).optional(),
   currency: z.string().min(3).max(6).optional(),
   theme: z.enum(['light', 'dark', 'system']).optional(),
-  default_focus_minutes: z.number().int().min(5).max(180).optional(),
+  default_focus_minutes: z.number().int().min(1).max(180).optional(),
   daily_study_goal_minutes: z.number().int().min(30).max(960).optional(),
   notifications_enabled: z.boolean().optional(),
   dashboard_widgets: z.array(widgetSchema).optional(),

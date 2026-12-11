@@ -13,6 +13,11 @@ import {
   getWeekBounds,
   partitionRevisions,
 } from '@/lib/domain/calculations';
+import {
+  startStudySessionOnRepo,
+  updateStudySessionOnRepo,
+} from '@/lib/domain/focus-timer-service';
+import { isStudyTask } from '@/lib/domain/study-tasks';
 import { JEE_SUBJECT_PRESETS } from '@/lib/domain/presets';
 
 export async function GET() {
@@ -37,6 +42,7 @@ export async function GET() {
     mockTestResults,
     flashcards,
     allNotes,
+    allTasks,
   ] = await Promise.all([
     repo.list('exams', auth.user.id, { orderBy: 'created_at', ascending: false }),
     repo.list('subjects', auth.user.id, { orderBy: 'sort_order', ascending: true }),
@@ -50,7 +56,10 @@ export async function GET() {
     repo.list('mock_test_results', auth.user.id),
     repo.list('flashcards', auth.user.id, { orderBy: 'created_at', ascending: false }),
     repo.list('notes', auth.user.id, { orderBy: 'updated_at', ascending: false }),
+    repo.list('tasks', auth.user.id, { orderBy: 'created_at', ascending: false }),
   ]);
+
+  const studyTasks = allTasks.filter(isStudyTask);
 
   const studyNotes = allNotes.filter(
     (n) => n.record_type === 'study_note' || n.record_type === 'formula' || n.subject_id !== null
@@ -102,6 +111,7 @@ export async function GET() {
     mockTestResults,
     flashcards,
     studyNotes,
+    studyTasks,
     analytics: {
       syllabusProgress,
       todayStudyMinutes,
@@ -178,7 +188,7 @@ const studyActionSchema = z.discriminatedUnion('action', [
     topic_id: z.string().nullable().optional().default(null),
     task_id: z.string().nullable().optional().default(null),
     mode: z.enum(['focus', 'pomodoro']).optional().default('focus'),
-    planned_minutes: z.number().int().min(1).max(240),
+    planned_minutes: z.number().int().min(1).max(180),
     notes: z.string().optional().default(''),
   }),
   z.object({
@@ -187,6 +197,9 @@ const studyActionSchema = z.discriminatedUnion('action', [
     status: z.enum(['active', 'paused', 'completed', 'abandoned']),
     actual_minutes: z.number().int().min(0).max(600),
     notes: z.string().optional(),
+    end_at_ms: z.number().nullable().optional(),
+    paused_remaining_seconds: z.number().int().min(0).max(10800).optional(),
+    paused_elapsed_seconds: z.number().int().min(0).max(10800).optional(),
   }),
   z.object({
     action: z.literal('create_revision'),
@@ -433,34 +446,29 @@ export async function POST(request: Request) {
     }
 
     case 'start_session': {
-      const created = await repo.insert('study_sessions', auth.user.id, {
-        subject_id: data.subject_id,
-        chapter_id: data.chapter_id,
-        topic_id: data.topic_id,
-        task_id: data.task_id,
-        mode: data.mode,
-        planned_minutes: data.planned_minutes,
-        actual_minutes: 0,
-        status: 'active',
-        started_at: new Date().toISOString(),
-        ended_at: null,
-        notes: data.notes,
-      });
-      return NextResponse.json({ session: created }, { status: 201 });
+      const outcome = await startStudySessionOnRepo(repo, auth.user.id, data);
+      if (outcome.status >= 400) {
+        return NextResponse.json(
+          { error: outcome.error, existingSession: outcome.existingSession },
+          { status: outcome.status }
+        );
+      }
+      return NextResponse.json({ session: outcome.session }, { status: outcome.status });
     }
 
     case 'update_session': {
-      const updated = await repo.update('study_sessions', auth.user.id, data.id, {
-        status: data.status,
-        actual_minutes: data.status === 'completed' ? Math.max(1, data.actual_minutes) : data.actual_minutes,
-        ended_at:
-          data.status === 'completed' || data.status === 'abandoned'
-            ? new Date().toISOString()
-            : null,
-        ...(data.notes !== undefined ? { notes: data.notes } : {}),
+      const outcome = await updateStudySessionOnRepo(repo, auth.user.id, data);
+      if (outcome.status >= 400) {
+        return NextResponse.json(
+          { error: outcome.error, session: outcome.session },
+          { status: outcome.status }
+        );
+      }
+      return NextResponse.json({
+        session: outcome.session,
+        alreadyCompleted: outcome.alreadyCompleted,
+        alreadyAbandoned: outcome.alreadyAbandoned,
       });
-      if (!updated) return NextResponse.json({ error: 'Session not found.' }, { status: 404 });
-      return NextResponse.json({ session: updated });
     }
 
     case 'create_revision': {

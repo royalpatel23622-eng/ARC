@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowDown,
@@ -16,6 +16,7 @@ import {
   EyeOff,
   FolderKanban,
   Library,
+  ListTodo,
   Plus,
   Quote as QuoteIcon,
   SlidersHorizontal,
@@ -42,6 +43,7 @@ import {
   Modal,
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
+import { TaskMutationTracker } from '@/lib/domain/task-optimistic';
 import type {
   Contact,
   DashboardWidgetConfig,
@@ -50,6 +52,7 @@ import type {
   Project,
   Quote,
   Task,
+  TaskStatus,
 } from '@/lib/types';
 
 interface DashboardPayload {
@@ -71,6 +74,11 @@ interface DashboardPayload {
   };
   topThreeTasks: Task[];
   todayTasks: Task[];
+  studyTodos?: {
+    pending: Task[];
+    pendingCount: number;
+    completedCount: number;
+  };
   upcomingDeadlines: Array<{
     id: string;
     title: string;
@@ -106,6 +114,7 @@ export default function HomeCommandCenterPage() {
   const [savingWidgets, setSavingWidgets] = useState(false);
   const [copiedQuote, setCopiedQuote] = useState(false);
   const [layoutDensity, setLayoutDensity] = useState<'compact' | 'expanded'>('expanded');
+  const taskTrackerRef = useRef(new TaskMutationTracker());
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -116,9 +125,21 @@ export default function HomeCommandCenterPage() {
       }
       const json = (await res.json()) as DashboardPayload;
       setData(json);
-      setWidgetsDraft(
-        [...(json.profile.dashboard_widgets || [])].sort((a, b) => a.order - b.order)
+      const rawWidgets = [...(json.profile.dashboard_widgets || [])].sort(
+        (a, b) => a.order - b.order
       );
+      const hasStudyTodos = rawWidgets.some((w) => w.id === 'study_todos');
+      if (!hasStudyTodos) {
+        const studyIdx = rawWidgets.findIndex((w) => w.id === 'study');
+        const insertAt = studyIdx >= 0 ? studyIdx + 1 : 2;
+        rawWidgets.splice(insertAt, 0, {
+          id: 'study_todos',
+          label: 'Study To-Do',
+          visible: true,
+          order: insertAt,
+        });
+      }
+      setWidgetsDraft(rawWidgets);
       setError('');
     } catch {
       setError('Network error while loading dashboard.');
@@ -138,21 +159,113 @@ export default function HomeCommandCenterPage() {
   }, [loadDashboard]);
 
   const toggleTaskDone = async (task: Task) => {
-    const nextStatus = task.status === 'done' ? 'todo' : 'done';
-    const res = await fetch(`/api/tasks/${task.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: nextStatus }),
+    if (!data) return;
+    const tracker = taskTrackerRef.current;
+    const beg = tracker.begin(task.id, 'toggle', task);
+    if (!beg.accepted || !beg.snapshot) return;
+
+    const nextStatus: TaskStatus = task.status === 'done' ? 'todo' : 'done';
+    const nextCompletedAt = nextStatus === 'done' ? new Date().toISOString() : null;
+    const prevSnapshot = {
+      topThreeTasks: data.topThreeTasks,
+      todayTasks: data.todayTasks,
+      studyTodos: data.studyTodos,
+      metrics: data.metrics,
+    };
+
+    // Optimistic state update across matching dashboard slices (no full refetch blocking)
+    setData((prev) => {
+      if (!prev) return prev;
+      const updateRow = (row: Task) =>
+        row.id === task.id
+          ? { ...row, status: nextStatus, completed_at: nextCompletedAt }
+          : row;
+      const nextTopThree = prev.topThreeTasks.map(updateRow);
+      const nextToday =
+        nextStatus === 'done'
+          ? prev.todayTasks.filter((t) => t.id !== task.id)
+          : prev.todayTasks.some((t) => t.id === task.id)
+            ? prev.todayTasks.map(updateRow)
+            : prev.todayTasks;
+
+      let nextStudyTodos = prev.studyTodos;
+      if (prev.studyTodos) {
+        const wasPendingStudy = prev.studyTodos.pending.some((t) => t.id === task.id);
+        if (wasPendingStudy && nextStatus === 'done') {
+          nextStudyTodos = {
+            pending: prev.studyTodos.pending.filter((t) => t.id !== task.id),
+            pendingCount: Math.max(0, prev.studyTodos.pendingCount - 1),
+            completedCount: prev.studyTodos.completedCount + 1,
+          };
+        }
+      }
+
+      const deltaDone = nextStatus === 'done' ? 1 : -1;
+      const nextCompletedToday = Math.max(0, prev.metrics.completedTodayCount + deltaDone);
+      const nextOpenCount = Math.max(0, prev.metrics.openTasksCount - deltaDone);
+
+      return {
+        ...prev,
+        topThreeTasks: nextTopThree,
+        todayTasks: nextToday,
+        studyTodos: nextStudyTodos,
+        metrics: {
+          ...prev.metrics,
+          completedTodayCount: nextCompletedToday,
+          openTasksCount: nextOpenCount,
+        },
+      };
     });
-    if (res.ok) {
+
+    showToast({
+      title: nextStatus === 'done' ? 'Task completed' : 'Task reopened',
+      description: task.title,
+      tone: nextStatus === 'done' ? 'green' : 'neutral',
+      durationMs: 1800,
+    });
+
+    try {
+      const res = await fetch(`/api/tasks/${task.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) {
+        const { shouldRollback } = tracker.finishError(task.id, 'toggle', beg.seq);
+        if (shouldRollback) {
+          setData((prev) => (prev ? { ...prev, ...prevSnapshot } : prev));
+        }
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        showToast({
+          title: 'Could not update task — reverted',
+          description: errJson.error || 'Server rejected task update.',
+          tone: 'red',
+        });
+        return;
+      }
+
+      const json = (await res.json().catch(() => ({}))) as { task?: Task };
+      if (tracker.finishSuccess(task.id, 'toggle', beg.seq) && json.task) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const syncRow = (row: Task) => (row.id === task.id ? json.task! : row);
+          return {
+            ...prev,
+            topThreeTasks: prev.topThreeTasks.map(syncRow),
+          };
+        });
+      }
+    } catch {
+      const { shouldRollback } = tracker.finishError(task.id, 'toggle', beg.seq);
+      if (shouldRollback) {
+        setData((prev) => (prev ? { ...prev, ...prevSnapshot } : prev));
+      }
       showToast({
-        title: nextStatus === 'done' ? 'Task completed' : 'Task reopened',
-        description: task.title,
-        tone: nextStatus === 'done' ? 'green' : 'neutral',
+        title: 'Network error — reverted',
+        description: `Restored "${task.title}" to previous state.`,
+        tone: 'red',
       });
     }
-    window.dispatchEvent(new CustomEvent('arc:data-updated'));
-    await loadDashboard();
   };
 
   const saveWidgets = async () => {
@@ -201,9 +314,23 @@ export default function HomeCommandCenterPage() {
     );
   }
 
-  const orderedWidgets = [...(data.profile.dashboard_widgets || [])]
-    .sort((a, b) => a.order - b.order)
-    .filter((w) => w.visible);
+  const baseWidgets = [...(data.profile.dashboard_widgets || [])].sort(
+    (a, b) => a.order - b.order
+  );
+  const widgetsWithStudyTodos = baseWidgets.some((w) => w.id === 'study_todos')
+    ? baseWidgets
+    : (() => {
+        const copy = [...baseWidgets];
+        const studyIdx = copy.findIndex((w) => w.id === 'study');
+        copy.splice(studyIdx >= 0 ? studyIdx + 1 : 2, 0, {
+          id: 'study_todos',
+          label: 'Study To-Do',
+          visible: true,
+          order: 2,
+        });
+        return copy;
+      })();
+  const orderedWidgets = widgetsWithStudyTodos.filter((w) => w.visible);
 
   const formattedDate = new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
@@ -324,6 +451,84 @@ export default function HomeCommandCenterPage() {
             </div>
           </Card>
         );
+
+      case 'study_todos': {
+        const pendingStudy = data.studyTodos?.pending || [];
+        const pendingStudyCount = data.studyTodos?.pendingCount ?? pendingStudy.length;
+        const completedStudyCount = data.studyTodos?.completedCount ?? 0;
+
+        return wrap(
+          <Card interactive data-testid="home-study-todo-widget">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ListTodo className="h-4 w-4 text-[var(--arc-accent-text)]" />
+                <h2 className="text-sm font-semibold">Study To-Do</h2>
+                <Badge tone={pendingStudyCount > 0 ? 'accent' : 'green'}>
+                  {pendingStudyCount}
+                </Badge>
+              </div>
+              <CornerActionLink href="/study" label="Open Study Center" />
+            </div>
+
+            {pendingStudy.length === 0 ? (
+              <EmptyState
+                icon={<ListTodo className="h-5 w-5" />}
+                title="No pending study tasks"
+                description="Add chapters or practice assignments in Study to track them here."
+                action={
+                  <Link href="/study">
+                    <Button size="sm" variant="secondary">
+                      Add Study Task
+                    </Button>
+                  </Link>
+                }
+              />
+            ) : (
+              <ul className="space-y-2">
+                {pendingStudy.slice(0, 5).map((task) => {
+                  const overdue = Boolean(task.due_date && task.due_date < data.todayStr);
+                  return (
+                    <li
+                      key={task.id}
+                      className="flex items-center gap-2.5 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2 transition-colors hover:border-[var(--arc-border-strong)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void toggleTaskDone(task)}
+                        aria-label={`Complete study task ${task.title}`}
+                        className="flex h-10 w-10 -my-1.5 -ml-1.5 shrink-0 items-center justify-center rounded-lg text-[var(--arc-accent-text)] hover:bg-[var(--arc-surface)] cursor-pointer transition-transform active:scale-90"
+                      >
+                        <Circle className="h-5 w-5" />
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium truncate">{task.title}</div>
+                        {task.due_date && (
+                          <div
+                            className={`arc-mono text-[11px] ${
+                              overdue ? 'text-[var(--arc-danger)]' : 'text-[var(--arc-text-muted)]'
+                            }`}
+                          >
+                            {overdue ? `Overdue (${task.due_date})` : `Due ${task.due_date}`}
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div className="mt-3 flex items-center justify-between border-t border-[var(--arc-border)] pt-2.5 text-xs text-[var(--arc-text-muted)]">
+              <span className="arc-mono">
+                {pendingStudyCount} pending · {completedStudyCount} completed
+              </span>
+              <Link href="/study" className="text-[var(--arc-accent-text)] font-medium hover:underline">
+                Manage in Study
+              </Link>
+            </div>
+          </Card>
+        );
+      }
 
       case 'tasks':
         return wrap(

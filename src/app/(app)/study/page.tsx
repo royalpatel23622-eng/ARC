@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
@@ -34,6 +34,7 @@ import {
   type FloatingCalendarItem,
 } from '@/components/calendar/FloatingScheduleCalendar';
 import { FocusRingProgress, ReadinessGauge } from '@/components/motion/MotionPrimitives';
+import { StudyTodoList } from '@/components/study/StudyTodoList';
 import {
   Badge,
   Button,
@@ -49,6 +50,21 @@ import {
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
 import { daysBetweenDateOnly } from '@/lib/domain/calculations';
+import {
+  computeTimerTick,
+  createIdleTimerState,
+  FOCUS_MAX_MINUTES,
+  FOCUS_MIN_MINUTES,
+  FOCUS_PRESET_MINUTES,
+  type FocusTimerState,
+  formatCountdownClock,
+  getTimerCacheKey,
+  pauseTimerState,
+  reconcileTimerFromServer,
+  resumeTimerState,
+  startTimerStateFromServer,
+  validateFocusDurationInput,
+} from '@/lib/domain/focus-timer';
 import type {
   Chapter,
   Exam,
@@ -85,6 +101,7 @@ interface StudyPayload {
   mockTestResults: MockTestResult[];
   flashcards: Flashcard[];
   studyNotes: Note[];
+  studyTasks: Task[];
   analytics: {
     syllabusProgress: {
       overallPercent: number;
@@ -158,16 +175,29 @@ function StudyCenterInner() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Focus Timer state
-  const [timerMode, setTimerMode] = useState<'focus' | 'pomodoro'>('focus');
-  const [plannedMins, setPlannedMins] = useState(25);
+  // Background-aware Focus Timer state (server study_sessions is authoritative)
+  const [timerState, setTimerState] = useState<FocusTimerState>(() =>
+    createIdleTimerState(25, 'focus')
+  );
+  const [durationDraft, setDurationDraft] = useState('25');
+  const [durationError, setDurationError] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [breakBanner, setBreakBanner] = useState(false);
+  const [reconciliationNotice, setReconciliationNotice] = useState('');
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [selectedChapterId, setSelectedChapterId] = useState('');
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [timerStatus, setTimerStatus] = useState<'idle' | 'running' | 'paused'>('idle');
-  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [breakBanner, setBreakBanner] = useState(false);
+  const [timerBusy, setTimerBusy] = useState(false);
+
+  const timerInitRef = useRef(false);
+  const completingSessionIdsRef = useRef<Set<string>>(new Set());
+  const timerStateRef = useRef(timerState);
+  useEffect(() => {
+    timerStateRef.current = timerState;
+  }, [timerState]);
+
+  const plannedMins = timerState.plannedMinutes;
+  const timerMode = timerState.mode;
+  const timerStatus = timerState.status;
 
   // Exam modal
   const [examModalOpen, setExamModalOpen] = useState(false);
@@ -215,56 +245,216 @@ function StudyCenterInner() {
   const [fcFormula, setFcFormula] = useState('');
   const [flippedIds, setFlippedIds] = useState<Record<string, boolean>>({});
 
+  const saveTimerCache = useCallback((userId: string, next: FocusTimerState) => {
+    if (typeof window === 'undefined') return;
+    const key = getTimerCacheKey(userId);
+    if (next.status === 'idle' || !next.sessionId) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(next));
+    }
+  }, []);
+
+  const readTimerCache = useCallback((userId: string): FocusTimerState | null => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem(getTimerCacheKey(userId));
+      return raw ? (JSON.parse(raw) as FocusTimerState) : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const completeTimerSession = useCallback(
+    async (targetState: FocusTimerState, autoCompleted = false) => {
+      const sessionId = targetState.sessionId;
+      if (!sessionId) return;
+      if (completingSessionIdsRef.current.has(sessionId)) return;
+      completingSessionIdsRef.current.add(sessionId);
+      setTimerBusy(true);
+
+      const currentTick = computeTimerTick(targetState, Date.now());
+      const actualMins = autoCompleted
+        ? Math.max(1, targetState.plannedMinutes)
+        : Math.max(1, Math.min(targetState.plannedMinutes, Math.round(currentTick.elapsedSeconds / 60)));
+
+      try {
+        const res = await fetch('/api/study', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'update_session',
+            id: sessionId,
+            status: 'completed',
+            actual_minutes: actualMins,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          session?: StudySession;
+          alreadyCompleted?: boolean;
+          error?: string;
+        };
+
+        const profileId = data?.profile?.id;
+        if (res.status === 409) {
+          if (profileId) window.localStorage.removeItem(getTimerCacheKey(profileId));
+          const resetState = createIdleTimerState(
+            targetState.plannedMinutes,
+            targetState.mode,
+            selectedSubjectId || null,
+            selectedChapterId || null
+          );
+          setTimerState(resetState);
+          setReconciliationNotice(json.error || 'Session status changed on another session.');
+          showToast({ title: 'Session updated elsewhere', description: json.error, tone: 'amber' });
+          return;
+        }
+
+        if (!res.ok) {
+          setError(json.error || 'Could not complete focus session.');
+          completingSessionIdsRef.current.delete(sessionId);
+          return;
+        }
+
+        if (profileId) {
+          window.localStorage.removeItem(getTimerCacheKey(profileId));
+        }
+
+        const nextIdle = createIdleTimerState(
+          targetState.plannedMinutes,
+          targetState.mode,
+          selectedSubjectId || null,
+          selectedChapterId || null
+        );
+        setTimerState(nextIdle);
+        setBreakBanner(true);
+
+        if (json.session) {
+          const completedSession = json.session;
+          const loggedAlready = json.alreadyCompleted;
+          setData((prev) => {
+            if (!prev) return prev;
+            const exists = prev.sessions.some((s) => s.id === completedSession.id);
+            const nextSessions = exists
+              ? prev.sessions.map((s) => (s.id === completedSession.id ? completedSession : s))
+              : [completedSession, ...prev.sessions];
+            return {
+              ...prev,
+              sessions: nextSessions,
+              analytics: loggedAlready
+                ? prev.analytics
+                : {
+                    ...prev.analytics,
+                    todayStudyMinutes: prev.analytics.todayStudyMinutes + completedSession.actual_minutes,
+                    weekStudyMinutes: prev.analytics.weekStudyMinutes + completedSession.actual_minutes,
+                  },
+            };
+          });
+        }
+        window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      } finally {
+        setTimerBusy(false);
+      }
+    },
+    [data?.profile?.id, selectedChapterId, selectedSubjectId, showToast]
+  );
+
   const loadStudy = useCallback(async () => {
     try {
-      const [res, tasksRes] = await Promise.all([
-        fetch('/api/study'),
-        fetch('/api/tasks'),
-      ]);
+      const res = await fetch('/api/study');
       if (!res.ok) {
         setError('Unable to load Study Center.');
         return;
       }
       const json = (await res.json()) as StudyPayload;
       setData(json);
-      if (tasksRes.ok) {
-        const tj = (await tasksRes.json()) as { tasks?: Task[] };
-        setStudyTasks(tj.tasks || []);
-      }
-      if (timerStatus === 'idle' && json.profile?.default_focus_minutes) {
-        setPlannedMins(json.profile.default_focus_minutes);
-        setSecondsLeft(json.profile.default_focus_minutes * 60);
-      }
+      setStudyTasks(json.studyTasks || []);
       setRevDueDate((prev) => prev || json.todayStr);
       setMockDate((prev) => prev || json.todayStr);
+
+      const currentTimer = timerStateRef.current;
+      const defaultFocus = Math.min(
+        FOCUS_MAX_MINUTES,
+        Math.max(FOCUS_MIN_MINUTES, json.profile?.default_focus_minutes || 25)
+      );
+      const preferredMinutes = timerInitRef.current ? currentTimer.plannedMinutes : defaultFocus;
+      const preferredMode = currentTimer.mode;
+      const localCache = readTimerCache(json.profile.id);
+      const reconciled = reconcileTimerFromServer({
+        serverSessions: json.sessions,
+        localCache,
+        preferredMinutes,
+        preferredMode,
+        nowMs: Date.now(),
+      });
+
+      timerInitRef.current = true;
+
+      if (reconciled.state.status !== 'idle') {
+        setTimerState(reconciled.state);
+        setDurationDraft(String(reconciled.state.plannedMinutes));
+        setDurationError('');
+        setSelectedSubjectId(reconciled.state.subjectId || '');
+        setSelectedChapterId(reconciled.state.chapterId || '');
+        if (reconciled.shouldPersistLocalCache) {
+          saveTimerCache(json.profile.id, reconciled.state);
+        }
+        if (reconciled.autoCompleteSession) {
+          void completeTimerSession(reconciled.state, true);
+        }
+      } else {
+        setTimerState(reconciled.state);
+        setDurationDraft(String(reconciled.state.plannedMinutes));
+        saveTimerCache(json.profile.id, reconciled.state);
+      }
+
+      if (reconciled.notice) {
+        setReconciliationNotice(reconciled.notice);
+      }
       setError('');
     } catch {
       setError('Failed to connect to Study Center API.');
     } finally {
       setLoading(false);
     }
-  }, [timerStatus]);
+  }, [completeTimerSession, readTimerCache, saveTimerCache]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadStudy(), 0);
     return () => window.clearTimeout(timer);
   }, [loadStudy]);
 
-  // Live countdown interval
+  // Background-aware timer loop + Visibility API / window focus synchronization
   useEffect(() => {
-    if (timerStatus !== 'running') return;
-    const id = window.setInterval(() => {
-      setElapsedSeconds((e) => e + 1);
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setBreakBanner(true);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [timerStatus]);
+    if (timerState.status !== 'running') return;
+
+    const syncClock = () => {
+      const now = Date.now();
+      setNowMs(now);
+      const latest = timerStateRef.current;
+      if (latest.status !== 'running') return;
+      const tick = computeTimerTick(latest, now);
+      if (tick.expired && latest.sessionId) {
+        void completeTimerSession(latest, true);
+      }
+    };
+
+    const id = window.setInterval(syncClock, 250);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncClock();
+      }
+    };
+    window.addEventListener('focus', syncClock);
+    document.addEventListener('visibilitychange', onVisibility);
+    syncClock();
+
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', syncClock);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [completeTimerSession, timerState.status, timerState.sessionId]);
 
   const postAction = async (payload: Record<string, unknown>) => {
     setError('');
@@ -283,72 +473,236 @@ function StudyCenterInner() {
     return json;
   };
 
+  const applyCustomDuration = (raw: string) => {
+    if (timerState.status !== 'idle') return;
+    setDurationDraft(raw);
+    const validation = validateFocusDurationInput(raw);
+    if (!validation.ok) {
+      setDurationError(validation.error);
+      return;
+    }
+    setDurationError('');
+    setTimerState((prev) => ({
+      ...prev,
+      plannedMinutes: validation.minutes,
+      pausedRemainingSeconds: validation.minutes * 60,
+      pausedElapsedSeconds: 0,
+    }));
+  };
+
+  const selectPresetDuration = (mins: number) => {
+    if (timerState.status !== 'idle') return;
+    setDurationError('');
+    setDurationDraft(String(mins));
+    setTimerState((prev) => ({
+      ...prev,
+      plannedMinutes: mins,
+      pausedRemainingSeconds: mins * 60,
+      pausedElapsedSeconds: 0,
+    }));
+  };
+
   const startTimer = async () => {
+    if (timerBusy || timerState.status !== 'idle') return;
+    const validation = validateFocusDurationInput(durationDraft);
+    if (!validation.ok) {
+      setDurationError(validation.error);
+      return;
+    }
+
     setBreakBanner(false);
-    const res = await postAction({
-      action: 'start_session',
-      subject_id: selectedSubjectId || null,
-      chapter_id: selectedChapterId || null,
-      mode: timerMode,
-      planned_minutes: plannedMins,
-    });
-    if (res?.session) {
-      setActiveSessionId(res.session.id);
-      setSecondsLeft(plannedMins * 60);
-      setElapsedSeconds(0);
-      setTimerStatus('running');
+    setReconciliationNotice('');
+    setTimerBusy(true);
+    try {
+      const res = await fetch('/api/study', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'start_session',
+          subject_id: selectedSubjectId || null,
+          chapter_id: selectedChapterId || null,
+          mode: timerMode,
+          planned_minutes: validation.minutes,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        session?: StudySession;
+        existingSession?: StudySession;
+      };
+
+      if (res.status === 409 && json.existingSession) {
+        const reconciled = startTimerStateFromServer(json.existingSession, Date.now());
+        setTimerState(reconciled);
+        setDurationDraft(String(reconciled.plannedMinutes));
+        if (data?.profile?.id) saveTimerCache(data.profile.id, reconciled);
+        setReconciliationNotice(json.error || 'Recovered active focus session from server.');
+        showToast({
+          title: 'Active session synced',
+          description: 'Reconciled with your running/paused session on the server.',
+          tone: 'amber',
+        });
+        return;
+      }
+
+      if (!res.ok || !json.session) {
+        setError(json.error || 'Could not start focus session.');
+        return;
+      }
+
+      const nextState = startTimerStateFromServer(json.session, Date.now());
+      setNowMs(Date.now());
+      setTimerState(nextState);
+      if (data?.profile?.id) saveTimerCache(data.profile.id, nextState);
+      setData((prev) =>
+        prev ? { ...prev, sessions: [json.session!, ...prev.sessions] } : prev
+      );
+    } finally {
+      setTimerBusy(false);
     }
   };
 
   const pauseOrResumeTimer = async () => {
-    if (!activeSessionId) return;
-    if (timerStatus === 'running') {
-      setTimerStatus('paused');
-      await postAction({
-        action: 'update_session',
-        id: activeSessionId,
-        status: 'paused',
-        actual_minutes: Math.floor(elapsedSeconds / 60),
-      });
-    } else if (timerStatus === 'paused') {
-      setTimerStatus('running');
-      await postAction({
-        action: 'update_session',
-        id: activeSessionId,
-        status: 'active',
-        actual_minutes: Math.floor(elapsedSeconds / 60),
-      });
+    if (!timerState.sessionId || timerBusy) return;
+    setTimerBusy(true);
+    const now = Date.now();
+    try {
+      if (timerState.status === 'running') {
+        const paused = pauseTimerState(timerState, now);
+        setTimerState(paused);
+        if (data?.profile?.id) saveTimerCache(data.profile.id, paused);
+
+        const res = await fetch('/api/study', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'update_session',
+            id: paused.sessionId,
+            status: 'paused',
+            actual_minutes: Math.floor(paused.pausedElapsedSeconds / 60),
+            end_at_ms: null,
+            paused_remaining_seconds: paused.pausedRemainingSeconds,
+            paused_elapsed_seconds: paused.pausedElapsedSeconds,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          session?: StudySession;
+          error?: string;
+        };
+        if (res.status === 409 || res.status === 404) {
+          if (data?.profile?.id) window.localStorage.removeItem(getTimerCacheKey(data.profile.id));
+          setTimerState(createIdleTimerState(plannedMins, timerMode));
+          setReconciliationNotice(json.error || 'Session closed on another device.');
+          showToast({ title: 'Session changed on server', description: json.error, tone: 'amber' });
+          return;
+        }
+        if (res.ok && json.session) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  sessions: prev.sessions.map((s) =>
+                    s.id === json.session!.id ? json.session! : s
+                  ),
+                }
+              : prev
+          );
+        }
+      } else if (timerState.status === 'paused') {
+        const resumed = resumeTimerState(timerState, now);
+        setNowMs(now);
+        setTimerState(resumed);
+        if (data?.profile?.id) saveTimerCache(data.profile.id, resumed);
+
+        const res = await fetch('/api/study', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'update_session',
+            id: resumed.sessionId,
+            status: 'active',
+            actual_minutes: Math.floor(resumed.pausedElapsedSeconds / 60),
+            end_at_ms: resumed.endAtMs,
+            paused_remaining_seconds: resumed.pausedRemainingSeconds,
+            paused_elapsed_seconds: resumed.pausedElapsedSeconds,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          session?: StudySession;
+          error?: string;
+        };
+        if (res.status === 409 || res.status === 404) {
+          if (data?.profile?.id) window.localStorage.removeItem(getTimerCacheKey(data.profile.id));
+          setTimerState(createIdleTimerState(plannedMins, timerMode));
+          setReconciliationNotice(json.error || 'Session closed on another device.');
+          showToast({ title: 'Session changed on server', description: json.error, tone: 'amber' });
+          return;
+        }
+        if (res.ok && json.session) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  sessions: prev.sessions.map((s) =>
+                    s.id === json.session!.id ? json.session! : s
+                  ),
+                }
+              : prev
+          );
+        }
+      }
+    } finally {
+      setTimerBusy(false);
     }
   };
 
   const completeTimer = async () => {
-    if (!activeSessionId) return;
-    const mins = Math.max(1, Math.round(elapsedSeconds / 60));
-    await postAction({
-      action: 'update_session',
-      id: activeSessionId,
-      status: 'completed',
-      actual_minutes: mins,
-    });
-    setActiveSessionId(null);
-    setTimerStatus('idle');
-    setElapsedSeconds(0);
-    setSecondsLeft(plannedMins * 60);
-    if (timerMode === 'pomodoro') setBreakBanner(true);
+    await completeTimerSession(timerState, false);
   };
 
   const abandonTimer = async () => {
-    if (!activeSessionId) return;
-    await postAction({
-      action: 'update_session',
-      id: activeSessionId,
-      status: 'abandoned',
-      actual_minutes: Math.floor(elapsedSeconds / 60),
-    });
-    setActiveSessionId(null);
-    setTimerStatus('idle');
-    setElapsedSeconds(0);
-    setSecondsLeft(plannedMins * 60);
+    if (!timerState.sessionId || timerBusy) return;
+    setTimerBusy(true);
+    const tick = computeTimerTick(timerState, Date.now());
+    try {
+      const res = await fetch('/api/study', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_session',
+          id: timerState.sessionId,
+          status: 'abandoned',
+          actual_minutes: Math.floor(tick.elapsedSeconds / 60),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { session?: StudySession };
+      if (data?.profile?.id) {
+        window.localStorage.removeItem(getTimerCacheKey(data.profile.id));
+      }
+      setTimerState(
+        createIdleTimerState(
+          plannedMins,
+          timerMode,
+          selectedSubjectId || null,
+          selectedChapterId || null
+        )
+      );
+      setBreakBanner(false);
+      if (json.session) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                sessions: prev.sessions.map((s) =>
+                  s.id === json.session!.id ? json.session! : s
+                ),
+              }
+            : prev
+        );
+      }
+    } finally {
+      setTimerBusy(false);
+    }
   };
 
   const deleteStudyItem = async (entity: string, id: string) => {
@@ -358,11 +712,17 @@ function StudyCenterInner() {
     await loadStudy();
   };
 
-  const formattedClock = useMemo(() => {
-    const mins = Math.floor(secondsLeft / 60);
-    const secs = secondsLeft % 60;
-    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  }, [secondsLeft]);
+  const liveTick = useMemo(
+    () => computeTimerTick(timerState, nowMs),
+    [timerState, nowMs]
+  );
+  const secondsLeft = liveTick.remainingSeconds;
+  const elapsedSeconds = liveTick.elapsedSeconds;
+
+  const formattedClock = useMemo(
+    () => formatCountdownClock(secondsLeft),
+    [secondsLeft]
+  );
 
   const studyCalendarItems = useMemo<FloatingCalendarItem[]>(() => {
     if (!data) return [];
@@ -449,19 +809,36 @@ function StudyCenterInner() {
       return;
     }
     if (item.kind === 'task') {
+      const prevDate = item.date;
+      setStudyTasks((prev) =>
+        prev.map((t) => (t.id === item.id ? { ...t, due_date: newDate } : t))
+      );
       const res = await fetch(`/api/tasks/${item.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ due_date: newDate }),
       });
       if (res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { task?: Task };
+        if (json.task) {
+          setStudyTasks((prev) =>
+            prev.map((t) => (t.id === item.id ? json.task! : t))
+          );
+        }
         showToast({
           title: 'Task rescheduled',
           description: `${item.title} moved to ${newDate}`,
           tone: 'green',
         });
-        window.dispatchEvent(new CustomEvent('arc:data-updated'));
-        await loadStudy();
+      } else {
+        setStudyTasks((prev) =>
+          prev.map((t) => (t.id === item.id ? { ...t, due_date: prevDate } : t))
+        );
+        showToast({
+          title: 'Reschedule failed',
+          description: 'Restored original task date.',
+          tone: 'red',
+        });
       }
     }
   };
@@ -557,6 +934,15 @@ function StudyCenterInner() {
         </div>
       </Card>
 
+      {/* ==================== PROMINENT STUDY TO-DO LIST ==================== */}
+      <StudyTodoList
+        tasks={studyTasks}
+        onTasksChange={setStudyTasks}
+        subjects={data.subjects}
+        chapters={data.chapters}
+        todayStr={data.todayStr}
+      />
+
       {/* Compact Floating Capsule Section Switcher */}
       <div className="flex justify-start overflow-x-auto pb-1">
         <FloatingCommandBar className="flex-nowrap">
@@ -619,10 +1005,16 @@ function StudyCenterInner() {
         <div className="space-y-5">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <Card className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                <h2 className="text-sm font-semibold">Focus & Pomodoro Timer</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-[var(--arc-accent-text)]" />
+                  <h2 className="text-sm font-semibold">Focus &amp; Pomodoro Timer</h2>
+                  <Badge tone="neutral">{plannedMins} min block</Badge>
+                </div>
+                <p className="text-[11px] text-[var(--arc-text-muted)]">
+                  Standalone focus timer · Independent of Study To-Do completion
+                </p>
               </div>
               <div className="flex gap-1.5">
                 {(['focus', 'pomodoro'] as const).map((mode) => (
@@ -630,13 +1022,13 @@ function StudyCenterInner() {
                     key={mode}
                     type="button"
                     disabled={timerStatus !== 'idle'}
-                    onClick={() => {
-                      setTimerMode(mode);
-                      const mins = mode === 'pomodoro' ? 25 : 50;
-                      setPlannedMins(mins);
-                      setSecondsLeft(mins * 60);
-                    }}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium capitalize cursor-pointer ${
+                    onClick={() =>
+                      setTimerState((prev) => ({
+                        ...prev,
+                        mode,
+                      }))
+                    }
+                    className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-medium capitalize cursor-pointer disabled:opacity-50 ${
                       timerMode === mode
                         ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
                         : 'bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)]'
@@ -650,53 +1042,86 @@ function StudyCenterInner() {
 
             {breakBanner && (
               <div className="rounded bg-[var(--arc-success-soft)] border border-[var(--arc-success)]/35 p-3 text-xs text-[var(--arc-text)]">
-                Session block complete! Take a 5-minute break, hydrate, and stretch before your next block.
+                Session block complete! Take a short break, hydrate, and stretch before your next block.
+              </div>
+            )}
+
+            {reconciliationNotice && (
+              <div className="rounded bg-[var(--arc-warning-soft)] border border-[var(--arc-warning)]/35 p-2.5 text-xs text-[var(--arc-text)]">
+                {reconciliationNotice}
               </div>
             )}
 
             <div className="flex flex-col items-center justify-center rounded-2xl bg-[var(--arc-surface-muted)]/60 py-3">
               <FocusRingProgress
-                progressPercent={
-                  plannedMins > 0
-                    ? Math.round(((plannedMins * 60 - secondsLeft) / (plannedMins * 60)) * 100)
-                    : 0
-                }
+                progressPercent={liveTick.progressPercent}
                 active={timerStatus === 'running'}
               >
-                <div className="font-mono text-4xl font-bold tracking-tight">
+                <div className="font-mono text-4xl font-bold tracking-tight" data-testid="focus-timer-clock">
                   {formattedClock}
                 </div>
                 <div className="mt-1 text-[11px] text-[var(--arc-text-muted)]">
                   {timerStatus === 'idle'
-                    ? 'Ready'
+                    ? `Ready · ${plannedMins}m`
                     : timerStatus === 'running'
-                    ? `${Math.floor(elapsedSeconds / 60)}m elapsed`
-                    : 'Paused'}
+                    ? `${Math.floor(elapsedSeconds / 60)}m ${elapsedSeconds % 60}s elapsed`
+                    : `Paused · ${Math.floor(elapsedSeconds / 60)}m logged`}
                 </div>
               </FocusRingProgress>
               <div className="mt-1 text-[11px] text-[var(--arc-text-muted)] text-center px-3">
-                Unfinished sessions never count toward completed study time
+                Wall-clock timestamp recovery keeps active sessions accurate across tabs and screen locks; browser closure pauses alerts until return.
+              </div>
+            </div>
+
+            {/* Duration Presets (1–180m) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-[var(--arc-text-muted)]">
+                <span>Quick Duration Presets</span>
+                {timerStatus !== 'idle' && (
+                  <span className="text-[var(--arc-warning)] font-medium">
+                    Reset or complete session to edit duration
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {FOCUS_PRESET_MINUTES.map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    disabled={timerStatus !== 'idle'}
+                    onClick={() => selectPresetDuration(mins)}
+                    className={`min-h-[36px] rounded-md border px-2.5 text-xs font-medium arc-mono transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      plannedMins === mins && !durationError
+                        ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)] font-semibold'
+                        : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)]'
+                    }`}
+                  >
+                    {mins}m
+                  </button>
+                ))}
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-[var(--arc-text-muted)]">
-                  Minutes
+                  Custom Minutes ({FOCUS_MIN_MINUTES}–{FOCUS_MAX_MINUTES})
                 </label>
                 <Input
                   type="number"
                   inputMode="numeric"
-                  min={5}
-                  max={180}
+                  min={FOCUS_MIN_MINUTES}
+                  max={FOCUS_MAX_MINUTES}
                   disabled={timerStatus !== 'idle'}
-                  value={plannedMins}
-                  onChange={(e) => {
-                    const v = Math.max(5, Number(e.target.value) || 25);
-                    setPlannedMins(v);
-                    setSecondsLeft(v * 60);
-                  }}
+                  value={durationDraft}
+                  onChange={(e) => applyCustomDuration(e.target.value)}
+                  aria-label="Custom focus duration minutes"
                 />
+                {durationError && (
+                  <p role="alert" className="mt-1 text-[11px] text-[var(--arc-danger)]">
+                    {durationError}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-[var(--arc-text-muted)]">
@@ -739,8 +1164,13 @@ function StudyCenterInner() {
 
             <div className="flex flex-wrap gap-2">
               {timerStatus === 'idle' ? (
-                <Button className="flex-1" onClick={() => void startTimer()}>
-                  <Play className="h-4 w-4" /> Start Focus Session
+                <Button
+                  className="flex-1"
+                  onClick={() => void startTimer()}
+                  disabled={Boolean(durationError) || timerBusy}
+                  loading={timerBusy}
+                >
+                  <Play className="h-4 w-4" /> Start {plannedMins}m Focus Session
                 </Button>
               ) : (
                 <>
@@ -748,6 +1178,7 @@ function StudyCenterInner() {
                     variant="secondary"
                     className="flex-1"
                     onClick={() => void pauseOrResumeTimer()}
+                    disabled={timerBusy}
                   >
                     {timerStatus === 'running' ? (
                       <>
@@ -759,11 +1190,20 @@ function StudyCenterInner() {
                       </>
                     )}
                   </Button>
-                  <Button className="flex-1" onClick={() => void completeTimer()}>
+                  <Button
+                    className="flex-1"
+                    onClick={() => void completeTimer()}
+                    disabled={timerBusy}
+                  >
                     <CheckCircle2 className="h-4 w-4" /> Complete & Log
                   </Button>
-                  <Button variant="danger" onClick={() => void abandonTimer()}>
-                    <Square className="h-4 w-4" /> Abandon
+                  <Button
+                    variant="danger"
+                    onClick={() => void abandonTimer()}
+                    disabled={timerBusy}
+                    aria-label="Reset or abandon active focus session"
+                  >
+                    <Square className="h-4 w-4" /> Reset
                   </Button>
                 </>
               )}

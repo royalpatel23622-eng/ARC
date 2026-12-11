@@ -209,7 +209,7 @@ export default function SettingsPage() {
                 </label>
                 <Input
                   type="number"
-                  min={5}
+                  min={1}
                   max={180}
                   value={profile.default_focus_minutes}
                   onChange={(e) =>

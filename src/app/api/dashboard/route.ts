@@ -12,6 +12,7 @@ import {
   partitionRevisions,
 } from '@/lib/domain/calculations';
 import { ensureQuotesSeeded } from '@/lib/domain/quotes';
+import { partitionStudyTasks } from '@/lib/domain/study-tasks';
 
 export async function GET() {
   const auth = await requireApiAuth();
@@ -78,6 +79,7 @@ export async function GET() {
   });
 
   const revParts = partitionRevisions(revisions, todayStr);
+  const studyTodoParts = partitionStudyTasks(tasks);
 
   const projectSummaries = projects
     .filter((p) => p.status !== 'archived')
@@ -132,6 +134,11 @@ export async function GET() {
     },
     topThreeTasks,
     todayTasks,
+    studyTodos: {
+      pending: studyTodoParts.pending.slice(0, 6),
+      pendingCount: studyTodoParts.pending.length,
+      completedCount: studyTodoParts.completed.length,
+    },
     upcomingDeadlines,
     projectSummaries,
     followUpsDue,

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   CheckCircle2,
@@ -32,6 +32,11 @@ import {
   Textarea,
 } from '@/components/ui/Primitives';
 import { formatCurrency, getTodayDateStr, getWeekBounds } from '@/lib/domain/calculations';
+import {
+  applyOptimisticTaskPatch,
+  restoreTaskSnapshot,
+  TaskMutationTracker,
+} from '@/lib/domain/task-optimistic';
 import type {
   Goal,
   Milestone,
@@ -122,6 +127,7 @@ function PlanPageInner() {
   const [goalMilestoneDrafts, setGoalMilestoneDrafts] = useState<Record<string, string>>({});
 
   const [todayStr, setTodayStr] = useState('');
+  const planTrackerRef = useRef(new TaskMutationTracker());
   const weekBounds = useMemo(
     () => (todayStr ? getWeekBounds(todayStr) : { start: '', end: '' }),
     [todayStr]
@@ -284,19 +290,85 @@ function PlanPageInner() {
   };
 
   const patchTask = async (id: string, body: Record<string, unknown>) => {
-    await fetch(`/api/tasks/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    window.dispatchEvent(new CustomEvent('arc:data-updated'));
-    await loadAll();
+    const current = tasks.find((t) => t.id === id) || null;
+    const isStatusToggle = 'status' in body && Object.keys(body).length === 1;
+    const op = isStatusToggle ? 'toggle' : 'edit';
+    const tracker = planTrackerRef.current;
+    const beg = tracker.begin(id, op, current);
+    if (!beg.accepted || !beg.snapshot) return;
+
+    const optimisticPatch = { ...body } as Partial<Task>;
+    if (body.status === 'done') {
+      optimisticPatch.completed_at = new Date().toISOString();
+    } else if (body.status && body.status !== 'done') {
+      optimisticPatch.completed_at = null;
+    }
+
+    // Immediate optimistic update for status toggles & direct field patches
+    if (!('add_subtask' in body) && !('toggle_subtask_id' in body) && !('delete_subtask_id' in body)) {
+      setTasks((prev) => applyOptimisticTaskPatch(prev, id, optimisticPatch));
+    }
+
+    try {
+      const res = await fetch(`/api/tasks/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = (await res.json().catch(() => ({}))) as { task?: Task; spawnedTask?: Task | null; error?: string };
+      if (!res.ok) {
+        const { shouldRollback } = tracker.finishError(id, op, beg.seq);
+        if (shouldRollback) {
+          setTasks((prev) => restoreTaskSnapshot(prev, beg.snapshot!));
+        }
+        setError(json.error || 'Could not update task.');
+        return;
+      }
+      if (tracker.finishSuccess(id, op, beg.seq) && json.task) {
+        setTasks((prev) => {
+          const next = prev.map((t) => (t.id === id ? json.task! : t));
+          return json.spawnedTask ? [json.spawnedTask, ...next] : next;
+        });
+      }
+    } catch {
+      const { shouldRollback } = tracker.finishError(id, op, beg.seq);
+      if (shouldRollback) {
+        setTasks((prev) => restoreTaskSnapshot(prev, beg.snapshot!));
+      }
+      setError('Network error while updating task. Reverted.');
+    }
   };
 
   const deleteTask = async (id: string) => {
-    await fetch(`/api/tasks/${id}`, { method: 'DELETE' });
-    window.dispatchEvent(new CustomEvent('arc:data-updated'));
-    await loadAll();
+    const current = tasks.find((t) => t.id === id) || null;
+    const tracker = planTrackerRef.current;
+    const beg = tracker.begin(id, 'delete', current);
+    if (!beg.accepted || !beg.snapshot) return;
+
+    let originalIdx = 0;
+    setTasks((prev) => {
+      originalIdx = Math.max(0, prev.findIndex((t) => t.id === id));
+      return prev.filter((t) => t.id !== id);
+    });
+
+    try {
+      const res = await fetch(`/api/tasks/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const { shouldRollback } = tracker.finishError(id, 'delete', beg.seq);
+        if (shouldRollback) {
+          setTasks((prev) => restoreTaskSnapshot(prev, beg.snapshot!, originalIdx));
+        }
+        setError('Could not delete task.');
+        return;
+      }
+      tracker.finishSuccess(id, 'delete', beg.seq);
+    } catch {
+      const { shouldRollback } = tracker.finishError(id, 'delete', beg.seq);
+      if (shouldRollback) {
+        setTasks((prev) => restoreTaskSnapshot(prev, beg.snapshot!, originalIdx));
+      }
+      setError('Network error while deleting task. Restored.');
+    }
   };
 
   const handleCreateProject = async (e: React.FormEvent) => {

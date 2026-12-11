@@ -76,12 +76,13 @@ export type UserTableName = Exclude<keyof TableMap, 'profiles'>;
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
   { id: 'priorities', label: 'Top 3 Priorities', visible: true, order: 0 },
   { id: 'study', label: 'Study Target & Actual', visible: true, order: 1 },
-  { id: 'tasks', label: 'Today Tasks', visible: true, order: 2 },
-  { id: 'deadlines', label: 'Upcoming Deadlines', visible: true, order: 3 },
-  { id: 'projects', label: 'Current Projects', visible: true, order: 4 },
-  { id: 'network', label: 'Follow-ups & Network', visible: true, order: 5 },
-  { id: 'notes', label: 'Recent Notes', visible: true, order: 6 },
-  { id: 'quote', label: 'Daily Quote', visible: true, order: 7 },
+  { id: 'study_todos', label: 'Study To-Do', visible: true, order: 2 },
+  { id: 'tasks', label: 'Today Tasks', visible: true, order: 3 },
+  { id: 'deadlines', label: 'Upcoming Deadlines', visible: true, order: 4 },
+  { id: 'projects', label: 'Current Projects', visible: true, order: 5 },
+  { id: 'network', label: 'Follow-ups & Network', visible: true, order: 6 },
+  { id: 'notes', label: 'Recent Notes', visible: true, order: 7 },
+  { id: 'quote', label: 'Daily Quote', visible: true, order: 8 },
 ];
 
 export interface ListOptions {

@@ -3,6 +3,7 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 export type DashboardWidgetId =
   | 'priorities'
   | 'study'
+  | 'study_todos'
   | 'tasks'
   | 'deadlines'
   | 'projects'

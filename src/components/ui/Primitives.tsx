@@ -24,7 +24,8 @@ export function Card({
   className,
   interactive = false,
   accent = false,
-}: {
+  ...props
+}: React.HTMLAttributes<HTMLElement> & {
   children: React.ReactNode;
   className?: string;
   interactive?: boolean;
@@ -32,6 +33,7 @@ export function Card({
 }) {
   return (
     <section
+      {...props}
       className={cn(
         accent ? 'arc-hero-accent p-4 sm:p-5' : 'arc-card p-4 sm:p-5',
         interactive && !accent && 'arc-card-interactive',
