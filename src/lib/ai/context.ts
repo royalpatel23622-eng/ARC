@@ -74,10 +74,10 @@ export async function retrieveGroundedAiContext(
           : [
               ...active.map(
                 (t) =>
-                  `- [id:${t.id}] [${t.priority.toUpperCase()}] ${t.title} (status:${t.status}, due:${t.due_date || 'none'}, top3:${t.is_top_three})`
+                  `- [id:${t.id}] [${t.priority.toUpperCase()}] ${t.title} (status:${t.status}, created:${t.created_at.slice(0, 10)}, due:${t.due_date || 'none'}, top3:${t.is_top_three})`
               ),
               ...doneRecent.map(
-                (t) => `- [DONE id:${t.id}] ${t.title} (completed:${t.completed_at?.slice(0, 10) || 'unknown'})`
+                (t) => `- [DONE id:${t.id}] ${t.title} (created:${t.created_at.slice(0, 10)}, completed:${t.completed_at?.slice(0, 10) || 'unknown'})`
               ),
             ].join('\n'))
     );

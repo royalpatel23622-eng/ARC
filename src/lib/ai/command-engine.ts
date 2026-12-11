@@ -2,6 +2,10 @@ import { isAiConfigured } from '@/lib/config';
 import { getAiProvider } from '@/lib/ai/provider';
 import { extractTemporalInfo } from '@/lib/ai/date-parser';
 import {
+  isTaskDeletionIntent,
+  resolveTaskDeletionQuery,
+} from '@/lib/ai/task-deletion';
+import {
   isValidCalendarDate,
   llmCommandExtractionSchema,
   structuredPendingActionSchema,
@@ -428,6 +432,67 @@ export async function interpretNaturalCommand(params: {
 }): Promise<CommandInterpretation> {
   const rawCommand = params.rawCommand.trim();
   const todayStr = getTodayDateStr(params.profile.timezone);
+
+  // Check task deletion intent deterministically first (NEVER auto-executes without explicit approval)
+  if (isTaskDeletionIntent(rawCommand)) {
+    const deletion = await resolveTaskDeletionQuery(
+      params.repo,
+      params.userId,
+      params.profile,
+      rawCommand
+    );
+    if (deletion.status === 'matched_single' || deletion.status === 'matched_bulk') {
+      return {
+        outcome: 'needs_approval',
+        engineUsed: 'deterministic',
+        domain: 'Personal',
+        confidence: 'high',
+        reason: deletion.responseText,
+        matchedEntities: {
+          subjectId: null,
+          subjectName: null,
+          projectId: null,
+          projectName: null,
+          examId: null,
+          examName: null,
+          examDate: null,
+        },
+        proposedAction: deletion.pendingAction,
+        clarificationQuestion: null,
+        clarificationOptions: [],
+        duplicateTask: null,
+        aiWarning: null,
+      };
+    }
+
+    return {
+      outcome: 'clarify',
+      engineUsed: 'deterministic',
+      domain: 'Personal',
+      confidence: 'low',
+      reason: deletion.responseText,
+      matchedEntities: {
+        subjectId: null,
+        subjectName: null,
+        projectId: null,
+        projectName: null,
+        examId: null,
+        examName: null,
+        examDate: null,
+      },
+      proposedAction: null,
+      clarificationQuestion: deletion.responseText,
+      clarificationOptions:
+        deletion.status === 'multiple_matches'
+          ? deletion.tasks.slice(0, 4).map((t) => ({
+              label: `Delete "${t.title}"`,
+              resolvedCommand: `Delete task "${t.title}"`,
+            }))
+          : [],
+      duplicateTask: null,
+      aiWarning: null,
+    };
+  }
 
   const [subjects, projects, exams, tasks] = await Promise.all([
     params.repo.list('subjects', params.userId),

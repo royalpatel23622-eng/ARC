@@ -6,6 +6,11 @@ import { getRepository } from '@/lib/db';
 import { parseProposedActionFromText } from '@/lib/ai/actions';
 import { retrieveGroundedAiContext } from '@/lib/ai/context';
 import { getAiProvider } from '@/lib/ai/provider';
+import {
+  isTaskDeletionIntent,
+  resolveTaskDeletionQuery,
+} from '@/lib/ai/task-deletion';
+import type { AiPendingAction } from '@/lib/types';
 
 export async function GET(request: Request) {
   const auth = await requireApiAuth();
@@ -106,6 +111,44 @@ export async function POST(request: Request) {
     parsed.data.message
   );
 
+  // Deterministic grounded task-deletion resolution (always requires explicit confirmation)
+  if (isTaskDeletionIntent(parsed.data.message)) {
+    const deletionRes = await resolveTaskDeletionQuery(
+      repo,
+      auth.user.id,
+      profile,
+      parsed.data.message
+    );
+    const pendingAction: AiPendingAction | null =
+      deletionRes.status === 'matched_single' || deletionRes.status === 'matched_bulk'
+        ? (deletionRes.pendingAction as unknown as AiPendingAction)
+        : null;
+
+    const sources =
+      deletionRes.status === 'matched_single'
+        ? [{ type: 'task', id: deletionRes.task.id, title: deletionRes.task.title }]
+        : deletionRes.status === 'matched_bulk' || deletionRes.status === 'multiple_matches'
+          ? deletionRes.tasks.slice(0, 6).map((t) => ({ type: 'task', id: t.id, title: t.title }))
+          : [];
+
+    const assistantMsg = await repo.insert('ai_messages', auth.user.id, {
+      conversation_id: conversationId,
+      role: 'assistant',
+      content: deletionRes.responseText,
+      pending_action: pendingAction,
+      action_status: pendingAction ? 'pending' : null,
+      sources,
+    });
+
+    await repo.update('ai_conversations', auth.user.id, conversationId, {});
+
+    return NextResponse.json({
+      conversationId,
+      userMessage: userMsg,
+      assistantMessage: assistantMsg,
+    });
+  }
+
   const systemPrompt = `You are ARC, the user's private personal command assistant.
 STRICT GROUNDING RULES:
 1. Base all factual statements about the user's tasks, projects, study progress, mock tests, contacts, notes, and finances ONLY on the SAVED USER RECORDS provided below.
@@ -116,6 +159,7 @@ Supported arc-action schemas:
 - {"type":"create_task","summary":"Create task: ...","payload":{"title":"...","description":"...","domain":"Study|Business|Personal|Finance","priority":"high","due_date":"YYYY-MM-DD or null","estimated_minutes":60}}
 - {"type":"create_study_plan_tasks","summary":"Create study plan tasks","payload":{"tasks":[{"title":"...","description":"...","due_date":"YYYY-MM-DD or null","estimated_minutes":60}]}}
 - {"type":"update_task_deadline","summary":"Update deadline for ...","payload":{"task_id":"<exact id>","due_date":"YYYY-MM-DD"}}
+- {"type":"delete_tasks","summary":"Delete task(s): ...","payload":{"task_ids":["<exact id>"],"mode":"single|bulk_completed"}}
 - {"type":"set_daily_priorities","summary":"Pin Top 3 daily priorities","payload":{"task_ids":["<exact id>"],"rationale":"..."}}
 - {"type":"create_note","summary":"Save note to Vault: ...","payload":{"title":"...","content":"...","folder":"ARC Assistant"}}
 - {"type":"create_revision","summary":"Schedule revision: ...","payload":{"title":"...","due_date":"YYYY-MM-DD"}}

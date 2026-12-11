@@ -581,6 +581,7 @@ export interface AiConversation {
 export type AiPendingActionType =
   | 'create_task'
   | 'update_task_deadline'
+  | 'delete_tasks'
   | 'set_daily_priorities'
   | 'create_note'
   | 'create_revision'

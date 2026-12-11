@@ -64,6 +64,12 @@ export const setDailyPrioritiesPayloadSchema = z.object({
   rationale: z.string().max(500).optional(),
 });
 
+export const deleteTasksPayloadSchema = z.object({
+  task_ids: z.array(z.string().trim().min(1)).min(1).max(50),
+  mode: z.enum(['single', 'bulk_completed', 'bulk_filtered']).optional().default('single'),
+  reason: z.string().max(300).optional(),
+});
+
 export const createNotePayloadSchema = z.object({
   title: z.string().trim().min(1).max(240),
   content: z.string().max(8000).optional().default(''),
@@ -101,6 +107,11 @@ export const structuredPendingActionSchema = z.discriminatedUnion('type', [
     type: z.literal('set_daily_priorities'),
     summary: z.string().trim().min(1).max(280),
     payload: setDailyPrioritiesPayloadSchema,
+  }),
+  z.object({
+    type: z.literal('delete_tasks'),
+    summary: z.string().trim().min(1).max(280),
+    payload: deleteTasksPayloadSchema,
   }),
   z.object({
     type: z.literal('create_note'),
@@ -145,7 +156,7 @@ export interface TaskSourceAttribution {
   confidence: 'high' | 'medium' | 'low';
   matchedEntityLabel?: string | null;
   undoSnapshot?: {
-    operation: 'created' | 'updated';
+    operation: 'created' | 'updated' | 'deleted';
     table: 'tasks' | 'notes' | 'revisions';
     createdIds: string[];
     previousState?: Array<{
@@ -153,6 +164,32 @@ export interface TaskSourceAttribution {
       due_date?: string | null;
       is_top_three?: boolean;
       priority?: string;
+    }>;
+    deletedTasks?: Array<{
+      id: string;
+      title: string;
+      description: string;
+      status: 'todo' | 'in_progress' | 'done';
+      priority: 'low' | 'medium' | 'high' | 'urgent';
+      due_date: string | null;
+      start_date: string | null;
+      is_top_three: boolean;
+      project_id: string | null;
+      goal_id: string | null;
+      subject_id: string | null;
+      chapter_id: string | null;
+      topic_id: string | null;
+      recurrence: 'none' | 'daily' | 'weekly' | 'monthly';
+      reminder_at: string | null;
+      estimated_minutes: number | null;
+      actual_minutes: number | null;
+      completed_at: string | null;
+    }>;
+    deletedSubtasks?: Array<{
+      oldTaskId: string;
+      title: string;
+      completed: boolean;
+      sort_order: number;
     }>;
   };
   recordedAt: string;

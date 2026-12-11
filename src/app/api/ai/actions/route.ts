@@ -8,6 +8,8 @@ const actionDecisionSchema = z.discriminatedUnion('decision', [
   z.object({
     messageId: z.string().min(1),
     decision: z.enum(['confirm', 'reject']),
+    expectedTaskIds: z.array(z.string()).optional(),
+    expiresAtMs: z.number().int().positive().optional(),
   }),
   z.object({
     decision: z.literal('undo'),
@@ -46,6 +48,26 @@ export async function POST(request: Request) {
   }
   if (msg.action_status !== 'pending') {
     return NextResponse.json({ error: 'This action has already been processed.' }, { status: 409 });
+  }
+
+  if (data.expiresAtMs && Date.now() > data.expiresAtMs) {
+    return NextResponse.json(
+      { error: 'Approval session has expired. Please review and confirm manually.' },
+      { status: 409 }
+    );
+  }
+
+  if (data.expectedTaskIds && Array.isArray(msg.pending_action.payload?.task_ids)) {
+    const actualIds = (msg.pending_action.payload.task_ids as unknown[]).map(String);
+    const sameBinding =
+      actualIds.length === data.expectedTaskIds.length &&
+      actualIds.every((id, idx) => id === data.expectedTaskIds![idx]);
+    if (!sameBinding) {
+      return NextResponse.json(
+        { error: 'Approval binding mismatch against target tasks.' },
+        { status: 409 }
+      );
+    }
   }
 
   if (data.decision === 'reject') {

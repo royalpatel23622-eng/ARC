@@ -346,6 +346,101 @@ export async function executeConfirmedAiAction(
     };
   }
 
+  if (validAction.type === 'delete_tasks') {
+    const uniqueIds = Array.from(new Set(validAction.payload.task_ids));
+    const existingTargets = (
+      await Promise.all(uniqueIds.map((id) => repo.getById('tasks', userId, id)))
+    ).filter((t): t is NonNullable<typeof t> => Boolean(t));
+
+    if (existingTargets.length === 0) {
+      throw new Error('Target task not found or access unauthorized.');
+    }
+
+    const allSubtasks = await repo.list('task_subtasks', userId);
+    const deletedSnapshots: NonNullable<
+      NonNullable<TaskSourceAttribution['undoSnapshot']>['deletedTasks']
+    > = [];
+    const deletedSubtasks: NonNullable<
+      NonNullable<TaskSourceAttribution['undoSnapshot']>['deletedSubtasks']
+    > = [];
+    const deletedIds: string[] = [];
+
+    for (const target of existingTargets) {
+      const targetSubtasks = allSubtasks.filter((s) => s.task_id === target.id);
+      const removed = await repo.remove('tasks', userId, target.id);
+      if (removed) {
+        deletedIds.push(target.id);
+        deletedSnapshots.push({
+          id: target.id,
+          title: target.title,
+          description: target.description,
+          status: target.status,
+          priority: target.priority,
+          due_date: target.due_date,
+          start_date: target.start_date,
+          is_top_three: target.is_top_three,
+          project_id: target.project_id,
+          goal_id: target.goal_id,
+          subject_id: target.subject_id,
+          chapter_id: target.chapter_id,
+          topic_id: target.topic_id,
+          recurrence: target.recurrence,
+          reminder_at: target.reminder_at,
+          estimated_minutes: target.estimated_minutes,
+          actual_minutes: target.actual_minutes,
+          completed_at: target.completed_at,
+        });
+        for (const sub of targetSubtasks) {
+          deletedSubtasks.push({
+            oldTaskId: target.id,
+            title: sub.title,
+            completed: sub.completed,
+            sort_order: sub.sort_order,
+          });
+        }
+      }
+    }
+
+    if (deletedIds.length === 0) {
+      throw new Error('Failed to delete matching tasks from storage.');
+    }
+
+    const snapshot: TaskSourceAttribution = {
+      taskId: deletedIds[0],
+      domain: 'Personal',
+      sourceKind: options.sourceKind || 'ai_chat',
+      sourceExcerpt: options.sourceExcerpt || validAction.summary,
+      confidence: 'high',
+      undoSnapshot: {
+        operation: 'deleted',
+        table: 'tasks',
+        createdIds: deletedIds,
+        deletedTasks: deletedSnapshots,
+        deletedSubtasks,
+      },
+      recordedAt: new Date().toISOString(),
+    };
+
+    const memory = await repo.insert('ai_memories', userId, {
+      category: 'task_attribution',
+      content: JSON.stringify(snapshot),
+      source_type: options.sourceKind || 'ai_chat',
+      source_id: deletedIds[0],
+    });
+
+    const summaryLabel =
+      deletedSnapshots.length === 1
+        ? `Deleted task "${deletedSnapshots[0].title}".`
+        : `Deleted ${deletedSnapshots.length} tasks.`;
+
+    return {
+      message: summaryLabel,
+      createdIds: deletedIds,
+      undoId: memory.id,
+      attribution: snapshot,
+    };
+  }
+
   if (validAction.type === 'create_note') {
     const note = await repo.insert('notes', userId, {
       title: validAction.payload.title,
@@ -480,6 +575,49 @@ export async function undoExecutedAction(
         if (restored) undoneCount += 1;
       }
     }
+  } else if (snap.operation === 'deleted' && snap.deletedTasks) {
+    const idMap = new Map<string, string>();
+    for (const savedTask of snap.deletedTasks) {
+      const restored = await repo.insert('tasks', userId, {
+        title: savedTask.title,
+        description: savedTask.description,
+        status: savedTask.status,
+        priority: savedTask.priority,
+        due_date: savedTask.due_date,
+        start_date: savedTask.start_date,
+        is_top_three: savedTask.is_top_three,
+        project_id: savedTask.project_id,
+        goal_id: savedTask.goal_id,
+        subject_id: savedTask.subject_id,
+        chapter_id: savedTask.chapter_id,
+        topic_id: savedTask.topic_id,
+        recurrence: savedTask.recurrence,
+        reminder_at: savedTask.reminder_at,
+        estimated_minutes: savedTask.estimated_minutes,
+        actual_minutes: savedTask.actual_minutes,
+        completed_at: savedTask.completed_at,
+      });
+      idMap.set(savedTask.id, restored.id);
+      undoneCount += 1;
+    }
+    if (snap.deletedSubtasks && snap.deletedSubtasks.length > 0) {
+      const toInsert = snap.deletedSubtasks
+        .map((sub) => {
+          const newTaskId = idMap.get(sub.oldTaskId);
+          return newTaskId
+            ? {
+                task_id: newTaskId,
+                title: sub.title,
+                completed: sub.completed,
+                sort_order: sub.sort_order,
+              }
+            : null;
+        })
+        .filter((s): s is NonNullable<typeof s> => Boolean(s));
+      if (toInsert.length > 0) {
+        await repo.insertMany('task_subtasks', userId, toInsert);
+      }
+    }
   }
 
   await repo.remove('ai_memories', userId, memory.id);
@@ -489,6 +627,8 @@ export async function undoExecutedAction(
     message:
       snap.operation === 'created'
         ? `Undid creation (${undoneCount} item${undoneCount === 1 ? '' : 's'} removed).`
-        : `Restored previous state on ${undoneCount} task(s).`,
+        : snap.operation === 'deleted'
+          ? `Restored ${undoneCount} deleted task(s).`
+          : `Restored previous state on ${undoneCount} task(s).`,
   };
 }

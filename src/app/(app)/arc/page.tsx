@@ -8,6 +8,9 @@ import {
   MessageSquarePlus,
   Mic,
   MicOff,
+  Pause,
+  Play,
+  Radio,
   RotateCcw,
   Send,
   Settings,
@@ -29,9 +32,13 @@ import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
 import {
   buildApprovalPromptSpeech,
   canSubmitVoiceTranscript,
+  CONTINUOUS_INACTIVITY_MESSAGE,
+  CONTINUOUS_INACTIVITY_MS,
   createBoundApprovalSession,
   evaluateSpokenApprovalAttempt,
   extractSpeechTranscripts,
+  MAX_SILENT_RESTARTS_WITHIN_WINDOW,
+  VoiceInactivityController,
   type BoundApprovalSession,
   type SpeechResultItemLike,
 } from '@/lib/ai/voice-workflow';
@@ -53,12 +60,15 @@ type ConsoleState =
   | 'processing'
   | 'speaking'
   | 'awaiting_approval'
+  | 'paused'
+  | 'paused_inactivity'
   | 'error';
 
 interface BrowserSpeechRecognition {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
+  onspeechstart?: (() => void) | null;
   onresult: ((ev: { results: ArrayLike<SpeechResultItemLike> }) => void) | null;
   onerror: ((ev: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -70,45 +80,58 @@ interface BrowserSpeechRecognition {
 const SUGGESTED_PROMPTS = [
   'What are my top priorities today?',
   'Which JEE chapters need revision?',
+  'Delete all completed tasks.',
   'Analyse my last five mock tests.',
-  'Build a weekly study plan using my available schedule.',
   'Which founders need a follow-up?',
 ];
 
 function ArcVoiceRing({
   state,
+  continuousMode,
   compact,
   liveCaption,
 }: {
   state: ConsoleState;
+  continuousMode: boolean;
   compact: boolean;
   liveCaption?: string;
 }) {
   const gradColors =
     state === 'error'
       ? { a: '#EF4444', b: '#F97316', c: '#FCA5A5' }
-      : state === 'awaiting_approval'
-        ? { a: '#FBBF24', b: '#FF6D1F', c: '#F5E7C6' }
-        : state === 'speaking'
-          ? { a: '#34D399', b: '#38BDF8', c: '#FBBF24' }
-          : state === 'processing'
-            ? { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' }
-            : state === 'listening'
-              ? { a: '#FF6D1F', b: '#FBBF24', c: '#34D399' }
-              : { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' };
+      : state === 'paused_inactivity' || state === 'paused'
+        ? { a: '#D99B26', b: '#A39E93', c: '#6B675E' }
+        : state === 'awaiting_approval'
+          ? { a: '#FBBF24', b: '#FF6D1F', c: '#F5E7C6' }
+          : state === 'speaking'
+            ? { a: '#34D399', b: '#38BDF8', c: '#FBBF24' }
+            : state === 'processing'
+              ? { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' }
+              : state === 'listening'
+                ? continuousMode
+                  ? { a: '#34D399', b: '#FF6D1F', c: '#FBBF24' }
+                  : { a: '#FF6D1F', b: '#FBBF24', c: '#34D399' }
+                : { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' };
 
   const statusText =
     state === 'listening'
-      ? liveCaption?.trim() || 'Listening... speak naturally'
+      ? liveCaption?.trim() ||
+        (continuousMode ? 'Continuous listening · Speak naturally' : 'Listening · Speak naturally')
       : state === 'processing'
         ? 'Searching saved records...'
         : state === 'speaking'
           ? 'Speaking response'
           : state === 'awaiting_approval'
             ? 'Confirmation required · Say Yes or No'
-            : state === 'error'
-              ? 'Voice interrupted · Retry or type below'
-              : 'Ready when you are';
+            : state === 'paused_inactivity'
+              ? CONTINUOUS_INACTIVITY_MESSAGE
+              : state === 'paused'
+                ? 'Continuous voice paused'
+                : state === 'error'
+                  ? 'Voice interrupted · Retry or type below'
+                  : continuousMode
+                    ? 'Continuous voice ready'
+                    : 'Ready when you are';
 
   const containerSize = compact ? 'h-16 w-16 sm:h-20 sm:w-20' : 'h-40 w-40';
   const svgSize = compact ? 'h-16 w-16 sm:h-20 sm:w-20' : 'h-40 w-40';
@@ -175,21 +198,33 @@ function ArcVoiceRing({
 
           <g
             style={{ transformOrigin: '110px 110px' }}
-            className={state === 'processing' ? 'arc-orb-spin-fast' : 'arc-orb-spin'}
+            className={
+              state === 'processing'
+                ? 'arc-orb-spin-fast'
+                : state === 'paused' || state === 'paused_inactivity'
+                  ? ''
+                  : 'arc-orb-spin'
+            }
           >
             <path
               d="M110 26 C154 24, 189 58, 192 106 C195 152, 158 190, 108 192 C60 194, 24 156, 28 108 C32 58, 68 28, 110 26 Z"
               stroke="url(#arc-plasma-a)"
-              strokeWidth={state === 'idle' ? '6' : '8'}
+              strokeWidth={state === 'idle' || state === 'paused' || state === 'paused_inactivity' ? '5' : '8'}
               strokeLinecap="round"
               filter="url(#arc-ring-glow)"
-              opacity="0.92"
+              opacity={state === 'paused' || state === 'paused_inactivity' ? '0.48' : '0.92'}
             />
           </g>
 
           <g
             style={{ transformOrigin: '110px 110px' }}
-            className={state === 'processing' ? 'arc-orb-spin' : 'arc-orb-spin-rev'}
+            className={
+              state === 'processing'
+                ? 'arc-orb-spin'
+                : state === 'paused' || state === 'paused_inactivity'
+                  ? ''
+                  : 'arc-orb-spin-rev'
+            }
           >
             <path
               d="M112 31 C159 35, 192 70, 186 116 C180 162, 146 190, 102 187 C58 184, 28 144, 34 100 C40 56, 72 28, 112 31 Z"
@@ -197,7 +232,7 @@ function ArcVoiceRing({
               strokeWidth="4.2"
               strokeLinecap="round"
               filter="url(#arc-ring-glow)"
-              opacity="0.88"
+              opacity={state === 'paused' || state === 'paused_inactivity' ? '0.4' : '0.88'}
             />
           </g>
         </svg>
@@ -218,15 +253,20 @@ function ArcVoiceRing({
       </div>
 
       <div className={compact ? 'min-w-0 flex-1 text-left' : 'text-center px-4'}>
+        <div className="flex flex-wrap items-center gap-2 justify-start">
+          {continuousMode && !compact && <span className="sr-only">Continuous voice mode active</span>}
+        </div>
         <p className="text-sm font-medium text-[#FAF3E1] break-words">{statusText}</p>
         {state === 'listening' && (
           <p className="mt-0.5 text-xs text-[#A39E93]">
-            Submitting automatically when you pause
+            {continuousMode
+              ? 'Continuous mode active · Pauses after 40s silence'
+              : 'Submitting automatically when you pause'}
           </p>
         )}
         {state === 'awaiting_approval' && (
           <p className="mt-0.5 text-xs text-[#FBBF24]">
-            Bound voice approval active · Or use buttons below
+            Bound voice approval active · Or tap buttons below
           </p>
         )}
       </div>
@@ -245,12 +285,19 @@ export default function ArcAssistantPage() {
   const [actionNotice, setActionNotice] = useState('');
   const [consoleState, setConsoleState] = useState<ConsoleState>('idle');
   const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(true);
+  const [continuousMode, setContinuousMode] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [undoIdsByMsg, setUndoIdsByMsg] = useState<Record<string, string>>({});
   const [activeApprovalSession, setActiveApprovalSession] =
     useState<BoundApprovalSession | null>(null);
 
+  const mountedRef = useRef(true);
+  const continuousModeRef = useRef(false);
+  const manuallyPausedRef = useRef(false);
+  const speechCancelledManuallyRef = useRef(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const recSessionIdRef = useRef(0);
+  const silentRestartCountRef = useRef(0);
   const approvalSessionRef = useRef<BoundApprovalSession | null>(null);
   const approvalTimerRef = useRef<number | null>(null);
   const sendingRef = useRef(false);
@@ -259,13 +306,35 @@ export default function ArcAssistantPage() {
     atMs: 0,
   });
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
   const startApprovalListeningRef = useRef<() => void>(() => {});
+  const startContinuousCommandRef = useRef<() => void>(() => {});
+  const startContinuousKeepDeadlineRef = useRef<() => void>(() => {});
   const sendMessageRef = useRef<
     (textToSend?: string, forceNewChat?: boolean, origin?: 'text' | 'voice') => Promise<void>
   >(async () => {});
   const handleActionDecisionRef = useRef<
     (messageId: string, decision: 'confirm' | 'reject') => Promise<void>
   >(async () => {});
+
+  const stopListening = useCallback(() => {
+    recSessionIdRef.current += 1;
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      rec.onspeechstart = null;
+      try {
+        rec.stop();
+      } catch {
+        // ignore stop errors on teardown
+      }
+    }
+  }, []);
+
+  const inactivityCtrlRef = useRef<VoiceInactivityController | null>(null);
 
   const clearApprovalSession = useCallback(() => {
     if (approvalTimerRef.current !== null) {
@@ -276,16 +345,10 @@ export default function ArcAssistantPage() {
     setActiveApprovalSession(null);
   }, []);
 
-  const stopListening = useCallback(() => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // ignore recognition stop hiccup
+  const stopSpeaking = useCallback((manual = true) => {
+    if (manual) {
+      speechCancelledManuallyRef.current = true;
     }
-    recognitionRef.current = null;
-  }, []);
-
-  const stopSpeaking = useCallback(() => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -293,37 +356,86 @@ export default function ArcAssistantPage() {
   }, []);
 
   const speakCleanText = useCallback(
-    (rawText: string, options?: { force?: boolean; onFinished?: () => void }) => {
-      if (
-        (!voiceSpeakEnabled && !options?.force) ||
-        typeof window === 'undefined' ||
-        !('speechSynthesis' in window)
-      ) {
-        options?.onFinished?.();
+    (
+      rawText: string,
+      options?: { force?: boolean; onFinished?: () => void; allowContinuousFollowup?: boolean }
+    ) => {
+      const canSpeak =
+        (voiceSpeakEnabled || options?.force) &&
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window;
+
+      const spoken = canSpeak ? cleanTextForSpeech(rawText) : '';
+
+      if (!canSpeak || !spoken) {
+        if (options?.onFinished) {
+          options.onFinished();
+        } else if (
+          options?.allowContinuousFollowup &&
+          inactivityCtrlRef.current?.shouldAutoRestartAfterTts({
+            continuousModeEnabled: continuousModeRef.current && !manuallyPausedRef.current,
+            mounted: mountedRef.current,
+          })
+        ) {
+          startContinuousCommandRef.current();
+        } else {
+          setConsoleState('idle');
+        }
         return;
       }
 
-      const spoken = cleanTextForSpeech(rawText);
+      // Close microphone strictly while ARC is speaking; do not count TTS against 40s inactivity
+      stopListening();
+      inactivityCtrlRef.current?.enterNonListeningPhase();
+      speechCancelledManuallyRef.current = false;
       window.speechSynthesis.cancel();
-      if (!spoken) {
-        options?.onFinished?.();
-        return;
-      }
 
       const utterance = new SpeechSynthesisUtterance(spoken);
       utterance.rate = 1.02;
-      utterance.onstart = () => setConsoleState('speaking');
-      utterance.onend = () => {
-        setConsoleState((prev) => (prev === 'speaking' ? 'idle' : prev));
-        options?.onFinished?.();
+      utterance.onstart = () => {
+        if (mountedRef.current) setConsoleState('speaking');
       };
-      utterance.onerror = () => {
+
+      const finish = () => {
+        if (!mountedRef.current) return;
+        const wasCancelled = speechCancelledManuallyRef.current;
+        speechCancelledManuallyRef.current = false;
+
+        if (wasCancelled) {
+          setConsoleState((prev) =>
+            prev === 'speaking'
+              ? continuousModeRef.current && manuallyPausedRef.current
+                ? 'paused'
+                : 'idle'
+              : prev
+          );
+          return;
+        }
+
+        if (options?.onFinished) {
+          options.onFinished();
+          return;
+        }
+
+        if (
+          options?.allowContinuousFollowup &&
+          inactivityCtrlRef.current?.shouldAutoRestartAfterTts({
+            continuousModeEnabled: continuousModeRef.current && !manuallyPausedRef.current,
+            mounted: mountedRef.current,
+          })
+        ) {
+          startContinuousCommandRef.current();
+          return;
+        }
+
         setConsoleState((prev) => (prev === 'speaking' ? 'idle' : prev));
-        options?.onFinished?.();
       };
+
+      utterance.onend = finish;
+      utterance.onerror = finish;
       window.speechSynthesis.speak(utterance);
     },
-    [voiceSpeakEnabled]
+    [stopListening, voiceSpeakEnabled]
   );
 
   const loadChat = useCallback(async (convId?: string | null) => {
@@ -332,14 +444,26 @@ export default function ArcAssistantPage() {
       const res = await fetch(`/api/ai/chat${qs}`);
       if (res.ok) {
         const json = (await res.json()) as AiChatState;
-        setState(json);
+        if (mountedRef.current) setState(json);
       }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
+    inactivityCtrlRef.current = new VoiceInactivityController({
+      timeoutMs: CONTINUOUS_INACTIVITY_MS,
+      onTimeout: () => {
+        if (!mountedRef.current) return;
+        stopListening();
+        setInterimCaption('');
+        setActionNotice('');
+        setError('');
+        setConsoleState('paused_inactivity');
+      },
+    });
     void loadChat();
     const w = window as unknown as {
       SpeechRecognition?: new () => BrowserSpeechRecognition;
@@ -349,7 +473,10 @@ export default function ArcAssistantPage() {
       queueMicrotask(() => setSpeechSupported(true));
     }
     return () => {
+      mountedRef.current = false;
+      continuousModeRef.current = false;
       stopListening();
+      inactivityCtrlRef.current?.dispose();
       clearApprovalSession();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -367,10 +494,19 @@ export default function ArcAssistantPage() {
       stopListening();
       clearApprovalSession();
 
+      const targetMsg = state?.messages.find((m) => m.id === messageId);
+      const expectedTaskIds = Array.isArray(targetMsg?.pending_action?.payload?.task_ids)
+        ? (targetMsg!.pending_action!.payload.task_ids as unknown[]).map(String)
+        : undefined;
+
       const res = await fetch('/api/ai/actions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messageId, decision }),
+        body: JSON.stringify({
+          messageId,
+          decision,
+          ...(expectedTaskIds ? { expectedTaskIds } : {}),
+        }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -395,14 +531,25 @@ export default function ArcAssistantPage() {
       });
       window.dispatchEvent(new CustomEvent('arc:data-updated'));
       await loadChat(state?.activeConversationId);
-      setConsoleState('idle');
+
+      // Resume continuous listening after spoken/manual confirmation if Continuous Mode remains enabled
+      if (
+        inactivityCtrlRef.current?.shouldAutoRestartAfterTts({
+          continuousModeEnabled: continuousModeRef.current && !manuallyPausedRef.current,
+          mounted: mountedRef.current,
+        })
+      ) {
+        speakCleanText(msg, { force: true, allowContinuousFollowup: true });
+      } else {
+        setConsoleState('idle');
+      }
     },
-    [clearApprovalSession, loadChat, showToast, state?.activeConversationId, stopListening]
+    [clearApprovalSession, loadChat, showToast, speakCleanText, state?.activeConversationId, state?.messages, stopListening]
   );
 
   const startApprovalListening = useCallback(() => {
     const session = approvalSessionRef.current;
-    if (!session || session.locked || Date.now() > session.expiresAtMs) {
+    if (!mountedRef.current || !session || session.locked || Date.now() > session.expiresAtMs) {
       clearApprovalSession();
       setConsoleState('idle');
       return;
@@ -414,12 +561,14 @@ export default function ArcAssistantPage() {
     };
     const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SpeechCtor) {
-      // Browser lacks SpeechRecognition -> fall back cleanly to visible Yes/No buttons
       setConsoleState('idle');
       return;
     }
 
     stopListening();
+    inactivityCtrlRef.current?.enterNonListeningPhase();
+    const mySessionId = ++recSessionIdRef.current;
+
     try {
       const rec = new SpeechCtor();
       rec.continuous = false;
@@ -429,7 +578,7 @@ export default function ArcAssistantPage() {
       let handledFinal = false;
 
       rec.onresult = (ev) => {
-        if (handledFinal) return;
+        if (handledFinal || mySessionId !== recSessionIdRef.current) return;
         const { finalText, interimText, hasFinal } = extractSpeechTranscripts(ev.results);
         if (interimText) setInterimCaption(interimText);
         if (!hasFinal) return;
@@ -456,19 +605,17 @@ export default function ArcAssistantPage() {
 
         if (evaluation.status === 'execute_confirm') {
           if (approvalSessionRef.current) approvalSessionRef.current.locked = true;
-          speakCleanText('Confirmed. Applying your action now.', { force: true });
           void handleActionDecisionRef.current(evaluation.messageId, 'confirm');
           return;
         }
 
         if (evaluation.status === 'execute_reject') {
           if (approvalSessionRef.current) approvalSessionRef.current.locked = true;
-          speakCleanText('Cancelled. No changes made.', { force: true });
           void handleActionDecisionRef.current(evaluation.messageId, 'reject');
           return;
         }
 
-        // Ambiguous response -> ask again and allow a retry if window remains valid
+        // Ambiguous speech -> keep pending action untouched, ask again cleanly
         setActionNotice('Heard an unclear reply. Say "Yes" to confirm or "No" to cancel.');
         speakCleanText(evaluation.promptSpeech, {
           force: true,
@@ -485,11 +632,13 @@ export default function ArcAssistantPage() {
       };
 
       rec.onerror = () => {
+        if (mySessionId !== recSessionIdRef.current) return;
         setInterimCaption('');
         setConsoleState((prev) => (prev === 'awaiting_approval' ? 'idle' : prev));
       };
 
       rec.onend = () => {
+        if (mySessionId !== recSessionIdRef.current) return;
         recognitionRef.current = null;
         if (!handledFinal) {
           setInterimCaption('');
@@ -501,7 +650,8 @@ export default function ArcAssistantPage() {
       rec.start();
       setConsoleState('awaiting_approval');
     } catch {
-      setConsoleState('idle');
+      setConsoleState('error');
+      setError('Could not auto-start voice confirmation. Tap Confirm or Reject below.');
     }
   }, [clearApprovalSession, speakCleanText, stopListening]);
 
@@ -516,7 +666,8 @@ export default function ArcAssistantPage() {
 
       clearApprovalSession();
       stopListening();
-      stopSpeaking();
+      stopSpeaking(true);
+      inactivityCtrlRef.current?.enterNonListeningPhase();
       setError('');
       setActionNotice('');
       setInterimCaption('');
@@ -550,7 +701,7 @@ export default function ArcAssistantPage() {
         await loadChat(json.conversationId || state?.activeConversationId);
 
         const assistantMsg = json.assistantMessage;
-        const shouldSpeak = origin === 'voice' || voiceSpeakEnabled;
+        const shouldSpeak = origin === 'voice' || continuousModeRef.current || voiceSpeakEnabled;
 
         if (assistantMsg?.pending_action && assistantMsg.action_status === 'pending') {
           if (shouldSpeak && speechSupported) {
@@ -576,7 +727,7 @@ export default function ArcAssistantPage() {
             });
           } else if (shouldSpeak) {
             speakCleanText(buildApprovalPromptSpeech(assistantMsg.pending_action), {
-              force: origin === 'voice',
+              force: origin === 'voice' || continuousModeRef.current,
             });
           } else {
             setConsoleState('idle');
@@ -585,7 +736,19 @@ export default function ArcAssistantPage() {
         }
 
         if (shouldSpeak && assistantMsg?.content) {
-          speakCleanText(assistantMsg.content, { force: origin === 'voice' });
+          speakCleanText(assistantMsg.content, {
+            force: origin === 'voice' || continuousModeRef.current,
+            allowContinuousFollowup: continuousModeRef.current && !manuallyPausedRef.current,
+          });
+        } else if (
+          continuousModeRef.current &&
+          !manuallyPausedRef.current &&
+          inactivityCtrlRef.current?.shouldAutoRestartAfterTts({
+            continuousModeEnabled: true,
+            mounted: mountedRef.current,
+          })
+        ) {
+          startContinuousCommandRef.current();
         } else {
           setConsoleState('idle');
         }
@@ -608,98 +771,228 @@ export default function ArcAssistantPage() {
     ]
   );
 
+  const launchRecognitionSession = useCallback(
+    (options?: { continuousTurn?: boolean; keepInactivityDeadline?: boolean }) => {
+      if (!mountedRef.current || sendingRef.current) return;
+
+      const w = window as unknown as {
+        SpeechRecognition?: new () => BrowserSpeechRecognition;
+        webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+      };
+      const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
+      if (!SpeechCtor) {
+        setError('Speech recognition is unavailable in this browser. Use text input below.');
+        setConsoleState('error');
+        return;
+      }
+
+      stopSpeaking(true);
+      clearApprovalSession();
+      stopListening();
+      setError('');
+      setInterimCaption('');
+
+      const mySessionId = ++recSessionIdRef.current;
+
+      try {
+        const rec = new SpeechCtor();
+        rec.continuous = false;
+        rec.interimResults = true;
+        rec.lang = 'en-IN';
+
+        let submittedFinal = false;
+
+        if (options?.continuousTurn) {
+          if (!options.keepInactivityDeadline) {
+            silentRestartCountRef.current = 0;
+            inactivityCtrlRef.current?.startListening();
+          }
+        } else {
+          inactivityCtrlRef.current?.enterNonListeningPhase();
+        }
+
+        rec.onspeechstart = () => {
+          if (mySessionId !== recSessionIdRef.current) return;
+          silentRestartCountRef.current = 0;
+          if (continuousModeRef.current) {
+            inactivityCtrlRef.current?.recordSpeechActivity({
+              hasSpeech: true,
+              isSpeechStart: true,
+            });
+          }
+        };
+
+        rec.onresult = (ev) => {
+          if (submittedFinal || mySessionId !== recSessionIdRef.current) return;
+          const { finalText, interimText, hasFinal } = extractSpeechTranscripts(ev.results);
+          const hasAnySpeech = interimText.length > 0 || finalText.length > 0;
+
+          if (continuousModeRef.current && hasAnySpeech) {
+            silentRestartCountRef.current = 0;
+            inactivityCtrlRef.current?.recordSpeechActivity({
+              hasSpeech: true,
+              activityText: finalText || interimText,
+            });
+          }
+
+          if (interimText) {
+            setInterimCaption(interimText);
+          }
+          if (!hasFinal) return;
+
+          const canSubmit = canSubmitVoiceTranscript({
+            transcript: finalText,
+            isFinal: true,
+            inFlight: sendingRef.current,
+            lastSubmittedText: lastVoiceSubmitRef.current.text,
+            lastSubmittedAtMs: lastVoiceSubmitRef.current.atMs,
+          });
+
+          if (!canSubmit) return;
+
+          submittedFinal = true;
+          lastVoiceSubmitRef.current = { text: finalText, atMs: Date.now() };
+          setInterimCaption('');
+          stopListening();
+          inactivityCtrlRef.current?.enterNonListeningPhase();
+          void sendMessageRef.current(finalText, false, 'voice');
+        };
+
+        rec.onerror = (ev) => {
+          if (mySessionId !== recSessionIdRef.current) return;
+          setInterimCaption('');
+          recognitionRef.current = null;
+
+          if (ev.error === 'no-speech' && continuousModeRef.current && !manuallyPausedRef.current) {
+            const check = inactivityCtrlRef.current?.continueSilentWindow();
+            if (
+              check?.allowed &&
+              silentRestartCountRef.current < MAX_SILENT_RESTARTS_WITHIN_WINDOW
+            ) {
+              silentRestartCountRef.current += 1;
+              startContinuousKeepDeadlineRef.current();
+            }
+            return;
+          }
+
+          inactivityCtrlRef.current?.enterNonListeningPhase();
+          const msg =
+            ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
+              ? 'Microphone permission denied. Allow mic access or use Resume after granting permission.'
+              : ev.error === 'no-speech'
+                ? 'No speech detected. Tap microphone or Resume to try again.'
+                : `Voice capture error (${ev.error}). Tap Resume Listening or type below.`;
+          setError(msg);
+          setConsoleState('error');
+        };
+
+        rec.onend = () => {
+          if (mySessionId !== recSessionIdRef.current) return;
+          recognitionRef.current = null;
+          if (submittedFinal) return;
+
+          setInterimCaption('');
+          if (continuousModeRef.current && !manuallyPausedRef.current && !sendingRef.current) {
+            const check = inactivityCtrlRef.current?.continueSilentWindow();
+            if (
+              check?.allowed &&
+              silentRestartCountRef.current < MAX_SILENT_RESTARTS_WITHIN_WINDOW
+            ) {
+              silentRestartCountRef.current += 1;
+              startContinuousKeepDeadlineRef.current();
+              return;
+            }
+          }
+          setConsoleState((prev) => (prev === 'listening' ? 'idle' : prev));
+        };
+
+        recognitionRef.current = rec;
+        rec.start();
+        setConsoleState('listening');
+      } catch {
+        inactivityCtrlRef.current?.enterNonListeningPhase();
+        setError(
+          continuousModeRef.current
+            ? 'Automatic voice restart was blocked by the browser. Tap Resume Listening.'
+            : 'Unable to initialize microphone capture.'
+        );
+        setConsoleState('error');
+      }
+    },
+    [clearApprovalSession, stopListening, stopSpeaking]
+  );
+
   useEffect(() => {
     startApprovalListeningRef.current = startApprovalListening;
+    startContinuousCommandRef.current = () => {
+      launchRecognitionSession({ continuousTurn: true });
+    };
+    startContinuousKeepDeadlineRef.current = () => {
+      launchRecognitionSession({ continuousTurn: true, keepInactivityDeadline: true });
+    };
     sendMessageRef.current = sendMessage;
     handleActionDecisionRef.current = handleActionDecision;
-  }, [startApprovalListening, sendMessage, handleActionDecision]);
+  }, [startApprovalListening, launchRecognitionSession, sendMessage, handleActionDecision]);
 
-  const startVoiceCommand = () => {
+  const toggleSingleMic = () => {
     if (consoleState === 'listening' || consoleState === 'awaiting_approval') {
       stopListening();
+      if (continuousModeRef.current) {
+        manuallyPausedRef.current = true;
+        inactivityCtrlRef.current?.pauseManual();
+        setConsoleState('paused');
+      } else {
+        inactivityCtrlRef.current?.dispose();
+        setConsoleState('idle');
+      }
       clearApprovalSession();
+      setInterimCaption('');
+      return;
+    }
+
+    manuallyPausedRef.current = false;
+    launchRecognitionSession({ continuousTurn: continuousModeRef.current });
+  };
+
+  const toggleContinuousVoiceMode = () => {
+    if (continuousMode) {
+      // Exit Voice Mode completely
+      continuousModeRef.current = false;
+      manuallyPausedRef.current = false;
+      setContinuousMode(false);
+      stopListening();
+      stopSpeaking(true);
+      clearApprovalSession();
+      inactivityCtrlRef.current?.dispose();
       setInterimCaption('');
       setConsoleState('idle');
       return;
     }
 
-    stopSpeaking();
-    clearApprovalSession();
+    // Enter Continuous Voice Mode explicitly
+    continuousModeRef.current = true;
+    manuallyPausedRef.current = false;
+    setContinuousMode(true);
+    setVoiceSpeakEnabled(true);
+    launchRecognitionSession({ continuousTurn: true });
+  };
 
-    const w = window as unknown as {
-      SpeechRecognition?: new () => BrowserSpeechRecognition;
-      webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
-    };
-    const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!SpeechCtor) {
-      setError('Speech recognition is unavailable in this browser. Use the text box below.');
-      setConsoleState('error');
-      return;
-    }
-
-    setError('');
+  const handlePauseContinuous = () => {
+    manuallyPausedRef.current = true;
+    stopListening();
+    stopSpeaking(true);
+    inactivityCtrlRef.current?.pauseManual();
     setInterimCaption('');
+    setConsoleState('paused');
+  };
 
-    try {
-      const rec = new SpeechCtor();
-      rec.continuous = false;
-      rec.interimResults = true;
-      rec.lang = 'en-IN';
-
-      let submittedFinal = false;
-
-      rec.onresult = (ev) => {
-        if (submittedFinal) return;
-        const { finalText, interimText, hasFinal } = extractSpeechTranscripts(ev.results);
-        if (interimText) {
-          setInterimCaption(interimText);
-        }
-        if (!hasFinal) return;
-
-        const canSubmit = canSubmitVoiceTranscript({
-          transcript: finalText,
-          isFinal: true,
-          inFlight: sendingRef.current,
-          lastSubmittedText: lastVoiceSubmitRef.current.text,
-          lastSubmittedAtMs: lastVoiceSubmitRef.current.atMs,
-        });
-
-        if (!canSubmit) return;
-
-        submittedFinal = true;
-        lastVoiceSubmitRef.current = { text: finalText, atMs: Date.now() };
-        setInterimCaption('');
-        rec.stop();
-        void sendMessageRef.current(finalText, false, 'voice');
-      };
-
-      rec.onerror = (ev) => {
-        setInterimCaption('');
-        const msg =
-          ev.error === 'not-allowed'
-            ? 'Microphone permission was denied. Allow mic access or type below.'
-            : ev.error === 'no-speech'
-              ? 'No speech detected. Tap the microphone to try again.'
-              : `Voice capture error (${ev.error}). Try again or use text input.`;
-        setError(msg);
-        setConsoleState('error');
-      };
-
-      rec.onend = () => {
-        recognitionRef.current = null;
-        if (!submittedFinal) {
-          setInterimCaption('');
-          setConsoleState((prev) => (prev === 'listening' ? 'idle' : prev));
-        }
-      };
-
-      recognitionRef.current = rec;
-      rec.start();
-      setConsoleState('listening');
-    } catch {
-      setError('Unable to initialize microphone capture.');
-      setConsoleState('error');
-    }
+  const handleResumeContinuous = () => {
+    manuallyPausedRef.current = false;
+    continuousModeRef.current = true;
+    setContinuousMode(true);
+    setError('');
+    setActionNotice('');
+    launchRecognitionSession({ continuousTurn: true });
   };
 
   const handleUndoMessageAction = async (messageId: string, undoId: string) => {
@@ -723,6 +1016,7 @@ export default function ArcAssistantPage() {
     setActionNotice(msg);
     showToast({ title: 'Action undone', description: msg, tone: 'neutral' });
     window.dispatchEvent(new CustomEvent('arc:data-updated'));
+    await loadChat(state?.activeConversationId);
   };
 
   if (loading || !state) return <LoadingCards count={3} />;
@@ -752,8 +1046,9 @@ export default function ArcAssistantPage() {
             size="sm"
             onClick={() => {
               stopListening();
-              stopSpeaking();
+              stopSpeaking(true);
               clearApprovalSession();
+              inactivityCtrlRef.current?.enterNonListeningPhase();
               setState((prev) =>
                 prev ? { ...prev, activeConversationId: null, messages: [] } : prev
               );
@@ -799,7 +1094,7 @@ export default function ArcAssistantPage() {
                   type="button"
                   onClick={() => {
                     stopListening();
-                    stopSpeaking();
+                    stopSpeaking(true);
                     clearApprovalSession();
                     void loadChat(c.id);
                   }}
@@ -824,16 +1119,57 @@ export default function ArcAssistantPage() {
               <div className="min-w-0 flex-1">
                 <ArcVoiceRing
                   state={consoleState}
+                  continuousMode={continuousMode}
                   compact={hasConversation}
                   liveCaption={interimCaption}
                 />
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {speechSupported && (
+                  <button
+                    type="button"
+                    disabled={!state.configured}
+                    onClick={toggleContinuousVoiceMode}
+                    aria-pressed={continuousMode}
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-40 ${
+                      continuousMode
+                        ? 'border-[#FF6D1F]/70 bg-[#FF6D1F]/20 text-[#FF6D1F]'
+                        : 'border-[#2B2B32] bg-[#19191D] text-[#FAF3E1] hover:border-[#FF6D1F]/60'
+                    }`}
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    {continuousMode ? 'Exit Voice Mode' : 'Continuous Mode'}
+                  </button>
+                )}
+
+                {continuousMode &&
+                  (consoleState === 'paused' ||
+                  consoleState === 'paused_inactivity' ||
+                  consoleState === 'error' ? (
+                    <button
+                      type="button"
+                      onClick={handleResumeContinuous}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#3F9E6E]/60 bg-[#3F9E6E]/20 px-3 text-[11px] font-semibold text-[#6EE7B7] cursor-pointer hover:bg-[#3F9E6E]/30"
+                    >
+                      <Play className="h-3.5 w-3.5" /> Resume Listening
+                    </button>
+                  ) : (
+                    consoleState === 'listening' && (
+                      <button
+                        type="button"
+                        onClick={handlePauseContinuous}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#D99B26]/55 bg-[#D99B26]/15 px-3 text-[11px] font-medium text-[#FCD34D] cursor-pointer hover:bg-[#D99B26]/25"
+                      >
+                        <Pause className="h-3.5 w-3.5" /> Pause Voice
+                      </button>
+                    )
+                  ))}
+
                 <button
                   type="button"
                   onClick={() => {
-                    if (consoleState === 'speaking') stopSpeaking();
+                    if (consoleState === 'speaking') stopSpeaking(true);
                     setVoiceSpeakEnabled((v) => !v);
                   }}
                   className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium cursor-pointer transition-colors ${
@@ -856,7 +1192,7 @@ export default function ArcAssistantPage() {
                 {consoleState === 'speaking' && (
                   <button
                     type="button"
-                    onClick={stopSpeaking}
+                    onClick={() => stopSpeaking(true)}
                     className="min-h-[34px] rounded-full border border-[#D14949]/55 bg-[#D14949]/20 px-3 text-[11px] font-medium text-[#FCA5A5] cursor-pointer hover:bg-[#D14949]/30"
                   >
                     Stop Speaking
@@ -876,7 +1212,7 @@ export default function ArcAssistantPage() {
                   </div>
                   <p className="text-xs sm:text-sm text-[#A39E93] leading-relaxed">
                     {speechSupported
-                      ? 'Hands-free voice capture automatically sends when you finish speaking.'
+                      ? 'Hands-free voice capture submits when you finish speaking. Enable Continuous Mode for natural back-and-forth conversation.'
                       : 'Voice capture is unavailable in this browser; type any command below.'}
                   </p>
                 </div>
@@ -929,7 +1265,9 @@ export default function ArcAssistantPage() {
                     <div className="w-full max-w-lg rounded-2xl border border-[#FF6D1F]/45 bg-[#19191E] p-4 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[#FF6D1F]">
-                          Approval Required
+                          {m.pending_action.type === 'delete_tasks'
+                            ? 'Deletion Confirmation Required'
+                            : 'Approval Required'}
                         </span>
                         {activeApprovalSession?.messageId === m.id &&
                           m.action_status === 'pending' && (
@@ -945,6 +1283,7 @@ export default function ArcAssistantPage() {
                         <div className="flex flex-wrap gap-2">
                           <Button
                             size="sm"
+                            variant={m.pending_action.type === 'delete_tasks' ? 'danger' : 'primary'}
                             onClick={() => void handleActionDecision(m.id, 'confirm')}
                           >
                             <Check className="h-3.5 w-3.5" /> Confirm &amp; Apply
@@ -989,13 +1328,26 @@ export default function ArcAssistantPage() {
             <div ref={messagesEndRef} />
           </div>
 
+          {consoleState === 'paused_inactivity' && (
+            <div className="mx-4 mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D99B26]/50 bg-[#D99B26]/15 px-3.5 py-2.5 text-xs text-[#FCD34D]">
+              <span>{CONTINUOUS_INACTIVITY_MESSAGE}</span>
+              <button
+                type="button"
+                onClick={handleResumeContinuous}
+                className="inline-flex items-center gap-1 rounded-full border border-[#FCD34D]/45 bg-[#222222] px-3 py-1 text-[11px] font-semibold text-[#FAF3E1] cursor-pointer hover:border-[#FF6D1F]"
+              >
+                <Play className="h-3 w-3" /> Resume Listening
+              </button>
+            </div>
+          )}
+
           {error && (
             <div className="mx-4 mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D14949]/45 bg-[#D14949]/15 px-3.5 py-2.5 text-xs text-[#FCA5A5]">
               <span>{error}</span>
-              {speechSupported && consoleState === 'error' && (
+              {speechSupported && (
                 <button
                   type="button"
-                  onClick={startVoiceCommand}
+                  onClick={continuousMode ? handleResumeContinuous : toggleSingleMic}
                   className="inline-flex items-center gap-1 rounded-full border border-[#FCA5A5]/40 bg-[#D14949]/20 px-2.5 py-1 text-[11px] font-semibold text-[#FAF3E1] cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" /> Retry Mic
@@ -1035,7 +1387,7 @@ export default function ArcAssistantPage() {
 
               <button
                 type="button"
-                onClick={startVoiceCommand}
+                onClick={toggleSingleMic}
                 disabled={!state.configured || sending}
                 aria-label={
                   consoleState === 'listening' || consoleState === 'awaiting_approval'
@@ -1070,9 +1422,16 @@ export default function ArcAssistantPage() {
                     setPrompt('');
                     setInterimCaption('');
                     stopListening();
-                    stopSpeaking();
+                    stopSpeaking(true);
                     clearApprovalSession();
-                    setConsoleState('idle');
+                    if (continuousModeRef.current) {
+                      manuallyPausedRef.current = true;
+                      inactivityCtrlRef.current?.pauseManual();
+                      setConsoleState('paused');
+                    } else {
+                      inactivityCtrlRef.current?.dispose();
+                      setConsoleState('idle');
+                    }
                   }}
                   aria-label="Cancel or clear input"
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#32323A] bg-[#1C1C22] text-[#A39E93] hover:text-[#FAF3E1] cursor-pointer"
