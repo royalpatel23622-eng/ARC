@@ -76,7 +76,7 @@ export default function SearchPage() {
         <div className="space-y-2.5">
           {results.map((r) => (
             <Link key={`${r.module}-${r.id}`} href={r.href} className="block">
-              <Card className="hover:border-[#527553]/50 transition-colors">
+              <Card className="hover:border-[var(--arc-accent)]/50 transition-colors">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-sm font-semibold truncate">{r.title}</div>
@@ -84,7 +84,7 @@ export default function SearchPage() {
                       {r.subtitle}
                     </div>
                   </div>
-                  <Badge tone="blue">{r.module}</Badge>
+                  <Badge tone="accent">{r.module}</Badge>
                 </div>
               </Card>
             </Link>

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Download, Shield, Upload } from 'lucide-react';
+import { ConnectedAppsBoard } from '@/components/integrations/ConnectedAppsBoard';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import {
   Badge,
@@ -119,7 +120,7 @@ export default function SettingsPage() {
       {/* Security & Integration Status */}
       <Card className="space-y-2.5">
         <div className="flex items-center gap-2 text-sm font-semibold">
-          <Shield className="h-4 w-4 text-[#527553] dark:text-[#EECAC1]" />
+          <Shield className="h-4 w-4 text-[var(--arc-accent-text)]" />
           Runtime & Security Status
         </div>
         <div className="flex flex-wrap gap-2">
@@ -137,6 +138,13 @@ export default function SettingsPage() {
           Signed in as <strong>{profile.email}</strong>. Public registration is disabled across ARC.
         </p>
       </Card>
+
+      {/* Interactive Connected Apps Cable Board */}
+      <ConnectedAppsBoard
+        runtime={runtime}
+        hubName="ARC System Core"
+        hubSummary="Verified server database, AI inference engine & external OAuth connectors"
+      />
 
       <form onSubmit={handleSave} className="space-y-4">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -289,7 +297,7 @@ export default function SettingsPage() {
 
           <div className="flex items-center justify-between pt-2">
             {savedMsg ? (
-              <span className="inline-flex items-center gap-1 text-xs text-emerald-600">
+              <span className="inline-flex items-center gap-1 text-xs text-[var(--arc-success)]">
                 <Check className="h-4 w-4" /> {savedMsg}
               </span>
             ) : (
@@ -345,7 +353,7 @@ export default function SettingsPage() {
             onChange={(e) => setImportJson(e.target.value)}
             placeholder='Paste JSON array e.g. [{"title":"Sample task","priority":"medium","status":"todo"}]'
           />
-          {importMsg && <p className="text-xs text-[#527553] dark:text-[#EECAC1]">{importMsg}</p>}
+          {importMsg && <p className="text-xs text-[var(--arc-success)]">{importMsg}</p>}
           <Button
             type="button"
             size="sm"

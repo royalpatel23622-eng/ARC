@@ -3,7 +3,6 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
-  Calendar,
   CheckCircle2,
   Circle,
   Columns3,
@@ -17,6 +16,10 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
+import {
+  FloatingScheduleCalendar,
+  type FloatingCalendarItem,
+} from '@/components/calendar/FloatingScheduleCalendar';
 import {
   Badge,
   Button,
@@ -204,16 +207,33 @@ function PlanPageInner() {
     weekBounds,
   ]);
 
-  const tasksByDate = useMemo(() => {
-    const map = new Map<string, Task[]>();
-    for (const t of filteredTasks) {
-      const key = t.due_date || 'No Due Date';
-      const arr = map.get(key) || [];
-      arr.push(t);
-      map.set(key, arr);
-    }
-    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [filteredTasks]);
+  const calendarItems = useMemo<FloatingCalendarItem[]>(() => {
+    const slotHours = [9, 11, 14, 16, 18];
+    return filteredTasks
+      .filter((t) => Boolean(t.due_date || todayStr))
+      .map((t, idx) => {
+        const h = slotHours[idx % slotHours.length];
+        return {
+          id: t.id,
+          kind: 'task',
+          title: t.title,
+          date: t.due_date || todayStr,
+          hour: h,
+          timeLabel: `${h > 12 ? h - 12 : h}:00 ${h >= 12 ? 'PM' : 'AM'} · ${t.priority}`,
+          priority: t.priority,
+          completed: t.status === 'done',
+          tone: t.is_top_three
+            ? 'yellow'
+            : t.priority === 'urgent'
+              ? 'rose'
+              : t.priority === 'high'
+                ? 'sky'
+                : t.status === 'done'
+                  ? 'mint'
+                  : 'ivory',
+        };
+      });
+  }, [filteredTasks, todayStr]);
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -402,8 +422,8 @@ function PlanPageInner() {
             onClick={() => setTab(item.id)}
             className={`min-h-[42px] rounded-xl text-xs sm:text-sm font-medium transition-all duration-200 cursor-pointer ${
               tab === item.id
-                ? 'bg-gradient-to-r from-[#3C4D3E] to-[#527553] text-[#FFF3E7] shadow-sm shadow-[#3C4D3E]/25'
-                : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text)]'
+                ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
             }`}
           >
             {item.label}
@@ -412,7 +432,7 @@ function PlanPageInner() {
       </div>
 
       {error && (
-        <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+        <div className="rounded border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] px-4 py-2.5 text-xs text-[var(--arc-danger)]">
           {error}
         </div>
       )}
@@ -437,8 +457,8 @@ function PlanPageInner() {
                 onClick={() => setTaskFilter(f.id)}
                 className={`min-h-[38px] rounded-xl px-3.5 text-xs font-medium border cursor-pointer ${
                   taskFilter === f.id
-                    ? 'border-[#3C4D3E] bg-gradient-to-r from-[#3C4D3E] to-[#527553] text-[#FFF3E7]'
-                    : 'border-[var(--arc-border)] bg-[var(--arc-surface)] text-[var(--arc-text-muted)]'
+                    ? 'border-[var(--arc-accent)] bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                    : 'border-[var(--arc-border)] bg-[var(--arc-surface)] text-[var(--arc-text-secondary)]'
                 }`}
               >
                 {f.label}
@@ -487,51 +507,26 @@ function PlanPageInner() {
               }
             />
           ) : taskFilter === 'calendar' ? (
-            <div className="space-y-4">
-              {tasksByDate.map(([dateKey, groupTasks]) => (
-                <Card key={dateKey}>
-                  <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-[#527553] dark:text-[#EECAC1]">
-                    <Calendar className="h-4 w-4" />
-                    <span>{dateKey}</span>
-                    <Badge tone="neutral">{groupTasks.length}</Badge>
-                  </div>
-                  <div className="space-y-2">
-                    {groupTasks.map((t) => (
-                      <div
-                        key={t.id}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-[var(--arc-surface-muted)]/60 p-3"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void patchTask(t.id, {
-                                status: t.status === 'done' ? 'todo' : 'done',
-                              })
-                            }
-                            className="cursor-pointer shrink-0 text-[#527553] dark:text-[#EECAC1]"
-                          >
-                            {t.status === 'done' ? (
-                              <CheckCircle2 className="h-5 w-5" />
-                            ) : (
-                              <Circle className="h-5 w-5" />
-                            )}
-                          </button>
-                          <span
-                            className={`text-sm truncate ${
-                              t.status === 'done' ? 'line-through opacity-60' : 'font-medium'
-                            }`}
-                          >
-                            {t.title}
-                          </span>
-                        </div>
-                        <Badge tone="neutral">{t.priority}</Badge>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              ))}
-            </div>
+            <FloatingScheduleCalendar
+              items={calendarItems}
+              title="Task Execution Schedule"
+              defaultView="week"
+              onReschedule={async (item, newDate) => {
+                await patchTask(item.id, { due_date: newDate });
+              }}
+              onSelectItem={(item) => {
+                const match = tasks.find((t) => t.id === item.id);
+                if (match) {
+                  void patchTask(match.id, {
+                    status: match.status === 'done' ? 'todo' : 'done',
+                  });
+                }
+              }}
+              onQuickAdd={(date) => {
+                setNewTaskDue(date);
+                setTaskModalOpen(true);
+              }}
+            />
           ) : (
             <div className="space-y-3">
               {filteredTasks.map((task) => {
@@ -547,7 +542,7 @@ function PlanPageInner() {
                           })
                         }
                         aria-label={`Toggle ${task.title}`}
-                        className="mt-0.5 text-[#527553] dark:text-[#EECAC1] cursor-pointer shrink-0"
+                        className="mt-0.5 text-[var(--arc-accent-text)] cursor-pointer shrink-0"
                       >
                         {task.status === 'done' ? (
                           <CheckCircle2 className="h-5 w-5" />
@@ -580,6 +575,9 @@ function PlanPageInner() {
                             <Badge tone="blue">{task.recurrence}</Badge>
                           )}
                           {proj && <Badge tone="neutral">{proj.name}</Badge>}
+                          {task.description?.includes('[ARC Source') && (
+                            <Badge tone="accent">Auto-attributed</Badge>
+                          )}
                         </div>
 
                         {task.description && (
@@ -593,7 +591,7 @@ function PlanPageInner() {
                             <span
                               className={
                                 task.due_date < todayStr && task.status !== 'done'
-                                  ? 'text-rose-600 dark:text-rose-400 font-medium'
+                                  ? 'text-[var(--arc-danger)] font-medium'
                                   : ''
                               }
                             >
@@ -625,10 +623,10 @@ function PlanPageInner() {
                             void patchTask(task.id, { is_top_three: !task.is_top_three })
                           }
                           aria-label="Pin to Top 3"
-                          className={`flex h-9 w-9 items-center justify-center rounded-xl cursor-pointer ${
+                          className={`flex h-9 w-9 items-center justify-center rounded-md cursor-pointer ${
                             task.is_top_three
-                              ? 'text-amber-500 bg-amber-50 dark:bg-amber-950/40'
-                              : 'text-slate-400 hover:bg-[var(--arc-surface-muted)]'
+                              ? 'text-[var(--arc-warning)] bg-[var(--arc-warning-soft)]'
+                              : 'text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-elevated)]'
                           }`}
                         >
                           <Star className="h-4 w-4" />
@@ -637,7 +635,7 @@ function PlanPageInner() {
                           type="button"
                           onClick={() => void deleteTask(task.id)}
                           aria-label="Delete task"
-                          className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                          className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--arc-text-muted)] hover:text-[var(--arc-danger)] hover:bg-[var(--arc-danger-soft)] cursor-pointer"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -654,7 +652,7 @@ function PlanPageInner() {
                               onClick={() =>
                                 void patchTask(task.id, { toggle_subtask_id: sub.id })
                               }
-                              className="text-[#527553] dark:text-[#EECAC1] cursor-pointer"
+                              className="text-[var(--arc-accent-text)] cursor-pointer"
                             >
                               {sub.completed ? (
                                 <CheckCircle2 className="h-4 w-4" />
@@ -775,9 +773,9 @@ function PlanPageInner() {
                     <p className="text-xs text-[var(--arc-text-muted)]">{p.description}</p>
                   )}
 
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--arc-surface-muted)]">
+                  <div className="arc-hatched-track h-2.5 w-full overflow-hidden rounded">
                     <div
-                      className="h-full rounded-full bg-[#527553]"
+                      className="h-full rounded-[2px] bg-[var(--arc-accent)]"
                       style={{ width: `${p.progress.percent}%` }}
                     />
                   </div>
@@ -879,9 +877,9 @@ function PlanPageInner() {
                   {g.description && (
                     <p className="text-xs text-[var(--arc-text-muted)]">{g.description}</p>
                   )}
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--arc-surface-muted)]">
+                  <div className="arc-hatched-track h-2.5 w-full overflow-hidden rounded">
                     <div
-                      className="h-full rounded-full bg-[#527553]"
+                      className="h-full rounded-[2px] bg-[var(--arc-success)]"
                       style={{ width: `${g.progress}%` }}
                     />
                   </div>
@@ -894,9 +892,9 @@ function PlanPageInner() {
                         className="flex w-full items-center gap-2 rounded-lg p-1.5 text-left text-xs hover:bg-[var(--arc-surface-muted)] cursor-pointer"
                       >
                         {m.completed ? (
-                          <CheckCircle2 className="h-4 w-4 text-[#527553] dark:text-[#EECAC1] shrink-0" />
+                          <CheckCircle2 className="h-4 w-4 text-[var(--arc-success)] shrink-0" />
                         ) : (
-                          <Circle className="h-4 w-4 text-slate-400 shrink-0" />
+                          <Circle className="h-4 w-4 text-[var(--arc-text-muted)] shrink-0" />
                         )}
                         <span className={m.completed ? 'line-through opacity-60' : ''}>
                           {m.title}
@@ -936,7 +934,7 @@ function PlanPageInner() {
                         await loadAll();
                       }}
                     >
-                      <Trash2 className="h-4 w-4 text-rose-500" />
+                      <Trash2 className="h-4 w-4 text-[var(--arc-danger)]" />
                     </Button>
                   </div>
                 </Card>
@@ -1184,9 +1182,9 @@ function PlanPageInner() {
                     className="flex w-full items-center gap-2 rounded-xl border border-[var(--arc-border)] p-2.5 text-left text-xs cursor-pointer"
                   >
                     {m.completed ? (
-                      <CheckCircle2 className="h-4 w-4 text-[#527553] dark:text-[#EECAC1] shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 text-[var(--arc-success)] shrink-0" />
                     ) : (
-                      <Circle className="h-4 w-4 text-slate-400 shrink-0" />
+                      <Circle className="h-4 w-4 text-[var(--arc-text-muted)] shrink-0" />
                     )}
                     <span className={m.completed ? 'line-through opacity-60' : ''}>
                       {m.title}
@@ -1266,7 +1264,7 @@ function PlanPageInner() {
                         href={d.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-[#527553] dark:text-[#EECAC1] hover:underline shrink-0"
+                        className="text-[var(--arc-accent-text)] hover:underline shrink-0"
                       >
                         Open
                       </a>

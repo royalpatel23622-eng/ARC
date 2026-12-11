@@ -29,18 +29,25 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { FocusRingProgress } from '@/components/motion/MotionPrimitives';
+import {
+  FloatingScheduleCalendar,
+  type FloatingCalendarItem,
+} from '@/components/calendar/FloatingScheduleCalendar';
+import { FocusRingProgress, ReadinessGauge } from '@/components/motion/MotionPrimitives';
 import {
   Badge,
   Button,
   Card,
   EmptyState,
+  FloatingCommandBar,
+  HatchedBar,
   Input,
   LoadingCards,
   Modal,
   Select,
   Textarea,
 } from '@/components/ui/Primitives';
+import { useToast } from '@/components/ui/ToastProvider';
 import { daysBetweenDateOnly } from '@/lib/domain/calculations';
 import type {
   Chapter,
@@ -57,10 +64,11 @@ import type {
   StudySession,
   Subject,
   SyllabusStatus,
+  Task,
   Topic,
 } from '@/lib/types';
 
-type StudyTab = 'focus' | 'syllabus' | 'revisions' | 'mistakes' | 'mocks' | 'reports';
+type StudyTab = 'focus' | 'schedule' | 'syllabus' | 'revisions' | 'mistakes' | 'mocks' | 'reports';
 
 interface StudyPayload {
   todayStr: string;
@@ -136,15 +144,17 @@ interface StudyPayload {
 }
 
 function StudyCenterInner() {
+  const { showToast } = useToast();
   const searchParams = useSearchParams();
   const paramTab = searchParams.get('tab') as StudyTab | null;
   const [tab, setTab] = useState<StudyTab>(
-    paramTab && ['focus', 'syllabus', 'revisions', 'mistakes', 'mocks', 'reports'].includes(paramTab)
+    paramTab && ['focus', 'schedule', 'syllabus', 'revisions', 'mistakes', 'mocks', 'reports'].includes(paramTab)
       ? paramTab
       : 'focus'
   );
 
   const [data, setData] = useState<StudyPayload | null>(null);
+  const [studyTasks, setStudyTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -207,13 +217,20 @@ function StudyCenterInner() {
 
   const loadStudy = useCallback(async () => {
     try {
-      const res = await fetch('/api/study');
+      const [res, tasksRes] = await Promise.all([
+        fetch('/api/study'),
+        fetch('/api/tasks'),
+      ]);
       if (!res.ok) {
         setError('Unable to load Study Center.');
         return;
       }
       const json = (await res.json()) as StudyPayload;
       setData(json);
+      if (tasksRes.ok) {
+        const tj = (await tasksRes.json()) as { tasks?: Task[] };
+        setStudyTasks(tj.tasks || []);
+      }
       if (timerStatus === 'idle' && json.profile?.default_focus_minutes) {
         setPlannedMins(json.profile.default_focus_minutes);
         setSecondsLeft(json.profile.default_focus_minutes * 60);
@@ -347,74 +364,264 @@ function StudyCenterInner() {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }, [secondsLeft]);
 
+  const studyCalendarItems = useMemo<FloatingCalendarItem[]>(() => {
+    if (!data) return [];
+    const items: FloatingCalendarItem[] = [];
+
+    data.exams.forEach((e) => {
+      if (!e.is_active || !e.exam_date) return;
+      items.push({
+        id: e.id,
+        kind: 'exam',
+        title: e.name,
+        date: e.exam_date,
+        hour: 8,
+        timeLabel: e.target_score ? `9:00 AM · Target ${e.target_score}` : '9:00 AM · Exam Date',
+        tone: 'apricot',
+      });
+    });
+
+    const slotHours = [10, 14, 16, 10, 12];
+    data.revisions.forEach((r, idx) => {
+      if (r.status === 'completed') return;
+      const h = slotHours[idx % slotHours.length];
+      items.push({
+        id: r.id,
+        kind: 'revision',
+        title: r.title,
+        date: r.due_date,
+        hour: h,
+        timeLabel: `${h > 12 ? h - 12 : h}:00 ${h >= 12 ? 'PM' : 'AM'} · Rev #${r.revision_count + 1}`,
+        tone: 'yellow',
+      });
+    });
+
+    data.sessions.forEach((s) => {
+      if (s.status !== 'completed') return;
+      const dt = new Date(s.started_at);
+      const localHour = Number.isNaN(dt.getHours()) ? 16 : Math.max(8, Math.min(20, dt.getHours()));
+      items.push({
+        id: s.id,
+        kind: 'session',
+        title: `${s.actual_minutes}m Focus Block`,
+        date: s.started_at.slice(0, 10),
+        hour: localHour,
+        timeLabel: `${localHour > 12 ? localHour - 12 : localHour}:00 ${localHour >= 12 ? 'PM' : 'AM'} · ${s.mode}`,
+        completed: true,
+        tone: 'mint',
+      });
+    });
+
+    studyTasks.forEach((t, idx) => {
+      if (!t.due_date || t.status === 'done') return;
+      const h = idx % 2 === 0 ? 12 : 18;
+      items.push({
+        id: t.id,
+        kind: 'task',
+        title: t.title,
+        date: t.due_date,
+        hour: h,
+        timeLabel: `${h > 12 ? h - 12 : h}:00 ${h >= 12 ? 'PM' : 'AM'} · ${t.priority}`,
+        priority: t.priority,
+        completed: false,
+        tone: t.priority === 'urgent' ? 'rose' : 'sky',
+      });
+    });
+
+    return items;
+  }, [data, studyTasks]);
+
+  const handleCalendarReschedule = async (
+    item: FloatingCalendarItem,
+    newDate: string
+  ) => {
+    if (item.kind === 'revision') {
+      await postAction({
+        action: 'postpone_revision',
+        id: item.id,
+        new_due_date: newDate,
+      });
+      showToast({
+        title: 'Revision rescheduled',
+        description: `${item.title} moved to ${newDate}`,
+        tone: 'green',
+      });
+      return;
+    }
+    if (item.kind === 'task') {
+      const res = await fetch(`/api/tasks/${item.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ due_date: newDate }),
+      });
+      if (res.ok) {
+        showToast({
+          title: 'Task rescheduled',
+          description: `${item.title} moved to ${newDate}`,
+          tone: 'green',
+        });
+        window.dispatchEvent(new CustomEvent('arc:data-updated'));
+        await loadStudy();
+      }
+    }
+  };
+
+  const handleCalendarSelect = (item: FloatingCalendarItem) => {
+    if (item.kind === 'revision') {
+      setTab('revisions');
+      showToast({
+        title: item.title,
+        description: 'Opened Revisions queue to log or adjust confidence.',
+        tone: 'neutral',
+        durationMs: 2200,
+      });
+    } else if (item.kind === 'task') {
+      showToast({
+        title: item.title,
+        description: `Scheduled for ${item.date}`,
+        tone: 'neutral',
+        durationMs: 2200,
+      });
+    }
+  };
+
   if (loading || !data) return <LoadingCards count={4} />;
 
   const chaptersForSelectedSubject = data.chapters.filter(
     (c) => !selectedSubjectId || c.subject_id === selectedSubjectId
   );
 
+  const activeDaysLast7 = data.analytics.dailyStudySeries.filter((d) => d.actualMinutes > 0).length;
+  const studyStreakScore = Math.round((activeDaysLast7 / 7) * 100);
+  const todayTargetMins = data.profile.daily_study_goal_minutes || 180;
+  const todayTargetPct = Math.min(
+    100,
+    Math.round((data.analytics.todayStudyMinutes / todayTargetMins) * 100)
+  );
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">Study Center</h1>
-          <p className="text-xs text-[var(--arc-text-muted)]">
-            {data.analytics.todayStudyMinutes}m completed today ·{' '}
-            {(data.analytics.weekStudyMinutes / 60).toFixed(1)}h this week ·{' '}
-            {data.analytics.syllabusProgress.overallPercent}% syllabus complete
-          </p>
-        </div>
-        <Button size="sm" variant="secondary" onClick={() => setExamModalOpen(true)}>
-          <Plus className="h-4 w-4" /> Add Exam
-        </Button>
-      </div>
+      {/* Serene Distraction-Free "Study Today" Hero */}
+      <Card className="p-5 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+          <div className="space-y-2 max-w-xl">
+            <div className="arc-mono text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--arc-accent-text)]">
+              Focus Lab · {data.todayStr}
+            </div>
+            <h1 className="font-editorial text-3xl sm:text-4xl font-medium tracking-tight">
+              Study Today
+            </h1>
+            <p className="text-xs sm:text-sm text-[var(--arc-text-secondary)]">
+              <span className="arc-mono font-semibold text-[var(--arc-text)]">
+                {data.analytics.todayStudyMinutes}m
+              </span>{' '}
+              logged today ·{' '}
+              <span className="arc-mono font-semibold text-[var(--arc-text)]">
+                {(data.analytics.weekStudyMinutes / 60).toFixed(1)}h
+              </span>{' '}
+              this week · {data.analytics.syllabusProgress.overallPercent}% syllabus complete
+            </p>
+            <div className="pt-1 max-w-sm space-y-1.5">
+              <div className="flex justify-between text-[11px] text-[var(--arc-text-muted)]">
+                <span>Daily focus allocation</span>
+                <span className="arc-mono">{todayTargetPct}%</span>
+              </div>
+              <HatchedBar
+                percent={todayTargetPct}
+                color={todayTargetPct >= 80 ? 'green' : 'accent'}
+                heightClass="h-2.5"
+              />
+            </div>
+          </div>
 
-      {/* Scrollable Mobile Pill Tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {(
-          [
-            { id: 'focus', label: 'Focus & Exams' },
-            { id: 'syllabus', label: 'Syllabus' },
-            {
-              id: 'revisions',
-              label: `Revisions (${
-                data.analytics.revisionBuckets.overdue.length +
-                data.analytics.revisionBuckets.dueToday.length
-              })`,
-            },
-            { id: 'mistakes', label: `Mistakes (${data.mistakes.length})` },
-            { id: 'mocks', label: `Mocks (${data.mockTests.length})` },
-            { id: 'reports', label: 'Flashcards & Reports' },
-          ] as Array<{ id: StudyTab; label: string }>
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`min-h-[40px] shrink-0 rounded-xl px-3.5 text-xs font-medium border transition-colors cursor-pointer ${
-              tab === t.id
-                ? 'border-[#3C4D3E] bg-gradient-to-r from-[#3C4D3E] to-[#527553] text-[#FFF3E7]'
-                : 'border-[var(--arc-border)] bg-[var(--arc-surface)] text-[var(--arc-text-muted)]'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-3 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-4 py-2.5">
+              <div>
+                <div className="arc-mono text-[10px] uppercase tracking-wider text-[var(--arc-text-muted)]">
+                  7-Day Consistency
+                </div>
+                <div className="font-editorial text-xl font-medium">
+                  {activeDaysLast7}/7 days
+                </div>
+              </div>
+              <ReadinessGauge
+                value={studyStreakScore}
+                tone={studyStreakScore >= 70 ? 'green' : 'accent'}
+              />
+            </div>
+
+            <Button size="sm" variant="secondary" onClick={() => setExamModalOpen(true)}>
+              <Plus className="h-4 w-4" /> Add Exam
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      {/* Compact Floating Capsule Section Switcher */}
+      <div className="flex justify-start overflow-x-auto pb-1">
+        <FloatingCommandBar className="flex-nowrap">
+          {(
+            [
+              { id: 'focus', label: 'Focus & Exams' },
+              { id: 'schedule', label: 'Schedule Grid' },
+              { id: 'syllabus', label: 'Syllabus' },
+              {
+                id: 'revisions',
+                label: `Revisions (${
+                  data.analytics.revisionBuckets.overdue.length +
+                  data.analytics.revisionBuckets.dueToday.length
+                })`,
+              },
+              { id: 'mistakes', label: `Mistakes (${data.mistakes.length})` },
+              { id: 'mocks', label: `Mocks (${data.mockTests.length})` },
+              { id: 'reports', label: 'Materials & Reports' },
+            ] as Array<{ id: StudyTab; label: string }>
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`min-h-[34px] shrink-0 rounded px-3 text-xs font-medium transition-colors cursor-pointer ${
+                tab === t.id
+                  ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                  : 'text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)] hover:text-[var(--arc-text)]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </FloatingCommandBar>
       </div>
 
       {error && (
-        <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+        <div className="rounded border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] px-4 py-2.5 text-xs text-[var(--arc-danger)]">
           {error}
         </div>
       )}
 
+      {/* ==================== INTERACTIVE FLOATING SCHEDULE CALENDAR (Refs 3 & 4) ==================== */}
+      {tab === 'schedule' && (
+        <FloatingScheduleCalendar
+          items={studyCalendarItems}
+          title="Focus & Revision Schedule"
+          defaultView="week"
+          onReschedule={handleCalendarReschedule}
+          onSelectItem={handleCalendarSelect}
+          onQuickAdd={(date) => {
+            setRevDueDate(date);
+            setTab('revisions');
+          }}
+        />
+      )}
+
       {/* ==================== FOCUS & EXAMS TAB ==================== */}
       {tab === 'focus' && (
+        <div className="space-y-5">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <Card className="space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4 text-[#527553] dark:text-[#EECAC1]" />
+                <Clock className="h-4 w-4 text-[var(--arc-accent-text)]" />
                 <h2 className="text-sm font-semibold">Focus & Pomodoro Timer</h2>
               </div>
               <div className="flex gap-1.5">
@@ -431,8 +638,8 @@ function StudyCenterInner() {
                     }}
                     className={`rounded-lg px-2.5 py-1 text-xs font-medium capitalize cursor-pointer ${
                       timerMode === mode
-                        ? 'bg-[#3C4D3E] text-[#FFF3E7] dark:bg-[#527553]'
-                        : 'bg-[var(--arc-surface-muted)] text-[var(--arc-text-muted)]'
+                        ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                        : 'bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)]'
                     }`}
                   >
                     {mode}
@@ -442,7 +649,7 @@ function StudyCenterInner() {
             </div>
 
             {breakBanner && (
-              <div className="rounded-xl bg-[#527553]/12 border border-[#527553]/25 p-3 text-xs text-[var(--arc-text)]">
+              <div className="rounded bg-[var(--arc-success-soft)] border border-[var(--arc-success)]/35 p-3 text-xs text-[var(--arc-text)]">
                 Session block complete! Take a 5-minute break, hydrate, and stretch before your next block.
               </div>
             )}
@@ -611,7 +818,7 @@ function StudyCenterInner() {
           <Card className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Award className="h-4 w-4 text-[#527553] dark:text-[#EECAC1]" />
+                <Award className="h-4 w-4 text-[var(--arc-accent-text)]" />
                 <h2 className="text-sm font-semibold">Active Exams & Countdowns</h2>
               </div>
               <div className="flex gap-1.5">
@@ -663,7 +870,7 @@ function StudyCenterInner() {
                         </div>
                         <div className="flex items-center gap-2">
                           {daysLeft !== null ? (
-                            <Badge tone={daysLeft <= 30 ? 'amber' : 'blue'}>
+                            <Badge withStatusIcon tone={daysLeft <= 30 ? 'amber' : 'accent'}>
                               {daysLeft >= 0 ? `${daysLeft}d left` : `${Math.abs(daysLeft)}d ago`}
                             </Badge>
                           ) : (
@@ -673,7 +880,7 @@ function StudyCenterInner() {
                             type="button"
                             onClick={() => void deleteStudyItem('exams', exam.id)}
                             aria-label="Delete exam"
-                            className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                            className="text-[var(--arc-text-muted)] hover:text-[var(--arc-danger)] cursor-pointer"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -702,6 +909,18 @@ function StudyCenterInner() {
               </div>
             )}
           </Card>
+        </div>
+        <FloatingScheduleCalendar
+          items={studyCalendarItems}
+          title="Weekly Focus & Study Timeline"
+          defaultView="week"
+          onReschedule={handleCalendarReschedule}
+          onSelectItem={handleCalendarSelect}
+          onQuickAdd={(date) => {
+            setRevDueDate(date);
+            setTab('revisions');
+          }}
+        />
         </div>
       )}
 
@@ -971,7 +1190,7 @@ function StudyCenterInner() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <Card className="space-y-3">
             <div className="flex items-center gap-2">
-              <CalendarClock className="h-4 w-4 text-[#527553] dark:text-[#EECAC1]" />
+              <CalendarClock className="h-4 w-4 text-[var(--arc-accent-text)]" />
               <h2 className="text-sm font-semibold">Schedule Revision</h2>
             </div>
             <Input
@@ -1405,15 +1624,22 @@ function StudyCenterInner() {
                 <div className="h-56 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={data.analytics.mockAnalytics.progression}>
-                      <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                      <XAxis dataKey="testDate" tick={{ fontSize: 11 }} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                      <Tooltip />
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--arc-border)" />
+                      <XAxis dataKey="testDate" tick={{ fontSize: 11, fill: 'var(--arc-text-muted)' }} />
+                      <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: 'var(--arc-text-muted)' }} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: 'var(--arc-surface)',
+                          border: '1px solid var(--arc-border-strong)',
+                          borderRadius: '4px',
+                          color: 'var(--arc-text)',
+                        }}
+                      />
                       <Line
                         type="monotone"
                         dataKey="scorePercent"
                         name="Score %"
-                        stroke="#527553"
+                        stroke="#FF6D1F"
                         strokeWidth={2.5}
                       />
                     </LineChart>
@@ -1446,7 +1672,7 @@ function StudyCenterInner() {
                       <button
                         type="button"
                         onClick={() => void deleteStudyItem('mock_tests', m.testId)}
-                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                        className="text-[var(--arc-text-muted)] hover:text-[var(--arc-danger)] cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -1464,7 +1690,7 @@ function StudyCenterInner() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <Card className="space-y-3">
             <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-[#527553] dark:text-[#EECAC1]" />
+              <Layers className="h-4 w-4 text-[var(--arc-accent-text)]" />
               <h2 className="text-sm font-semibold">Flashcards & Active Recall</h2>
             </div>
             <Input
@@ -1516,14 +1742,14 @@ function StudyCenterInner() {
                       }
                       className="w-full text-left cursor-pointer"
                     >
-                      <div className="text-[11px] font-medium text-[#527553] dark:text-[#EECAC1]">
+                      <div className="text-[11px] font-medium text-[var(--arc-accent-text)]">
                         {flipped ? 'Answer (tap to hide)' : 'Prompt (tap to reveal)'}
                       </div>
                       <div className="mt-1 text-sm font-medium">
                         {flipped ? card.back : card.front}
                       </div>
                       {flipped && card.formula && (
-                        <div className="mt-1 font-mono text-xs text-[#527553] dark:text-[#EECAC1]">
+                        <div className="mt-1 font-mono text-xs text-[var(--arc-accent-text)]">
                           {card.formula}
                         </div>
                       )}
@@ -1542,7 +1768,7 @@ function StudyCenterInner() {
                                 confidence: conf,
                               })
                             }
-                            className="rounded-lg bg-[var(--arc-surface-muted)] px-2 py-1 hover:bg-[#3C4D3E] hover:text-[#FFF3E7] cursor-pointer"
+                            className="rounded bg-[var(--arc-surface-elevated)] border border-[var(--arc-border)] px-2 py-1 hover:bg-[var(--arc-accent)] hover:text-[var(--arc-accent-ink)] cursor-pointer"
                           >
                             {conf === 1 ? 'Hard' : conf === 3 ? 'Good' : 'Easy'}
                           </button>
@@ -1557,21 +1783,28 @@ function StudyCenterInner() {
 
           <Card className="space-y-4">
             <div className="flex items-center gap-2">
-              <RotateCcw className="h-4 w-4 text-[#527553] dark:text-[#EECAC1]" />
+              <RotateCcw className="h-4 w-4 text-[var(--arc-accent-text)]" />
               <h2 className="text-sm font-semibold">7-Day Study Hours (Target vs Actual)</h2>
             </div>
             <div className="h-56 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data.analytics.dailyStudySeries}>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--arc-border)" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--arc-text-muted)' }} />
+                  <YAxis tick={{ fontSize: 11, fill: 'var(--arc-text-muted)' }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--arc-surface)',
+                      border: '1px solid var(--arc-border-strong)',
+                      borderRadius: '4px',
+                      color: 'var(--arc-text)',
+                    }}
+                  />
                   <Bar
                     dataKey="actualMinutes"
                     name="Actual Mins"
-                    fill="#527553"
-                    radius={[6, 6, 0, 0]}
+                    fill="#FF6D1F"
+                    radius={[4, 4, 0, 0]}
                   />
                 </BarChart>
               </ResponsiveContainer>

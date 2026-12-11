@@ -398,9 +398,9 @@ export default function ContentStudioPage() {
                     className="flex w-full items-center gap-2 rounded-xl border border-[var(--arc-border)] p-2.5 text-left text-xs cursor-pointer"
                   >
                     {chk.done ? (
-                      <CheckCircle2 className="h-4 w-4 text-[#527553] dark:text-[#EECAC1] shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 text-[var(--arc-success)] shrink-0" />
                     ) : (
-                      <Circle className="h-4 w-4 text-slate-400 shrink-0" />
+                      <Circle className="h-4 w-4 text-[var(--arc-text-muted)] shrink-0" />
                     )}
                     <span className={chk.done ? 'line-through opacity-60' : ''}>
                       {chk.label}

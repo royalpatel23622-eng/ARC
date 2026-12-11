@@ -185,17 +185,17 @@ export default function QuotesPage() {
       </div>
 
       {error && (
-        <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
+        <div className="rounded border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] px-4 py-3 text-xs text-[var(--arc-danger)]">
           {error}
         </div>
       )}
 
-      {/* Featured / Daily & Random Quote Spotlight Card */}
+      {/* Featured / Daily & Random Quote Spotlight Card (#FF6D1F background + #222222 Charcoal WCAG AA ink) */}
       {dailyFeaturedQuote && (
-        <div className="arc-liquid-hero relative overflow-hidden rounded-3xl p-6 sm:p-8 text-[#FFF3E7] ring-1 ring-[#EECAC1]/30">
+        <div className="arc-hero-accent relative overflow-hidden p-6 sm:p-8 text-[#222222]">
           <div className="relative z-10 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#FFF3E7]/15 backdrop-blur-md px-3 py-1 text-xs font-medium text-[#EECAC1]">
+              <div className="inline-flex items-center gap-2 rounded bg-[#222222]/12 px-3 py-1 text-xs font-semibold text-[#222222]">
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Featured Spotlight · {dailyFeaturedQuote.category}</span>
               </div>
@@ -203,7 +203,7 @@ export default function QuotesPage() {
                 <button
                   type="button"
                   onClick={() => void copyQuote(dailyFeaturedQuote)}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#FFF3E7]/15 hover:bg-[#FFF3E7]/25 backdrop-blur-md px-3 text-xs font-medium transition-colors cursor-pointer"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md bg-[#222222]/12 hover:bg-[#222222]/22 px-3 text-xs font-semibold text-[#222222] transition-colors cursor-pointer"
                 >
                   {copiedId === dailyFeaturedQuote.id ? (
                     <>
@@ -219,18 +219,18 @@ export default function QuotesPage() {
                   type="button"
                   onClick={() => void toggleFavorite(dailyFeaturedQuote)}
                   aria-label="Favorite featured quote"
-                  className="flex h-[38px] w-[38px] items-center justify-center rounded-full bg-[#FFF3E7]/15 hover:bg-[#FFF3E7]/25 backdrop-blur-md transition-colors cursor-pointer"
+                  className="flex h-[38px] w-[38px] items-center justify-center rounded-md bg-[#222222]/12 hover:bg-[#222222]/22 text-[#222222] transition-colors cursor-pointer"
                 >
                   <Heart
                     className={`h-4 w-4 ${
-                      dailyFeaturedQuote.is_favorite ? 'fill-[#EECAC1] text-[#EECAC1]' : ''
+                      dailyFeaturedQuote.is_favorite ? 'fill-[#222222] text-[#222222]' : ''
                     }`}
                   />
                 </button>
                 <button
                   type="button"
                   onClick={pickRandomQuote}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#FFF3E7] text-[#3C4D3E] hover:bg-[#EECAC1] px-3.5 text-xs font-semibold shadow-xs transition-all active:scale-95 cursor-pointer"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md bg-[#222222] text-[#FAF3E1] hover:bg-[#171717] px-3.5 text-xs font-semibold transition-colors active:scale-95 cursor-pointer"
                 >
                   <Shuffle className="h-3.5 w-3.5" /> Next Quote
                 </button>
@@ -239,18 +239,18 @@ export default function QuotesPage() {
 
             <blockquote
               key={dailyFeaturedQuote.id}
-              className="arc-page-enter text-lg sm:text-2xl font-semibold leading-snug tracking-tight"
+              className="arc-page-enter font-editorial text-xl sm:text-2xl font-medium leading-snug tracking-tight"
             >
               &ldquo;{dailyFeaturedQuote.quote_text}&rdquo;
             </blockquote>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-[#FFF3E7]/90">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-[#222222]/85">
               <span>
                 — <strong>{dailyFeaturedQuote.author}</strong>
                 {dailyFeaturedQuote.source ? ` · ${dailyFeaturedQuote.source}` : ''}
               </span>
               {dailyFeaturedQuote.interpretation && (
-                <span className="text-xs text-[#EECAC1]/90 max-w-xl">
+                <span className="text-xs text-[#222222]/80 max-w-xl">
                   {dailyFeaturedQuote.interpretation}
                 </span>
               )}
@@ -284,10 +284,10 @@ export default function QuotesPage() {
           <button
             type="button"
             onClick={() => setCategoryFilter('all')}
-            className={`min-h-[36px] shrink-0 rounded-full px-3.5 text-xs font-medium transition-all cursor-pointer ${
+            className={`min-h-[36px] shrink-0 rounded-md px-3.5 text-xs font-medium transition-colors cursor-pointer ${
               categoryFilter === 'all'
-                ? 'bg-[#3C4D3E] text-[#FFF3E7] dark:bg-[#527553] shadow-xs'
-                : 'bg-[var(--arc-surface-muted)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text)]'
+                ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                : 'bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
             }`}
           >
             All Categories
@@ -297,10 +297,10 @@ export default function QuotesPage() {
               key={cat}
               type="button"
               onClick={() => setCategoryFilter(cat)}
-              className={`min-h-[36px] shrink-0 rounded-full px-3.5 text-xs font-medium transition-all cursor-pointer ${
+              className={`min-h-[36px] shrink-0 rounded-md px-3.5 text-xs font-medium transition-colors cursor-pointer ${
                 categoryFilter === cat
-                  ? 'bg-[#3C4D3E] text-[#FFF3E7] dark:bg-[#527553] shadow-xs'
-                  : 'bg-[var(--arc-surface-muted)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text)]'
+                  ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                  : 'bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
               }`}
             >
               {cat}
@@ -328,16 +328,16 @@ export default function QuotesPage() {
               <Card interactive className="h-full flex flex-col justify-between space-y-3">
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <Badge tone="blue">{q.category}</Badge>
+                    <Badge tone="accent">{q.category}</Badge>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => void copyQuote(q)}
                         aria-label="Copy quote"
-                        className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-muted)] cursor-pointer transition-colors"
+                        className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-elevated)] cursor-pointer transition-colors"
                       >
                         {copiedId === q.id ? (
-                          <Check className="h-4 w-4 text-emerald-500" />
+                          <Check className="h-4 w-4 text-[var(--arc-success)]" />
                         ) : (
                           <Copy className="h-4 w-4" />
                         )}
@@ -346,10 +346,10 @@ export default function QuotesPage() {
                         type="button"
                         onClick={() => void toggleFavorite(q)}
                         aria-label="Toggle favorite"
-                        className={`flex h-9 w-9 items-center justify-center rounded-xl cursor-pointer transition-colors ${
+                        className={`flex h-9 w-9 items-center justify-center rounded-md cursor-pointer transition-colors ${
                           q.is_favorite
-                            ? 'text-rose-500 bg-rose-500/10'
-                            : 'text-slate-400 hover:bg-[var(--arc-surface-muted)]'
+                            ? 'text-[var(--arc-accent-text)] bg-[var(--arc-accent-soft)]'
+                            : 'text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-elevated)]'
                         }`}
                       >
                         <Heart className={`h-4 w-4 ${q.is_favorite ? 'fill-current' : ''}`} />
@@ -361,7 +361,7 @@ export default function QuotesPage() {
                           await loadQuotes();
                         }}
                         aria-label="Delete quote"
-                        className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer transition-colors"
+                        className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--arc-text-muted)] hover:text-[var(--arc-danger)] hover:bg-[var(--arc-danger-soft)] cursor-pointer transition-colors"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

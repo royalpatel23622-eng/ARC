@@ -10,42 +10,31 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: 'system',
-  resolvedTheme: 'light',
+  theme: 'dark',
+  resolvedTheme: 'dark',
   setTheme: () => {},
 });
 
 function applyThemeClass(pref: ThemePreference): 'light' | 'dark' {
-  const prefersDark =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const resolved = pref === 'system' ? (prefersDark ? 'dark' : 'light') : pref;
+  // ARC 2.0 defaults to Matte Obsidian dark mode across devices unless explicitly switched to light.
+  const resolved: 'light' | 'dark' = pref === 'light' ? 'light' : 'dark';
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('dark', resolved === 'dark');
+    document.documentElement.classList.toggle('light-mode', resolved === 'light');
   }
   return resolved;
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<ThemePreference>('system');
-  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
+  const [theme, setThemeState] = useState<ThemePreference>('dark');
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('dark');
 
   useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
     queueMicrotask(() => {
-      const saved = (localStorage.getItem('arc-theme') as ThemePreference | null) || 'system';
+      const saved = (localStorage.getItem('arc-theme') as ThemePreference | null) || 'dark';
       setThemeState(saved);
       setResolvedTheme(applyThemeClass(saved));
     });
-
-    const onChange = () => {
-      const current = (localStorage.getItem('arc-theme') as ThemePreference | null) || 'system';
-      if (current === 'system') {
-        setResolvedTheme(applyThemeClass('system'));
-      }
-    };
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
   }, []);
 
   const setTheme = (next: ThemePreference) => {

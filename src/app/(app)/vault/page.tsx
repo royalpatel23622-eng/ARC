@@ -221,14 +221,14 @@ export default function VaultPage() {
               <Card
                 interactive
                 className={`space-y-3 h-full ${
-                  n.is_pinned ? 'ring-1 ring-[#527553]/40' : ''
+                  n.is_pinned ? 'border-[var(--arc-accent)]/60' : ''
                 }`}
               >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h3 className="text-base font-semibold truncate">{n.title}</h3>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <Badge tone="blue">{n.record_type.replace(/_/g, ' ')}</Badge>
+                    <Badge tone="accent">{n.record_type.replace(/_/g, ' ')}</Badge>
                     <Badge tone="neutral">{n.folder}</Badge>
                     {n.tags.map((tag) => (
                       <Badge key={tag} tone="neutral">
@@ -248,8 +248,8 @@ export default function VaultPage() {
                     await loadData();
                   }}
                   aria-label="Toggle pin"
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl cursor-pointer ${
-                    n.is_pinned ? 'text-[#3C4D3E] dark:text-[#FFF3E7] bg-[#EECAC1]/35 dark:bg-[#527553]/25' : 'text-slate-400'
+                  className={`flex h-9 w-9 items-center justify-center rounded-md cursor-pointer ${
+                    n.is_pinned ? 'text-[var(--arc-accent-text)] bg-[var(--arc-accent-soft)] border border-[var(--arc-accent)]/35' : 'text-[var(--arc-text-muted)]'
                   }`}
                 >
                   <Pin className="h-4 w-4" />
@@ -267,7 +267,7 @@ export default function VaultPage() {
                   href={n.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-[#527553] dark:text-[#EECAC1] hover:underline"
+                  className="inline-flex items-center gap-1 text-xs text-[var(--arc-accent-text)] hover:underline"
                 >
                   <ExternalLink className="h-3.5 w-3.5" /> {n.url}
                 </a>

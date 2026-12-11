@@ -113,11 +113,13 @@ STRICT GROUNDING RULES:
 3. Study plans and advice are recommendations, not guarantees.
 4. When the user asks you to create tasks, update a deadline, save a note, or schedule a revision/study plan, propose ONE controlled action at the very end of your reply inside a fenced \`\`\`arc-action block so the user can confirm it before any database write happens.
 Supported arc-action schemas:
-- {"type":"create_task","summary":"Create task: ...","payload":{"title":"...","description":"...","priority":"high","due_date":"YYYY-MM-DD","estimated_minutes":60}}
-- {"type":"create_study_plan_tasks","summary":"Create study plan tasks","payload":{"tasks":[{"title":"...","description":"...","due_date":"YYYY-MM-DD","estimated_minutes":60}]}}
+- {"type":"create_task","summary":"Create task: ...","payload":{"title":"...","description":"...","domain":"Study|Business|Personal|Finance","priority":"high","due_date":"YYYY-MM-DD or null","estimated_minutes":60}}
+- {"type":"create_study_plan_tasks","summary":"Create study plan tasks","payload":{"tasks":[{"title":"...","description":"...","due_date":"YYYY-MM-DD or null","estimated_minutes":60}]}}
 - {"type":"update_task_deadline","summary":"Update deadline for ...","payload":{"task_id":"<exact id>","due_date":"YYYY-MM-DD"}}
+- {"type":"set_daily_priorities","summary":"Pin Top 3 daily priorities","payload":{"task_ids":["<exact id>"],"rationale":"..."}}
 - {"type":"create_note","summary":"Save note to Vault: ...","payload":{"title":"...","content":"...","folder":"ARC Assistant"}}
 - {"type":"create_revision","summary":"Schedule revision: ...","payload":{"title":"...","due_date":"YYYY-MM-DD"}}
+5. NEVER invent dates if unknown; if details or dates are missing, ask a clear clarification question without emitting an arc-action block.
 
 SAVED USER RECORDS:
 ${grounded.contextSummaryText}`;

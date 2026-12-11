@@ -141,7 +141,7 @@ const studyActionSchema = z.discriminatedUnion('action', [
     action: z.literal('create_subject'),
     name: z.string().min(1).max(100),
     code: z.string().max(12).optional().default(''),
-    color: z.string().max(20).optional().default('#2563EB'),
+    color: z.string().max(20).optional().default('#FF6D1F'),
     target_hours: z.number().positive().optional().default(100),
     exam_id: z.string().nullable().optional().default(null),
   }),

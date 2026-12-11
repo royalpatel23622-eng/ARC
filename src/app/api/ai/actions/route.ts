@@ -2,12 +2,18 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/session';
 import { getRepository } from '@/lib/db';
-import { executeConfirmedAiAction } from '@/lib/ai/actions';
+import { executeConfirmedAiAction, undoExecutedAction } from '@/lib/ai/actions';
 
-const actionDecisionSchema = z.object({
-  messageId: z.string().min(1),
-  decision: z.enum(['confirm', 'reject']),
-});
+const actionDecisionSchema = z.discriminatedUnion('decision', [
+  z.object({
+    messageId: z.string().min(1),
+    decision: z.enum(['confirm', 'reject']),
+  }),
+  z.object({
+    decision: z.literal('undo'),
+    undoId: z.string().min(1),
+  }),
+]);
 
 export async function POST(request: Request) {
   const auth = await requireApiAuth();
@@ -20,7 +26,21 @@ export async function POST(request: Request) {
   }
 
   const repo = getRepository();
-  const msg = await repo.getById('ai_messages', auth.user.id, parsed.data.messageId);
+  const data = parsed.data;
+
+  if (data.decision === 'undo') {
+    try {
+      const undoRes = await undoExecutedAction(repo, auth.user.id, data.undoId);
+      return NextResponse.json({ result: undoRes.message, undoneCount: undoRes.undoneCount });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Unable to undo action.' },
+        { status: 404 }
+      );
+    }
+  }
+
+  const msg = await repo.getById('ai_messages', auth.user.id, data.messageId);
   if (!msg || !msg.pending_action) {
     return NextResponse.json({ error: 'Pending action not found.' }, { status: 404 });
   }
@@ -28,7 +48,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'This action has already been processed.' }, { status: 409 });
   }
 
-  if (parsed.data.decision === 'reject') {
+  if (data.decision === 'reject') {
     const updated = await repo.update('ai_messages', auth.user.id, msg.id, {
       action_status: 'rejected',
     });
@@ -36,7 +56,10 @@ export async function POST(request: Request) {
   }
 
   try {
-    const execResult = await executeConfirmedAiAction(repo, auth.user.id, msg.pending_action);
+    const execResult = await executeConfirmedAiAction(repo, auth.user.id, msg.pending_action, {
+      sourceKind: 'ai_chat',
+      sourceExcerpt: msg.pending_action.summary,
+    });
     const updated = await repo.update('ai_messages', auth.user.id, msg.id, {
       action_status: 'confirmed',
     });
@@ -44,6 +67,8 @@ export async function POST(request: Request) {
       message: updated,
       result: execResult.message,
       createdIds: execResult.createdIds,
+      undoId: execResult.undoId,
+      attribution: execResult.attribution,
     });
   } catch (error) {
     return NextResponse.json(

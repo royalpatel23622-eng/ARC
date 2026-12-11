@@ -185,7 +185,7 @@ export const JEE_SUBJECT_PRESETS: Array<{
   {
     name: 'Physics',
     code: 'PHY',
-    color: '#2563EB',
+    color: '#FF6D1F',
     target_hours: 180,
     chapters: [
       { name: 'Units, Dimensions & Vectors' },
@@ -205,7 +205,7 @@ export const JEE_SUBJECT_PRESETS: Array<{
   {
     name: 'Chemistry',
     code: 'CHEM',
-    color: '#0EA5E9',
+    color: '#E0A73B',
     target_hours: 150,
     chapters: [
       { name: 'Mole Concept & Stoichiometry' },
@@ -223,7 +223,7 @@ export const JEE_SUBJECT_PRESETS: Array<{
   {
     name: 'Mathematics',
     code: 'MATH',
-    color: '#4F46E5',
+    color: '#52AD76',
     target_hours: 200,
     chapters: [
       { name: 'Sets, Relations & Functions' },
@@ -246,25 +246,25 @@ export const PROJECT_WORKSPACE_STARTERS = [
   {
     name: 'LeadSense',
     category: 'Business / SaaS',
-    color: '#2563EB',
+    color: '#FF6D1F',
     description: 'AI-driven lead intelligence and outreach workflow venture.',
   },
   {
     name: 'Startup Diaries',
     category: 'Media / Content',
-    color: '#0EA5E9',
+    color: '#E0A73B',
     description: 'Founder interviews, ecosystem stories, and shorts distribution.',
   },
   {
     name: 'Personal Development',
     category: 'Growth',
-    color: '#10B981',
+    color: '#52AD76',
     description: 'Core habits, reading curriculum, communication, and physical fitness.',
   },
   {
     name: 'Future Ventures',
     category: 'Exploration',
-    color: '#6366F1',
+    color: '#ADA38D',
     description: 'Research notes, market theses, and early experiments.',
   },
 ];

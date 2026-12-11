@@ -6,53 +6,78 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   Bell,
   BookOpen,
-  Bot,
+  Briefcase,
   CheckSquare,
   CloudOff,
+  Command,
   Compass,
   Download,
   Film,
   Home,
   Library,
   LogOut,
-  Menu,
   Moon,
+  MoreHorizontal,
   Plus,
   Quote as QuoteIcon,
   Search,
   Settings,
   Sun,
+  TrendingUp,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
 import { QuickCaptureModal } from '@/components/QuickCaptureModal';
-import { LiquidBackground, PageTransition } from '@/components/motion/MotionPrimitives';
+import { ArcLogo } from '@/components/brand/ArcLogo';
+import { PageTransition } from '@/components/motion/MotionPrimitives';
 import { usePwa } from '@/components/pwa/PwaProvider';
 import { useTheme } from '@/components/theme/ThemeProvider';
-import { cn } from '@/components/ui/Primitives';
+import { Badge, Input, cn } from '@/components/ui/Primitives';
+import { useToast } from '@/components/ui/ToastProvider';
 
 interface NavItem {
   href: string;
   label: string;
+  shortLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
+  matchPrefixes?: string[];
 }
 
 const MOBILE_PRIMARY_NAV: NavItem[] = [
   { href: '/', label: 'Home', icon: Home },
   { href: '/study', label: 'Study', icon: BookOpen },
-  { href: '/plan', label: 'Plan', icon: CheckSquare },
-  { href: '/network', label: 'Network', icon: Users },
-  { href: '/arc', label: 'ARC', icon: Bot },
+  {
+    href: '/business',
+    label: 'Business',
+    shortLabel: 'Biz',
+    icon: Briefcase,
+    matchPrefixes: ['/business', '/plan', '/network', '/content'],
+  },
+  {
+    href: '/progress',
+    label: 'Progress',
+    shortLabel: 'Stats',
+    icon: TrendingUp,
+    matchPrefixes: ['/progress', '/personal', '/quotes'],
+  },
+  { href: '/arc', label: 'ARC Intelligence', shortLabel: 'ARC', icon: Command },
+];
+
+const TABLET_RAIL_EXTRA: NavItem[] = [
+  { href: '/finance', label: 'Finance', shortLabel: 'Capital', icon: Wallet },
+  { href: '/vault', label: 'Vault', shortLabel: 'Vault', icon: Library },
 ];
 
 const MORE_MODULES: NavItem[] = [
+  { href: '/finance', label: 'Capital Room (Finance)', icon: Wallet },
+  { href: '/plan', label: 'Tasks & Planner', icon: CheckSquare },
+  { href: '/network', label: 'Network CRM', icon: Users },
   { href: '/content', label: 'Startup Diaries', icon: Film },
   { href: '/vault', label: 'Knowledge Vault', icon: Library },
   { href: '/personal', label: 'Personal Dev', icon: Compass },
-  { href: '/finance', label: 'Finance', icon: Wallet },
   { href: '/quotes', label: 'Quote Library', icon: QuoteIcon },
-  { href: '/search', label: 'Universal Search', icon: Search },
+  { href: '/search', label: 'Search Page', icon: Search },
   { href: '/settings', label: 'Settings & Backup', icon: Settings },
 ];
 
@@ -60,33 +85,34 @@ const DESKTOP_GROUPS: Array<{ title: string; items: NavItem[] }> = [
   {
     title: 'Command',
     items: [
-      { href: '/', label: 'Home', icon: Home },
-      { href: '/arc', label: 'ARC AI', icon: Bot },
-      { href: '/search', label: 'Search', icon: Search },
+      { href: '/', label: 'Mission Control', icon: Home },
+      { href: '/arc', label: 'ARC Intelligence', icon: Command },
     ],
   },
   {
-    title: 'Execution',
+    title: 'Workspaces',
     items: [
-      { href: '/study', label: 'Study Center', icon: BookOpen },
-      { href: '/plan', label: 'Plan & Projects', icon: CheckSquare },
+      { href: '/study', label: 'Study · Focus Lab', icon: BookOpen },
+      { href: '/business', label: 'Business · Desk', icon: Briefcase },
+      { href: '/progress', label: 'Progress · Ledger', icon: TrendingUp },
+      { href: '/finance', label: 'Finance · Capital', icon: Wallet },
     ],
   },
   {
-    title: 'Growth & Studio',
+    title: 'Operations',
     items: [
+      { href: '/plan', label: 'Tasks & Planner', icon: CheckSquare },
       { href: '/network', label: 'Network CRM', icon: Users },
       { href: '/content', label: 'Startup Diaries', icon: Film },
-      { href: '/vault', label: 'Vault / Notes', icon: Library },
-      { href: '/personal', label: 'Personal Dev', icon: Compass },
+      { href: '/vault', label: 'Knowledge Vault', icon: Library },
     ],
   },
   {
-    title: 'Resources',
+    title: 'System',
     items: [
-      { href: '/finance', label: 'Finance', icon: Wallet },
+      { href: '/personal', label: 'Personal Dev', icon: Compass },
       { href: '/quotes', label: 'Quote Library', icon: QuoteIcon },
-      { href: '/settings', label: 'Settings', icon: Settings },
+      { href: '/settings', label: 'Settings & Backup', icon: Settings },
     ],
   },
 ];
@@ -99,15 +125,34 @@ interface ReminderItem {
   is_read: boolean;
 }
 
+interface SearchResultItem {
+  id: string;
+  module: string;
+  title: string;
+  subtitle: string;
+  href: string;
+}
+
+function isNavItemActive(pathname: string, item: NavItem): boolean {
+  if (item.href === '/') return pathname === '/';
+  if (item.matchPrefixes?.some((p) => pathname.startsWith(p))) return true;
+  return pathname.startsWith(item.href);
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
+  const { showToast } = useToast();
   const { isOnline, canInstall, queuedCount, triggerInstall, syncOfflineQueue } = usePwa();
 
   const [quickOpen, setQuickOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -140,58 +185,101 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        router.push('/search');
+        setSearchOpen((prev) => !prev);
       } else if (e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         setQuickOpen(true);
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setMoreOpen(false);
+        setNotifOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [router]);
+  }, []);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      queueMicrotask(() => setSearchResults([]));
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      setSearchLoading(true);
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`);
+        if (res.ok) {
+          const json = (await res.json()) as { results: SearchResultItem[] };
+          setSearchResults(json.results || []);
+        }
+      } finally {
+        setSearchLoading(false);
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, searchOpen]);
 
   const handleSignOut = async () => {
     await fetch('/api/auth/logout', { method: 'POST' });
+    showToast({ title: 'Session locked', tone: 'neutral' });
     router.push('/login');
     router.refresh();
   };
 
   const toggleTheme = () => {
-    setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
+    const next = resolvedTheme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    showToast({
+      title: next === 'dark' ? 'Charcoal Mode' : 'Warm Ivory Mode',
+      tone: 'neutral',
+      durationMs: 2000,
+    });
   };
 
   const activeMobileIndex = MOBILE_PRIMARY_NAV.findIndex((item) =>
-    item.href === '/' ? pathname === '/' : pathname.startsWith(item.href)
+    isNavItemActive(pathname, item)
   );
 
-  return (
-    <div className="min-h-dvh flex text-[var(--arc-text)] relative">
-      <LiquidBackground />
+  // Group search results cleanly by module
+  const groupedResults = searchResults.reduce<Record<string, SearchResultItem[]>>((acc, item) => {
+    if (!acc[item.module]) acc[item.module] = [];
+    acc[item.module].push(item);
+    return acc;
+  }, {});
 
-      {/* Desktop Frosted Glass Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r arc-glass-bar z-30">
+  return (
+    <div className="min-h-dvh flex bg-[var(--arc-bg)] text-[var(--arc-text)] relative">
+      {/* Desktop Full Editorial Sidebar (>=1280px) */}
+      <aside className="hidden xl:flex xl:w-64 xl:flex-col xl:fixed xl:inset-y-0 border-r arc-nav-bar z-30">
         <div className="flex items-center justify-between px-5 pt-5 pb-4">
-          <Link href="/" className="flex items-center gap-3 group">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3C4D3E] to-[#527553] text-[#FFF3E7] font-bold shadow-md shadow-[#3C4D3E]/25 ring-1 ring-[#EECAC1]/40 transition-transform duration-200 group-hover:scale-105">
-              A
-            </div>
-            <div>
-              <div className="text-base font-bold tracking-tight">ARC</div>
-              <div className="text-[11px] text-[var(--arc-text-muted)]">
-                Personal Command System
-              </div>
-            </div>
+          <Link href="/" className="group block">
+            <ArcLogo variant="lockup" subtitle="Command System" />
           </Link>
         </div>
 
-        <div className="px-4 pb-3">
+        <div className="px-4 pb-3 space-y-2">
           <button
             type="button"
             onClick={() => setQuickOpen(true)}
-            className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#3C4D3E] to-[#527553] text-[#FFF3E7] text-sm font-medium shadow-md shadow-[#3C4D3E]/25 hover:shadow-lg hover:-translate-y-[1px] active:scale-[0.98] transition-all cursor-pointer"
+            className="w-full min-h-[42px] flex items-center justify-center gap-2 rounded-md bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] text-[var(--arc-accent-ink)] text-sm font-semibold transition-colors active:scale-[0.985] cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             Quick Capture
+          </button>
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="w-full min-h-[38px] flex items-center justify-between rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 text-xs text-[var(--arc-text-muted)] hover:border-[var(--arc-border-strong)] hover:text-[var(--arc-text)] cursor-pointer transition-colors"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Search className="h-3.5 w-3.5" />
+              Command Search
+            </span>
+            <kbd className="arc-mono text-[10px] border border-[var(--arc-border)] px-1.5 py-0.5 rounded">
+              Ctrl K
+            </kbd>
           </button>
         </div>
 
@@ -201,26 +289,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--arc-text-muted)]">
                 {group.title}
               </div>
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active =
-                    item.href === '/'
-                      ? pathname === '/'
-                      : pathname.startsWith(item.href);
+                  const active = isNavItemActive(pathname, item);
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
                       className={cn(
-                        'relative flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-medium transition-all duration-200',
+                        'relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-100',
                         active
-                          ? 'bg-[#3C4D3E] text-[#FFF3E7] dark:bg-[#527553] shadow-sm shadow-[#3C4D3E]/25 ring-1 ring-[#EECAC1]/30'
-                          : 'text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-muted)] hover:text-[var(--arc-text)] hover:translate-x-0.5'
+                          ? 'bg-[var(--arc-surface-elevated)] text-[var(--arc-text)] border border-[var(--arc-border-strong)]'
+                          : 'text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)]/60 hover:text-[var(--arc-text)] border border-transparent'
                       )}
                     >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span>{item.label}</span>
+                      <Icon
+                        className={cn(
+                          'h-4 w-4 shrink-0',
+                          active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
+                        )}
+                      />
+                      <span className="truncate">{item.label}</span>
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="ml-auto h-1.5 w-1.5 rounded-full bg-[var(--arc-accent)]"
+                        />
+                      )}
                     </Link>
                   );
                 })}
@@ -234,7 +330,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={triggerInstall}
-              className="w-full min-h-[40px] flex items-center justify-center gap-2 rounded-full border border-[#527553]/30 bg-[#527553]/12 text-xs font-medium text-[#3C4D3E] dark:text-[#FFF3E7] cursor-pointer hover:bg-[#527553]/20 transition-colors"
+              className="w-full min-h-[38px] flex items-center justify-center gap-2 rounded-md border border-[var(--arc-accent)]/35 bg-[var(--arc-accent-soft)] text-xs font-medium text-[var(--arc-accent-text)] cursor-pointer hover:opacity-90 transition-opacity"
             >
               <Download className="h-3.5 w-3.5" />
               Install ARC App
@@ -244,44 +340,109 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={toggleTheme}
-              className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 rounded-full border border-[var(--arc-border)] text-xs font-medium hover:bg-[var(--arc-surface-muted)] cursor-pointer transition-colors"
+              className="flex-1 min-h-[38px] flex items-center justify-center gap-1.5 rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-xs font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)] cursor-pointer transition-colors"
               aria-label="Toggle theme"
             >
               {resolvedTheme === 'dark' ? (
                 <>
-                  <Sun className="h-3.5 w-3.5 text-[#EECAC1]" /> Light
+                  <Sun className="h-3.5 w-3.5 text-[var(--arc-warning)]" /> Ivory
                 </>
               ) : (
                 <>
-                  <Moon className="h-3.5 w-3.5 text-[#3C4D3E]" /> Dark
+                  <Moon className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" /> Charcoal
                 </>
               )}
             </button>
             <button
               type="button"
               onClick={handleSignOut}
-              className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 rounded-full border border-[var(--arc-border)] text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer transition-colors"
+              className="flex-1 min-h-[38px] flex items-center justify-center gap-1.5 rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-xs font-medium text-[var(--arc-danger)] hover:bg-[var(--arc-danger-soft)] cursor-pointer transition-colors"
             >
-              <LogOut className="h-3.5 w-3.5" /> Sign Out
+              <LogOut className="h-3.5 w-3.5" /> Lock
             </button>
           </div>
         </div>
       </aside>
 
+      {/* Tablet Compact Left Rail (640px – 1279px) */}
+      <aside className="hidden sm:flex xl:hidden sm:w-20 sm:flex-col sm:fixed sm:inset-y-0 border-r arc-nav-bar z-30 items-center py-4 justify-between">
+        <div className="flex flex-col items-center gap-3 w-full px-2">
+          <Link href="/" aria-label="ARC Home" className="mb-1">
+            <ArcLogo variant="mark" markClassName="h-9 w-9" />
+          </Link>
+          <button
+            type="button"
+            onClick={() => setQuickOpen(true)}
+            aria-label="Quick Capture"
+            className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] hover:bg-[var(--arc-accent-hover)] cursor-pointer"
+          >
+            <Plus className="h-5 w-5" />
+          </button>
+
+          <nav className="flex flex-col items-center gap-1.5 w-full mt-2" aria-label="Tablet navigation">
+            {[...MOBILE_PRIMARY_NAV, ...TABLET_RAIL_EXTRA].map((item) => {
+              const Icon = item.icon;
+              const active = isNavItemActive(pathname, item);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={cn(
+                    'flex w-full flex-col items-center justify-center gap-0.5 rounded-md py-2 text-[10px] font-medium transition-colors border',
+                    active
+                      ? 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text)]'
+                      : 'border-transparent text-[var(--arc-text-muted)] hover:text-[var(--arc-text)]'
+                  )}
+                >
+                  <Icon
+                    className={cn(
+                      'h-4 w-4',
+                      active ? 'text-[var(--arc-accent-text)]' : ''
+                    )}
+                  />
+                  <span>{item.shortLabel || item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="flex flex-col items-center gap-1.5 w-full px-2">
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            aria-label="More modules"
+            className="flex h-10 w-full flex-col items-center justify-center gap-0.5 rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[10px] text-[var(--arc-text-secondary)] cursor-pointer"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+            <span>More</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="Toggle theme"
+            className="flex h-10 w-10 items-center justify-center rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] cursor-pointer"
+          >
+            {resolvedTheme === 'dark' ? (
+              <Sun className="h-4 w-4 text-[var(--arc-warning)]" />
+            ) : (
+              <Moon className="h-4 w-4 text-[var(--arc-accent-text)]" />
+            )}
+          </button>
+        </div>
+      </aside>
+
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
-        {/* Top Glass Utility Header */}
-        <header className="sticky top-0 z-30 pt-safe border-b arc-glass-bar">
+      <div className="flex-1 flex flex-col min-w-0 sm:pl-20 xl:pl-64">
+        {/* Top Utility Header */}
+        <header className="sticky top-0 z-30 pt-safe border-b arc-nav-bar">
           <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
             <div className="flex items-center gap-2.5 min-w-0">
-              <Link href="/" className="flex lg:hidden items-center gap-2 shrink-0">
-                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#3C4D3E] to-[#527553] text-[#FFF3E7] text-sm font-bold shadow-sm ring-1 ring-[#EECAC1]/40">
-                  A
-                </div>
-                <span className="font-bold tracking-tight text-sm">ARC</span>
+              <Link href="/" className="flex sm:hidden items-center shrink-0">
+                <ArcLogo variant="lockup" markClassName="h-8 w-8" />
               </Link>
               {!isOnline && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#EECAC1]/40 border border-[#EECAC1] px-2.5 py-0.5 text-[11px] font-medium text-[#3C4D3E] dark:text-[#FFF3E7]">
+                <span className="inline-flex items-center gap-1 rounded border border-[var(--arc-warning)]/40 bg-[var(--arc-warning-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--arc-warning)]">
                   <CloudOff className="h-3 w-3" />
                   Offline {queuedCount > 0 ? `(${queuedCount} queued)` : ''}
                 </span>
@@ -290,7 +451,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => void syncOfflineQueue()}
-                  className="rounded-full bg-[#527553]/20 border border-[#527553]/30 px-2.5 py-0.5 text-[11px] font-medium text-[#3C4D3E] dark:text-[#FFF3E7] cursor-pointer"
+                  className="rounded border border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--arc-accent-text)] cursor-pointer"
                 >
                   Sync {queuedCount} queued
                 </button>
@@ -298,33 +459,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="flex items-center gap-1.5">
-              <Link
-                href="/search"
-                aria-label="Universal Search"
-                className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-muted)] transition-colors"
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Open Universal Search"
+                className="flex h-10 w-10 items-center justify-center rounded-md text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)] hover:text-[var(--arc-text)] cursor-pointer transition-colors"
               >
                 <Search className="h-5 w-5" />
-              </Link>
+              </button>
 
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setNotifOpen((v) => !v)}
                   aria-label="Notifications"
-                  className="relative flex h-11 w-11 items-center justify-center rounded-full text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-muted)] cursor-pointer transition-colors"
+                  className="relative flex h-10 w-10 items-center justify-center rounded-md text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)] hover:text-[var(--arc-text)] cursor-pointer transition-colors"
                 >
                   <Bell className="h-5 w-5" />
                   {unreadCount > 0 && (
-                    <span className="absolute top-2 right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#527553] px-1 text-[10px] font-bold text-[#FFF3E7] shadow-xs">
+                    <span className="arc-mono absolute top-1.5 right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded bg-[var(--arc-accent)] px-1 text-[10px] font-bold text-[var(--arc-accent-ink)]">
                       {unreadCount > 9 ? '9+' : unreadCount}
                     </span>
                   )}
                 </button>
 
                 {notifOpen && (
-                  <div className="arc-notif-enter absolute right-0 mt-2 w-72 sm:w-80 rounded-3xl border border-[var(--arc-border)] bg-[#FFF8F1]/95 dark:bg-[#19221B]/95 backdrop-blur-2xl p-4 shadow-2xl z-50">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-semibold">Reminders & Alerts</span>
+                  <div className="arc-notif-enter absolute right-0 mt-2 w-72 sm:w-80 rounded border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] p-4 shadow-2xl z-50">
+                    <div className="mb-2 flex items-center justify-between border-b border-[var(--arc-border)] pb-2">
+                      <span className="text-xs font-semibold">Reminders &amp; Alerts</span>
                       <button
                         type="button"
                         onClick={() => setNotifOpen(false)}
@@ -344,11 +506,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             key={r.id}
                             href={r.link_url}
                             onClick={() => setNotifOpen(false)}
-                            className="block rounded-2xl bg-[var(--arc-surface-muted)] p-3 hover:ring-1 hover:ring-[#527553]/40 transition-all"
+                            className="block rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 hover:border-[var(--arc-accent)]/50 transition-colors"
                           >
                             <div className="text-xs font-semibold">{r.title}</div>
                             {r.body && (
-                              <div className="mt-0.5 text-[11px] text-[var(--arc-text-muted)] line-clamp-2">
+                              <div className="mt-0.5 text-[11px] text-[var(--arc-text-secondary)] line-clamp-2">
                                 {r.body}
                               </div>
                             )}
@@ -364,12 +526,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={toggleTheme}
                 aria-label="Toggle theme"
-                className="flex lg:hidden h-11 w-11 items-center justify-center rounded-full text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-muted)] cursor-pointer transition-colors"
+                className="flex sm:hidden h-10 w-10 items-center justify-center rounded-md text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)] cursor-pointer transition-colors"
               >
                 {resolvedTheme === 'dark' ? (
-                  <Sun className="h-5 w-5 text-[#EECAC1]" />
+                  <Sun className="h-5 w-5 text-[var(--arc-warning)]" />
                 ) : (
-                  <Moon className="h-5 w-5 text-[#3C4D3E]" />
+                  <Moon className="h-5 w-5 text-[var(--arc-accent-text)]" />
                 )}
               </button>
 
@@ -377,42 +539,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setMoreOpen(true)}
                 aria-label="More modules"
-                className="flex lg:hidden h-10 px-3.5 items-center gap-1.5 rounded-full bg-[var(--arc-surface-muted)] border border-[var(--arc-border)] text-xs font-medium cursor-pointer active:scale-95 transition-transform"
+                className="flex sm:hidden h-10 w-10 items-center justify-center rounded-md bg-[var(--arc-surface-elevated)] border border-[var(--arc-border)] text-[var(--arc-text)] cursor-pointer active:scale-95 transition-transform"
               >
-                <Menu className="h-4 w-4" />
-                <span>More</span>
+                <MoreHorizontal className="h-5 w-5" />
               </button>
             </div>
           </div>
         </header>
 
-        {/* Fluid Page Transition Container */}
-        <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-5 pb-32 lg:pb-12">
+        {/* Page Container */}
+        <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-5 pb-28 sm:pb-12">
           <PageTransition routeKey={pathname}>{children}</PageTransition>
         </main>
       </div>
 
-      {/* Global Floating Quick Capture Glass Orb (Mobile + Tablet) */}
+      {/* Mobile Floating Quick Capture Button (<640px) */}
       <button
         type="button"
         onClick={() => setQuickOpen(true)}
         aria-label="Quick Capture"
-        className="lg:hidden fixed right-4 bottom-[calc(5.65rem+env(safe-area-inset-bottom))] z-30 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#3C4D3E] to-[#527553] text-[#FFF3E7] shadow-xl shadow-[#3C4D3E]/40 ring-1 ring-[#EECAC1]/45 active:scale-90 transition-transform cursor-pointer"
+        className="sm:hidden fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] text-[var(--arc-accent-ink)] border border-[#222222]/25 shadow-lg active:scale-95 transition-transform cursor-pointer"
       >
-        <Plus className="h-6 w-6" />
+        <Plus className="h-5 w-5 stroke-[2.4]" />
       </button>
 
-      {/* Image 2 Floating Pill Dock with Refractive Sliding Liquid-Glass Lens */}
+      {/* Mobile Icons-Only Floating Capsule Bottom Dock (<640px) */}
       <nav
         aria-label="Mobile primary navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] pointer-events-none"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 px-4 pb-[max(0.65rem,env(safe-area-inset-bottom))] pointer-events-none"
       >
-        <div className="arc-dock pointer-events-auto relative mx-auto max-w-md rounded-full p-1.5">
-          <div className="relative grid grid-cols-5 h-14 items-center">
+        <div className="arc-dock pointer-events-auto relative mx-auto max-w-sm rounded-full p-1.5">
+          <div className="relative grid grid-cols-5 h-12 items-center">
             {activeMobileIndex >= 0 && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 w-1/5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                className="pointer-events-none absolute inset-y-0 left-0 w-1/5 transition-transform duration-150 ease-out"
                 style={{ transform: `translateX(${activeMobileIndex * 100}%)` }}
               >
                 <div className="arc-dock-lens h-full w-full rounded-full" />
@@ -421,23 +582,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             {MOBILE_PRIMARY_NAV.map((item) => {
               const Icon = item.icon;
-              const active =
-                item.href === '/'
-                  ? pathname === '/'
-                  : pathname.startsWith(item.href);
+              const active = isNavItemActive(pathname, item);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-label={item.label}
+                  title={item.label}
                   className={cn(
-                    'relative z-10 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-all duration-200',
+                    'relative z-10 flex h-full items-center justify-center transition-colors duration-100',
                     active
-                      ? 'text-[#FFF3E7] drop-shadow-[0_0_8px_rgba(255,243,231,0.65)] scale-[1.03]'
-                      : 'text-[#D6C3BA]/60 hover:text-[#FFF3E7]/85'
+                      ? 'text-[var(--arc-accent)]'
+                      : 'text-[#ADA38D] hover:text-[#FAF3E1]'
                   )}
                 >
-                  <Icon className={cn('h-5 w-5', active && 'stroke-[2.25]')} />
-                  <span>{item.label}</span>
+                  <Icon className={cn('h-5 w-5', active && 'stroke-[2.3]')} />
+                  <span className="sr-only">{item.label}</span>
                 </Link>
               );
             })}
@@ -445,18 +605,108 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {/* Mobile More Glass Sheet */}
+      {/* Full-Screen Universal Search Overlay (Cmd/Ctrl + K) */}
+      {searchOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 p-4 pt-12 sm:pt-20"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Universal Search"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSearchOpen(false);
+          }}
+        >
+          <div className="arc-modal-enter w-full max-w-2xl rounded border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] shadow-2xl overflow-hidden">
+            <div className="flex items-center gap-2 border-b border-[var(--arc-border)] px-4 py-3">
+              <Search className="h-4 w-4 text-[var(--arc-accent-text)] shrink-0" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search tasks, projects, study chapters, vault notes, CRM contacts..."
+                className="border-0 bg-transparent px-1 focus:ring-0"
+                autoFocus
+              />
+              <button
+                type="button"
+                onClick={() => setSearchOpen(false)}
+                aria-label="Close search"
+                className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-elevated)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="max-h-[60dvh] overflow-y-auto p-4 space-y-4">
+              {!searchQuery.trim() ? (
+                <div className="py-6 text-center space-y-2">
+                  <p className="font-editorial text-base text-[var(--arc-text)]">
+                    Search across your entire command system
+                  </p>
+                  <p className="text-xs text-[var(--arc-text-muted)]">
+                    Type keywords or jump directly to{' '}
+                    <Link
+                      href="/search"
+                      onClick={() => setSearchOpen(false)}
+                      className="text-[var(--arc-accent-text)] underline"
+                    >
+                      dedicated search page
+                    </Link>
+                    .
+                  </p>
+                </div>
+              ) : searchLoading ? (
+                <p className="py-4 text-center text-xs text-[var(--arc-text-muted)]">
+                  Searching records...
+                </p>
+              ) : searchResults.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[var(--arc-text-muted)]">
+                  No records matched &ldquo;{searchQuery}&rdquo;.
+                </p>
+              ) : (
+                Object.entries(groupedResults).map(([modName, items]) => (
+                  <div key={modName} className="space-y-1.5">
+                    <div className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
+                      {modName} ({items.length})
+                    </div>
+                    {items.slice(0, 5).map((r) => (
+                      <Link
+                        key={`${r.module}-${r.id}`}
+                        href={r.href}
+                        onClick={() => setSearchOpen(false)}
+                        className="flex items-center justify-between gap-3 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2.5 hover:border-[var(--arc-accent)] transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium truncate">{r.title}</div>
+                          <div className="text-[11px] text-[var(--arc-text-muted)] truncate">
+                            {r.subtitle}
+                          </div>
+                        </div>
+                        <Badge tone="neutral">{r.module}</Badge>
+                      </Link>
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Overflow Modules Sheet (Mobile + Tablet More) */}
       {moreOpen && (
         <div
-          className="lg:hidden fixed inset-0 z-50 flex items-end bg-[#121813]/60 backdrop-blur-md"
+          className="xl:hidden fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-black/65"
           role="dialog"
           aria-modal="true"
           aria-label="More modules"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMoreOpen(false);
+          }}
         >
-          <div className="arc-sheet-enter w-full rounded-t-3xl border-t border-[var(--arc-border)] bg-[#FFF8F1]/95 dark:bg-[#19221B]/95 backdrop-blur-2xl p-5 pb-safe max-h-[85dvh] overflow-y-auto shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
+          <div className="arc-sheet-enter w-full sm:max-w-lg rounded-t sm:rounded border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] p-5 pb-safe max-h-[85dvh] overflow-y-auto shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-[var(--arc-border)] pb-3">
               <div>
-                <h2 className="text-base font-semibold">ARC Modules</h2>
+                <h2 className="font-editorial text-lg font-medium">ARC Modules</h2>
                 <p className="text-xs text-[var(--arc-text-muted)]">
                   Your Personal Command System
                 </p>
@@ -465,13 +715,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setMoreOpen(false)}
                 aria-label="Close menu"
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--arc-surface-muted)] cursor-pointer"
+                className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--arc-surface-elevated)] border border-[var(--arc-border)] cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {MORE_MODULES.map((item) => {
                 const Icon = item.icon;
                 const active = pathname.startsWith(item.href);
@@ -481,13 +731,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     href={item.href}
                     onClick={() => setMoreOpen(false)}
                     className={cn(
-                      'flex items-center gap-3 rounded-2xl border p-3.5 min-h-[52px] text-sm font-medium transition-all active:scale-[0.98]',
+                      'flex items-center gap-3 rounded-md border p-3 min-h-[48px] text-sm font-medium transition-colors',
                       active
-                        ? 'border-[#527553] bg-[#527553]/15 text-[#3C4D3E] dark:text-[#FFF3E7]'
-                        : 'border-[var(--arc-border)] bg-[var(--arc-surface-muted)]/60'
+                        ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-text)]'
+                        : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
                     )}
                   >
-                    <Icon className="h-5 w-5 shrink-0" />
+                    <Icon
+                      className={cn(
+                        'h-4 w-4 shrink-0',
+                        active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
+                      )}
+                    />
                     <span className="truncate">{item.label}</span>
                   </Link>
                 );
@@ -502,7 +757,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     void triggerInstall();
                     setMoreOpen(false);
                   }}
-                  className="w-full min-h-[46px] flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#3C4D3E] to-[#527553] text-[#FFF3E7] text-sm font-medium cursor-pointer"
+                  className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-md bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] text-sm font-semibold cursor-pointer"
                 >
                   <Download className="h-4 w-4" />
                   Install ARC PWA
@@ -511,10 +766,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="w-full min-h-[46px] flex items-center justify-center gap-2 rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm font-medium cursor-pointer"
+                className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-md border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] text-[var(--arc-danger)] text-sm font-medium cursor-pointer"
               >
                 <LogOut className="h-4 w-4" />
-                Sign Out
+                Lock Session
               </button>
             </div>
           </div>

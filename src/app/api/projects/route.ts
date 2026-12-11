@@ -12,7 +12,7 @@ const createProjectSchema = z.object({
   category: z.string().max(80).optional().default('Venture'),
   status: z.enum(['planning', 'active', 'on_hold', 'completed', 'archived']).optional().default('active'),
   deadline: z.string().nullable().optional().default(null),
-  color: z.string().max(20).optional().default('#2563EB'),
+  color: z.string().max(20).optional().default('#FF6D1F'),
   risks_blockers: z.string().max(2000).optional().default(''),
   decisions_log: z.string().max(4000).optional().default(''),
 });

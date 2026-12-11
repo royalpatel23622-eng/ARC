@@ -142,7 +142,7 @@ export default function PersonalDevPage() {
         {/* Habit & Routine Tracker (Non-guilt informative analytics) */}
         <Card className="space-y-4">
           <div className="flex items-center gap-2">
-            <Compass className="h-4 w-4 text-[#527553] dark:text-[#EECAC1]" />
+            <Compass className="h-4 w-4 text-[var(--arc-accent-text)]" />
             <h2 className="text-sm font-semibold">Habits & Routines</h2>
           </div>
 
@@ -206,9 +206,9 @@ export default function PersonalDevPage() {
                     className="flex items-center gap-3 text-left min-w-0 flex-1 cursor-pointer"
                   >
                     {h.summary.completedToday ? (
-                      <CheckCircle2 className="h-5 w-5 text-[#527553] dark:text-[#EECAC1] shrink-0" />
+                      <CheckCircle2 className="h-5 w-5 text-[var(--arc-success)] shrink-0" />
                     ) : (
-                      <Circle className="h-5 w-5 text-slate-400 shrink-0" />
+                      <Circle className="h-5 w-5 text-[var(--arc-text-muted)] shrink-0" />
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium truncate">{h.name}</div>
@@ -216,15 +216,15 @@ export default function PersonalDevPage() {
                         {h.summary.thisWeekCount}/{h.summary.weeklyTarget} this week ·{' '}
                         {h.summary.last30DaysCount} in last 30d
                       </div>
-                      <div className="mt-1.5 h-1.5 w-full max-w-[180px] overflow-hidden rounded-full bg-[var(--arc-surface-muted)]">
+                      <div className="mt-1.5 arc-hatched-track h-2 w-full max-w-[180px] overflow-hidden rounded">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#3C4D3E] to-[#527553] transition-all duration-500"
+                          className="h-full rounded-[2px] bg-[var(--arc-accent)] transition-all duration-300"
                           style={{ width: `${h.summary.weeklyAdherencePercent}%` }}
                         />
                       </div>
                     </div>
                   </button>
-                  <Badge tone="blue">{h.summary.weeklyAdherencePercent}%</Badge>
+                  <Badge tone="accent">{h.summary.weeklyAdherencePercent}%</Badge>
                   <button
                     type="button"
                     onClick={async () => {
@@ -233,7 +233,7 @@ export default function PersonalDevPage() {
                       });
                       await loadData();
                     }}
-                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                    className="text-[var(--arc-text-muted)] hover:text-[var(--arc-danger)] cursor-pointer"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -246,7 +246,7 @@ export default function PersonalDevPage() {
         {/* Journal & Structured Reviews */}
         <Card className="space-y-4">
           <div className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 text-[#527553] dark:text-[#EECAC1]" />
+            <BookOpen className="h-4 w-4 text-[var(--arc-accent-text)]" />
             <h2 className="text-sm font-semibold">Daily Journal & Structured Reviews</h2>
           </div>
 

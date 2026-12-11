@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Plus, Trash2, Wallet } from 'lucide-react';
+import { WinkCharacter } from '@/components/brand/ArcCharacters';
 import {
   Bar,
   BarChart,
@@ -16,11 +17,14 @@ import {
   Badge,
   Button,
   Card,
+  EditorialTable,
   EmptyState,
+  HatchedBar,
   Input,
   LoadingCards,
   Select,
 } from '@/components/ui/Primitives';
+import { useToast } from '@/components/ui/ToastProvider';
 import { formatCurrency } from '@/lib/domain/calculations';
 import type { Project, SavingsGoal, Transaction, TransactionType } from '@/lib/types';
 
@@ -47,6 +51,7 @@ interface FinancePayload {
 }
 
 export default function FinancePage() {
+  const { showToast } = useToast();
   const [data, setData] = useState<FinancePayload | null>(null);
   const [month, setMonth] = useState('');
   const [loading, setLoading] = useState(true);
@@ -83,7 +88,8 @@ export default function FinancePage() {
   }, []);
 
   useEffect(() => {
-    void loadFinance();
+    const timer = window.setTimeout(() => void loadFinance(), 0);
+    return () => window.clearTimeout(timer);
   }, [loadFinance]);
 
   const filteredTx = useMemo(() => {
@@ -107,29 +113,43 @@ export default function FinancePage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">Personal & Project Finance</h1>
-          <p className="text-xs text-[var(--arc-text-muted)]">
-            Track income, expenses, budgets, savings goals, and project/business cashflow ({cur}).
-          </p>
+      {/* Obsidian Capital Terminal Banner */}
+      <section className="rounded-[22px] border border-[#2F2F36] bg-[#141416] p-5 sm:p-6 text-[#FAF3E1] arc-dot-grid shadow-lg">
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="arc-mono flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#FF6D1F]">
+              <Wallet className="h-3.5 w-3.5" />
+              Capital Room · {cur} Ledger
+            </div>
+            <h1 className="font-editorial text-3xl sm:text-4xl font-medium tracking-tight text-[#FAF3E1]">
+              Personal &amp; Venture Ledger
+            </h1>
+            <p className="text-xs sm:text-sm text-[#A39E93]">
+              Monospace balance sheet, ceiling pacing, venture cashflow, and reserve goals.
+            </p>
+          </div>
+          <div className="w-full sm:w-44">
+            <Input
+              type="month"
+              value={month}
+              onChange={(e) => {
+                setMonth(e.target.value);
+                void loadFinance(e.target.value);
+              }}
+              className="w-full arc-mono bg-[#1E1E22] border-[#33333A] text-[#FAF3E1]"
+            />
+          </div>
         </div>
-        <Input
-          type="month"
-          value={month}
-          onChange={(e) => {
-            setMonth(e.target.value);
-            void loadFinance(e.target.value);
-          }}
-          className="w-full sm:w-44"
-        />
-      </div>
+      </section>
 
-      {/* Monthly KPI Summary */}
+      {/* Monospace KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Card interactive>
-          <div className="text-xs text-[var(--arc-text-muted)]">Income ({data.month})</div>
-          <div className="mt-1 text-lg font-bold text-emerald-600 dark:text-emerald-400">
+          <div className="flex items-center justify-between text-xs text-[var(--arc-text-muted)]">
+            <span>Income ({data.month})</span>
+            <ArrowDownLeft className="h-3.5 w-3.5 text-[var(--arc-success)]" />
+          </div>
+          <div className="arc-mono mt-1.5 text-lg sm:text-xl font-bold text-[var(--arc-success)]">
             <AnimatedNumber
               value={data.summary.income}
               prefix={cur === 'INR' ? '₹' : `${cur} `}
@@ -137,8 +157,11 @@ export default function FinancePage() {
           </div>
         </Card>
         <Card interactive>
-          <div className="text-xs text-[var(--arc-text-muted)]">Expenses</div>
-          <div className="mt-1 text-lg font-bold text-rose-600 dark:text-rose-400">
+          <div className="flex items-center justify-between text-xs text-[var(--arc-text-muted)]">
+            <span>Expenses</span>
+            <ArrowUpRight className="h-3.5 w-3.5 text-[var(--arc-danger)]" />
+          </div>
+          <div className="arc-mono mt-1.5 text-lg sm:text-xl font-bold text-[var(--arc-danger)]">
             <AnimatedNumber
               value={data.summary.expense}
               prefix={cur === 'INR' ? '₹' : `${cur} `}
@@ -147,13 +170,13 @@ export default function FinancePage() {
         </Card>
         <Card interactive>
           <div className="text-xs text-[var(--arc-text-muted)]">Net Cashflow</div>
-          <div className="mt-1 text-lg font-bold">
+          <div className="arc-mono mt-1.5 text-lg sm:text-xl font-bold">
             {formatCurrency(data.summary.netCashflow, cur)}
           </div>
         </Card>
-        <Card interactive>
-          <div className="text-xs text-[var(--arc-text-muted)]">Business Revenue</div>
-          <div className="mt-1 text-lg font-bold text-[#527553] dark:text-[#EECAC1]">
+        <Card accent>
+          <div className="text-xs font-medium text-[#222222]/85">Business Revenue</div>
+          <div className="arc-mono mt-1.5 text-lg sm:text-xl font-bold text-[#222222]">
             <AnimatedNumber
               value={data.summary.businessRevenue}
               prefix={cur === 'INR' ? '₹' : `${cur} `}
@@ -163,17 +186,17 @@ export default function FinancePage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Add Transaction */}
+        {/* Record Ledger Entry */}
         <Card className="space-y-3">
           <div className="flex items-center gap-2">
-            <Wallet className="h-4 w-4 text-[#527553] dark:text-[#EECAC1]" />
-            <h2 className="text-sm font-semibold">Record Transaction</h2>
+            <Wallet className="h-4 w-4 text-[var(--arc-accent-text)]" />
+            <h2 className="font-editorial text-lg font-medium">Post Ledger Entry</h2>
           </div>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               if (!amount || Number(amount) <= 0 || !category.trim()) return;
-              await fetch('/api/finance', {
+              const res = await fetch('/api/finance', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -187,6 +210,13 @@ export default function FinancePage() {
                   is_business: isBusiness,
                 }),
               });
+              if (res.ok) {
+                showToast({
+                  title: `${txType.toUpperCase()} recorded`,
+                  description: `${formatCurrency(Number(amount), cur)} · ${category.trim()}`,
+                  tone: 'green',
+                });
+              }
               setAmount('');
               setCategory('');
               setDescription('');
@@ -200,10 +230,10 @@ export default function FinancePage() {
                   key={t}
                   type="button"
                   onClick={() => setTxType(t)}
-                  className={`min-h-[40px] rounded-xl text-xs font-medium capitalize border cursor-pointer ${
+                  className={`min-h-[40px] rounded-md text-xs font-medium capitalize border cursor-pointer transition-colors ${
                     txType === t
-                      ? 'border-[#3C4D3E] bg-gradient-to-r from-[#3C4D3E] to-[#527553] text-[#FFF3E7]'
-                      : 'border-[var(--arc-border)]'
+                      ? 'border-[var(--arc-accent)] bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                      : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)]'
                   }`}
                 >
                   {t}
@@ -219,6 +249,7 @@ export default function FinancePage() {
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder={`Amount (${cur})`}
+                className="arc-mono"
                 required
               />
               <Input
@@ -233,6 +264,7 @@ export default function FinancePage() {
                 type="date"
                 value={txDate}
                 onChange={(e) => setTxDate(e.target.value)}
+                className="arc-mono"
               />
               <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
                 <option value="">Personal (No project)</option>
@@ -246,7 +278,7 @@ export default function FinancePage() {
             <Input
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Description..."
+              placeholder="Memo / counterparty..."
             />
             <label className="flex items-center gap-2 text-xs cursor-pointer">
               <input
@@ -257,31 +289,47 @@ export default function FinancePage() {
               Tag as Business / Venture transaction
             </label>
             <Button type="submit" className="w-full">
-              <Plus className="h-4 w-4" /> Save Transaction
+              <Plus className="h-4 w-4" /> Commit Entry
             </Button>
           </form>
         </Card>
 
-        {/* Budget, Savings Goals & Category Breakdown */}
+        {/* Budget Ceiling & Category Breakdown */}
         <Card className="space-y-4">
-          <div>
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">Monthly Budget ({data.month})</h2>
+              <h2 className="font-editorial text-lg font-medium">
+                Monthly Budget ({data.month})
+              </h2>
               {data.summary.budgetUtilizationPercent !== null && (
                 <Badge
+                  withStatusIcon
                   tone={
                     data.summary.budgetUtilizationPercent > 90
                       ? 'red'
                       : data.summary.budgetUtilizationPercent > 70
                       ? 'amber'
-                      : 'blue'
+                      : 'green'
                   }
                 >
-                  {data.summary.budgetUtilizationPercent}% used
+                  {data.summary.budgetUtilizationPercent}% utilized
                 </Badge>
               )}
             </div>
-            <div className="mt-2 flex gap-2">
+            {data.summary.budgetUtilizationPercent !== null && (
+              <HatchedBar
+                percent={data.summary.budgetUtilizationPercent}
+                color={
+                  data.summary.budgetUtilizationPercent > 90
+                    ? 'red'
+                    : data.summary.budgetUtilizationPercent > 70
+                    ? 'amber'
+                    : 'green'
+                }
+                heightClass="h-2.5"
+              />
+            )}
+            <div className="flex gap-2">
               <Input
                 type="number"
                 inputMode="decimal"
@@ -289,9 +337,10 @@ export default function FinancePage() {
                 onChange={(e) => setBudgetLimit(e.target.value)}
                 placeholder={
                   data.summary.overallBudget !== null
-                    ? `Current: ${data.summary.overallBudget}`
-                    : `Set monthly budget (${cur})`
+                    ? `Current ceiling: ${data.summary.overallBudget}`
+                    : `Set monthly ceiling (${cur})`
                 }
+                className="arc-mono"
               />
               <Button
                 size="sm"
@@ -307,6 +356,7 @@ export default function FinancePage() {
                       limit_amount: Number(budgetLimit),
                     }),
                   });
+                  showToast({ title: 'Monthly ceiling updated', tone: 'green' });
                   setBudgetLimit('');
                   await loadFinance(month);
                 }}
@@ -317,20 +367,32 @@ export default function FinancePage() {
           </div>
 
           <div className="border-t border-[var(--arc-border)] pt-3">
-            <h3 className="text-xs font-semibold mb-2">Expense Breakdown</h3>
+            <h3 className="arc-mono text-[11px] uppercase tracking-wider text-[var(--arc-text-muted)] mb-2">
+              Expense Allocation Breakdown
+            </h3>
             {data.summary.categoryBreakdown.length === 0 ? (
-              <p className="text-xs text-[var(--arc-text-muted)]">
-                No expenses recorded for {data.month}.
+              <p className="text-xs text-[var(--arc-text-muted)] py-6 text-center">
+                No expenses posted for {data.month}.
               </p>
             ) : (
               <div className="h-44 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={data.summary.categoryBreakdown}>
-                    <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                    <XAxis dataKey="category" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Bar dataKey="total" fill="#527553" radius={[8, 8, 0, 0]} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--arc-border)" />
+                    <XAxis
+                      dataKey="category"
+                      tick={{ fontSize: 11, fill: 'var(--arc-text-muted)' }}
+                    />
+                    <YAxis tick={{ fontSize: 11, fill: 'var(--arc-text-muted)' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--arc-surface)',
+                        border: '1px solid var(--arc-border-strong)',
+                        borderRadius: '4px',
+                        color: 'var(--arc-text)',
+                      }}
+                    />
+                    <Bar dataKey="total" fill="#FF6D1F" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -341,12 +403,12 @@ export default function FinancePage() {
 
       {/* Savings Goals */}
       <Card className="space-y-3">
-        <h2 className="text-sm font-semibold">Savings Goals</h2>
+        <h2 className="font-editorial text-lg font-medium">Capital Reserves &amp; Savings Goals</h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <Input
             value={goalName}
             onChange={(e) => setGoalName(e.target.value)}
-            placeholder="Savings goal (e.g., Emergency Fund)"
+            placeholder="Reserve name (e.g., Runway Fund)"
           />
           <Input
             type="number"
@@ -354,6 +416,7 @@ export default function FinancePage() {
             value={goalTarget}
             onChange={(e) => setGoalTarget(e.target.value)}
             placeholder={`Target (${cur})`}
+            className="arc-mono"
           />
           <Button
             onClick={async () => {
@@ -367,6 +430,7 @@ export default function FinancePage() {
                   target_amount: Number(goalTarget),
                 }),
               });
+              showToast({ title: 'Savings reserve added', tone: 'green' });
               setGoalName('');
               setGoalTarget('');
               await loadFinance(month);
@@ -385,21 +449,16 @@ export default function FinancePage() {
               return (
                 <div
                   key={sg.id}
-                  className="rounded-xl border border-[var(--arc-border)] p-3 space-y-2"
+                  className="rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 space-y-2"
                 >
                   <div className="flex items-center justify-between text-xs font-semibold">
                     <span>{sg.name}</span>
-                    <span>
+                    <span className="arc-mono">
                       {formatCurrency(sg.current_amount, cur)} /{' '}
                       {formatCurrency(sg.target_amount, cur)} ({pct}%)
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--arc-surface-muted)]">
-                    <div
-                      className="h-full bg-gradient-to-r from-[#3C4D3E] to-[#527553]"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
+                  <HatchedBar percent={pct} color="green" heightClass="h-2" />
                 </div>
               );
             })}
@@ -407,15 +466,15 @@ export default function FinancePage() {
         )}
       </Card>
 
-      {/* Transactions Ledger */}
+      {/* Striped Editorial Ledger */}
       <Card className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <h2 className="text-sm font-semibold">Transactions</h2>
+          <h2 className="font-editorial text-lg font-medium">Transaction Ledger</h2>
           <div className="flex gap-2">
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search description or category..."
+              placeholder="Filter memo or category..."
             />
             <Select
               value={typeFilter}
@@ -432,55 +491,136 @@ export default function FinancePage() {
 
         {filteredTx.length === 0 ? (
           <EmptyState
-            icon={<Wallet className="h-5 w-5" />}
-            title="No transactions recorded"
-            description="Log income, expenses, or savings transfers above to see real monthly cashflow."
+            icon={<WinkCharacter mood="chill" size={38} />}
+            title="Ledger is empty"
+            description="Post income, expenses, or savings above to audit real monthly cashflow."
           />
         ) : (
-          <div className="space-y-2">
-            {filteredTx.map((t) => (
-              <div
-                key={t.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--arc-border)] p-3 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="font-semibold truncate">
-                    {t.description || t.category}
+          <>
+            {/* Desktop / Tablet Striped Terminal Ledger Table */}
+            <div className="hidden sm:block">
+              <EditorialTable>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Memo</th>
+                    <th>Category</th>
+                    <th>Type</th>
+                    <th className="text-right">Amount</th>
+                    <th className="text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredTx.map((t) => (
+                    <tr key={t.id}>
+                      <td className="arc-mono text-xs text-[var(--arc-text-muted)] whitespace-nowrap">
+                        {t.transaction_date}
+                      </td>
+                      <td className="font-medium">
+                        {t.description || t.category}
+                        {t.is_business && (
+                          <Badge tone="accent" className="ml-2">
+                            Venture
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="text-[var(--arc-text-secondary)]">{t.category}</td>
+                      <td>
+                        <Badge
+                          withStatusIcon
+                          tone={
+                            t.type === 'income'
+                              ? 'green'
+                              : t.type === 'expense'
+                              ? 'red'
+                              : 'amber'
+                          }
+                        >
+                          {t.type}
+                        </Badge>
+                      </td>
+                      <td
+                        className={`arc-mono text-right font-semibold whitespace-nowrap ${
+                          t.type === 'income'
+                            ? 'text-[var(--arc-success)]'
+                            : t.type === 'expense'
+                            ? 'text-[var(--arc-danger)]'
+                            : 'text-[var(--arc-warning)]'
+                        }`}
+                      >
+                        {t.type === 'expense' ? '-' : '+'}
+                        {formatCurrency(t.amount, t.currency)}
+                      </td>
+                      <td className="text-right">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await fetch(`/api/finance?entity=transactions&id=${t.id}`, {
+                              method: 'DELETE',
+                            });
+                            showToast({ title: 'Entry deleted', tone: 'neutral' });
+                            await loadFinance(month);
+                          }}
+                          aria-label={`Delete ${t.description || t.category}`}
+                          className="text-[var(--arc-text-muted)] hover:text-[var(--arc-danger)] cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4 inline" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </EditorialTable>
+            </div>
+
+            {/* Mobile Stacked Ledger Cards (<640px) */}
+            <div className="sm:hidden space-y-2">
+              {filteredTx.map((t) => (
+                <div
+                  key={t.id}
+                  className="flex items-center justify-between gap-2 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">
+                      {t.description || t.category}
+                    </div>
+                    <div className="arc-mono text-[11px] text-[var(--arc-text-muted)]">
+                      {t.transaction_date} · {t.category}
+                      {t.is_business ? ' · Venture' : ''}
+                    </div>
                   </div>
-                  <div className="text-[var(--arc-text-muted)]">
-                    {t.transaction_date} · {t.category}
-                    {t.is_business ? ' · Business' : ''}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`arc-mono font-bold ${
+                        t.type === 'income'
+                          ? 'text-[var(--arc-success)]'
+                          : t.type === 'expense'
+                          ? 'text-[var(--arc-danger)]'
+                          : 'text-[var(--arc-warning)]'
+                      }`}
+                    >
+                      {t.type === 'expense' ? '-' : '+'}
+                      {formatCurrency(t.amount, t.currency)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await fetch(`/api/finance?entity=transactions&id=${t.id}`, {
+                          method: 'DELETE',
+                        });
+                        showToast({ title: 'Entry deleted', tone: 'neutral' });
+                        await loadFinance(month);
+                      }}
+                      aria-label={`Delete ${t.description || t.category}`}
+                      className="text-[var(--arc-text-muted)] hover:text-[var(--arc-danger)] cursor-pointer"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span
-                    className={`font-bold ${
-                      t.type === 'income'
-                        ? 'text-emerald-600'
-                        : t.type === 'expense'
-                        ? 'text-rose-600'
-                        : 'text-[#527553] dark:text-[#EECAC1]'
-                    }`}
-                  >
-                    {t.type === 'expense' ? '-' : '+'}
-                    {formatCurrency(t.amount, t.currency)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await fetch(`/api/finance?entity=transactions&id=${t.id}`, {
-                        method: 'DELETE',
-                      });
-                      await loadFinance(month);
-                    }}
-                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </>
         )}
       </Card>
     </div>

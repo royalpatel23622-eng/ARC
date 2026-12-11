@@ -241,7 +241,7 @@ export default function NetworkCrmPage() {
                 <Card interactive className="space-y-3 h-full">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#527553]/20 to-[#EECAC1]/30 border border-[#527553]/25 text-xs font-bold text-[#3C4D3E] dark:text-[#FFF3E7]">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[var(--arc-surface-elevated)] border border-[var(--arc-border)] text-xs font-bold text-[var(--arc-accent-text)]">
                         {initials || 'C'}
                       </div>
                       <div className="min-w-0">
@@ -255,7 +255,7 @@ export default function NetworkCrmPage() {
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Badge tone="neutral">{c.category}</Badge>
                     {c.next_follow_up_date && (
-                      <Badge tone={isDue ? 'amber' : 'blue'}>
+                      <Badge tone={isDue ? 'amber' : 'accent'}>
                         Follow-up {c.next_follow_up_date}
                       </Badge>
                     )}
@@ -430,7 +430,7 @@ export default function NetworkCrmPage() {
               {selectedContact.how_we_met && <div>Met via: {selectedContact.how_we_met}</div>}
               <div className="flex flex-wrap gap-3 pt-1">
                 {selectedContact.email && (
-                  <a href={`mailto:${selectedContact.email}`} className="inline-flex items-center gap-1 text-[#527553] dark:text-[#EECAC1]">
+                  <a href={`mailto:${selectedContact.email}`} className="inline-flex items-center gap-1 text-[var(--arc-accent-text)] hover:underline">
                     <Mail className="h-3.5 w-3.5" /> {selectedContact.email}
                   </a>
                 )}
@@ -440,7 +440,7 @@ export default function NetworkCrmPage() {
                   </span>
                 )}
                 {selectedContact.linkedin_url && (
-                  <a href={selectedContact.linkedin_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#527553] dark:text-[#EECAC1]">
+                  <a href={selectedContact.linkedin_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[var(--arc-accent-text)] hover:underline">
                     <ExternalLink className="h-3.5 w-3.5" /> LinkedIn
                   </a>
                 )}

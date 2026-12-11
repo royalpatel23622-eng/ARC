@@ -2,42 +2,88 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
-  --arc-bg: #fff3e7;
-  --arc-surface: rgba(255, 249, 243, 0.72);
-  --arc-surface-solid: #fff8f1;
-  --arc-surface-muted: rgba(238, 202, 193, 0.28);
-  --arc-text: #273328;
-  --arc-text-muted: #5a6b5c;
-  --arc-border: rgba(60, 77, 62, 0.14);
-  --arc-specular: rgba(255, 255, 255, 0.94);
-  --arc-accent: #527553;
-  --arc-accent-hover: #3c4d3e;
-  --arc-accent-soft: rgba(82, 117, 83, 0.14);
-  --arc-blush: #eecac1;
-  --arc-pine: #3c4d3e;
-  --arc-glow: rgba(82, 117, 83, 0.22);
-  --arc-shadow: 0 14px 36px -14px rgba(60, 77, 62, 0.18);
-  --arc-grid: rgba(60, 77, 62, 0.045);
+/*
+ * Official ARC 4-Color Foundation Palette:
+ * - #FAF3E1 Warm Ivory
+ * - #F5E7C6 Soft Sand
+ * - #FF6D1F ARC Orange
+ * - #222222 Charcoal
+ */
+:root,
+.dark {
+  color-scheme: dark;
+  --arc-ivory: #faf3e1;
+  --arc-sand: #f5e7c6;
+  --arc-orange: #ff6d1f;
+  --arc-charcoal: #222222;
+
+  /* Dark Charcoal Command Theme (derived strictly from #222222 + #FAF3E1 + #F5E7C6 + #FF6D1F) */
+  --arc-bg: #171717;
+  --arc-surface: #222222;
+  --arc-surface-solid: #222222;
+  --arc-surface-elevated: #2a2a29;
+  --arc-surface-muted: #2a2a29;
+  --arc-surface-stripe: #1e1e1d;
+  --arc-border: #363532;
+  --arc-border-strong: #4e4b45;
+
+  --arc-text: #faf3e1;
+  --arc-text-secondary: #f5e7c6;
+  --arc-text-muted: #ada38d; /* 5.7:1 contrast on #222222 */
+
+  --arc-accent: #ff6d1f;
+  --arc-accent-hover: #e55c13;
+  --arc-accent-ink: #222222; /* 5.66:1 WCAG AA text on #FF6D1F */
+  --arc-accent-text: #ff6d1f; /* 5.66:1 WCAG AA text on #222222 */
+  --arc-accent-soft: rgba(255, 109, 31, 0.14);
+
+  --arc-success: #52ad76; /* 5.9:1 on #222222 */
+  --arc-success-soft: rgba(82, 173, 118, 0.14);
+  --arc-warning: #e0a73b; /* 6.8:1 on #222222 */
+  --arc-warning-soft: rgba(224, 167, 59, 0.14);
+  --arc-danger: #e46c64; /* 4.8:1 on #222222 */
+  --arc-danger-soft: rgba(228, 108, 100, 0.14);
+
+  --arc-hatch: rgba(245, 231, 198, 0.08);
+  --arc-shadow: 0 2px 10px -4px rgba(0, 0, 0, 0.35);
 }
 
-.dark {
-  --arc-bg: #111712;
-  --arc-surface: rgba(34, 45, 36, 0.72);
-  --arc-surface-solid: #1c261e;
-  --arc-surface-muted: rgba(82, 117, 83, 0.2);
-  --arc-text: #fff3e7;
-  --arc-text-muted: #d5c2b9;
-  --arc-border: rgba(238, 202, 193, 0.16);
-  --arc-specular: rgba(255, 243, 231, 0.12);
-  --arc-accent: #527553;
-  --arc-accent-hover: #6c936d;
-  --arc-accent-soft: rgba(238, 202, 193, 0.14);
-  --arc-blush: #eecac1;
-  --arc-pine: #3c4d3e;
-  --arc-glow: rgba(238, 202, 193, 0.16);
-  --arc-shadow: 0 18px 42px -16px rgba(0, 0, 0, 0.6);
-  --arc-grid: rgba(255, 243, 231, 0.035);
+/* Warm Ivory Editorial Mode (Light Theme) */
+.light-mode {
+  color-scheme: light;
+  --arc-ivory: #faf3e1;
+  --arc-sand: #f5e7c6;
+  --arc-orange: #ff6d1f;
+  --arc-charcoal: #222222;
+
+  --arc-bg: #faf3e1;
+  --arc-surface: #f5e7c6;
+  --arc-surface-solid: #f5e7c6;
+  --arc-surface-elevated: #fcf7ea;
+  --arc-surface-muted: #ede0be;
+  --arc-surface-stripe: #f1e3c0;
+  --arc-border: #d8c8a3;
+  --arc-border-strong: #b7a680;
+
+  --arc-text: #222222; /* 14.4:1 on #FAF3E1, 13.1:1 on #F5E7C6 */
+  --arc-text-secondary: #423e36; /* 9.5:1 on #F5E7C6 */
+  --arc-text-muted: #615a4b; /* 5.8:1 on #F5E7C6 */
+
+  --arc-accent: #ff6d1f;
+  --arc-accent-hover: #ea5b0f;
+  --arc-accent-ink: #222222; /* 5.66:1 WCAG AA text on #FF6D1F */
+  --arc-accent-text: #a93d04; /* 5.9:1 WCAG AA small text on #F5E7C6 / #FAF3E1 */
+  --arc-accent-soft: rgba(255, 109, 31, 0.14);
+
+  --arc-success: #246840; /* 5.9:1 on #F5E7C6 */
+  --arc-success-soft: rgba(36, 104, 64, 0.12);
+  --arc-warning: #8b5608; /* 5.4:1 on #F5E7C6 */
+  --arc-warning-soft: rgba(139, 86, 8, 0.12);
+  --arc-danger: #a62a24; /* 5.7:1 on #F5E7C6 */
+  --arc-danger-soft: rgba(166, 42, 36, 0.12);
+
+  --arc-hatch: rgba(34, 34, 34, 0.08);
+  --arc-shadow: 0 2px 10px -4px rgba(34, 34, 34, 0.08);
 }
 
 html,
@@ -50,235 +96,245 @@ body {
 }
 
 body {
-  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background-image:
-    linear-gradient(to right, var(--arc-grid) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--arc-grid) 1px, transparent 1px);
-  background-size: 44px 44px;
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    Helvetica,
+    Arial,
+    sans-serif;
+  line-height: 1.55;
+  letter-spacing: 0.005em;
 }
 
-/* UI Card 2.0 Frosted Refractive Liquid Glass */
+/* Executive Editorial Serif Display Typography */
+h1,
+.font-editorial {
+  font-family: var(--font-newsreader), Georgia, Cambria, "Times New Roman", serif;
+  letter-spacing: -0.015em;
+}
+
+.font-mono,
+.arc-mono {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keyboard Accessibility Focus Ring */
+:focus-visible {
+  outline: 2px solid var(--arc-accent);
+  outline-offset: 2px;
+}
+
+/* Executive Cards & Panels (tactile 20px outer surfaces, 14px inner tiles) */
 .arc-card {
-  background: linear-gradient(
-    145deg,
-    var(--arc-surface) 0%,
-    rgba(238, 202, 193, 0.16) 100%
-  );
+  background-color: var(--arc-surface);
   border: 1px solid var(--arc-border);
-  border-radius: 1.5rem;
-  backdrop-filter: blur(26px) saturate(175%);
-  -webkit-backdrop-filter: blur(26px) saturate(175%);
-  box-shadow:
-    inset 0 1.5px 1px 0 var(--arc-specular),
-    inset 0 -1px 1px 0 rgba(238, 202, 193, 0.22),
-    var(--arc-shadow);
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 240ms ease,
-    box-shadow 240ms ease;
+  border-radius: 20px;
+  box-shadow: var(--arc-shadow);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 160ms ease;
 }
 
-.dark .arc-card {
-  background: linear-gradient(
-    145deg,
-    rgba(42, 55, 44, 0.72) 0%,
-    rgba(24, 33, 26, 0.76) 100%
-  );
+.arc-card-elevated {
+  background-color: var(--arc-surface-elevated);
+  border: 1px solid var(--arc-border);
+  border-radius: 14px;
 }
 
 .arc-card-interactive:hover {
-  transform: translateY(-2px);
-  border-color: rgba(82, 117, 83, 0.42);
-  box-shadow:
-    inset 0 1.5px 1px 0 var(--arc-specular),
-    0 18px 38px -14px var(--arc-glow);
+  border-color: var(--arc-border-strong);
 }
 
-/* Floating Pill Chip inside UI Card 2.0 */
-.arc-pill-chip {
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(238, 202, 193, 0.65);
+/* Focused ARC Orange Highlight Surface (Charcoal ink for strict WCAG AA contrast) */
+.arc-hero-accent {
+  background-color: var(--arc-accent);
+  border: 1px solid rgba(34, 34, 34, 0.22);
+  border-radius: 20px;
+  color: var(--arc-accent-ink);
+  box-shadow: 0 18px 40px -24px rgba(255, 109, 31, 0.55);
+}
+
+/* Diagonal Hatched Capacity Track */
+.arc-hatched-track {
+  background-color: var(--arc-surface-elevated);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--arc-hatch) 0px,
+    var(--arc-hatch) 2px,
+    transparent 2px,
+    transparent 8px
+  );
+  border: 1px solid var(--arc-border);
   border-radius: 9999px;
-  backdrop-filter: blur(14px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 6px 16px -8px rgba(60, 77, 62, 0.22);
 }
 
-.dark .arc-pill-chip {
-  background: rgba(255, 243, 231, 0.08);
-  border-color: rgba(238, 202, 193, 0.2);
-  box-shadow: inset 0 1px 0 rgba(255, 243, 231, 0.14);
+/* Editorial Striped Data Table */
+.arc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
 }
 
-.arc-glass-bar {
+.arc-table thead th {
+  text-align: left;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--arc-text-muted);
+  border-bottom: 1px solid var(--arc-border-strong);
+  padding: 0.625rem 0.75rem;
+}
+
+.arc-table tbody tr {
+  border-bottom: 1px solid var(--arc-border);
+  transition: background-color 100ms ease;
+}
+
+.arc-table tbody tr:nth-child(even) {
+  background-color: var(--arc-surface-stripe);
+}
+
+.arc-table tbody tr:hover {
+  background-color: var(--arc-surface-elevated);
+}
+
+.arc-table tbody td {
+  padding: 0.625rem 0.75rem;
+}
+
+/* Top & Sidebar Navigation Surface */
+.arc-nav-bar {
   background-color: var(--arc-surface);
-  backdrop-filter: blur(24px) saturate(175%);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
   border-color: var(--arc-border);
+}
+
+/* Mobile Dock */
+.arc-dock {
+  background-color: #222222;
+  border: 1px solid #363532;
+  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.55);
+}
+
+.arc-dock-lens {
+  background-color: #2d2d2b;
+  border: 1px solid #4e4b45;
 }
 
 .arc-surface-muted {
   background-color: var(--arc-surface-muted);
 }
 
-/* Image 2 Floating Pill Dock & Refractive Glass Lens */
-.arc-dock {
-  background: rgba(14, 18, 15, 0.92);
-  border: 1px solid rgba(255, 243, 231, 0.14);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  box-shadow:
-    0 20px 44px -12px rgba(10, 14, 11, 0.65),
-    inset 0 1px 0 rgba(255, 243, 231, 0.12);
-}
-
-.arc-dock-lens {
-  background: radial-gradient(
-    circle at 30% 22%,
-    rgba(255, 243, 231, 0.26) 0%,
-    rgba(238, 202, 193, 0.08) 52%,
-    rgba(255, 243, 231, 0.18) 100%
-  );
-  border: 1.5px solid rgba(255, 243, 231, 0.48);
-  backdrop-filter: blur(10px) brightness(1.12);
-  -webkit-backdrop-filter: blur(10px) brightness(1.12);
-  box-shadow:
-    inset 0 2px 5px rgba(255, 255, 255, 0.48),
-    inset 0 -3px 6px rgba(0, 0, 0, 0.45),
-    0 10px 24px -6px rgba(0, 0, 0, 0.55);
-}
-
-/* Flowing Sage-Pine Liquid Gradient Hero */
-.arc-liquid-hero {
-  background: linear-gradient(125deg, #3c4d3e 0%, #527553 38%, #6d896f 68%, #2b382d 100%);
-  background-size: 220% 220%;
-  animation: arc-gradient-flow 16s ease-in-out infinite;
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 243, 231, 0.35),
-    0 20px 44px -16px rgba(60, 77, 62, 0.45);
-}
-
-.dark .arc-liquid-hero {
-  background: linear-gradient(125deg, #1b241c 0%, #3c4d3e 42%, #527553 76%, #141b15 100%);
-  background-size: 220% 220%;
-  animation: arc-gradient-flow 16s ease-in-out infinite;
-}
-
-/* GPU-Accelerated Liquid Keyframes */
-@keyframes arc-gradient-flow {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-}
-
-@keyframes arc-liquid-drift-a {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(4%, 3%, 0) scale(1.06);
-  }
-}
-
-@keyframes arc-liquid-drift-b {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(-4%, -3%, 0) scale(1.08);
-  }
-}
-
-@keyframes arc-page-enter {
+/* Accessible Calm Motion (opacity & tint; avoids dizzying 200-400ms transforms) */
+@keyframes arc-fade-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes arc-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0);
   }
-}
-
-@keyframes arc-card-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes arc-modal-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes arc-sheet-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 24px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes arc-notif-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -6px, 0) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-.arc-blob-a {
-  animation: arc-liquid-drift-a 26s ease-in-out infinite;
-  will-change: transform;
-}
-
-.arc-blob-b {
-  animation: arc-liquid-drift-b 32s ease-in-out infinite;
-  will-change: transform;
 }
 
 .arc-page-enter {
-  animation: arc-page-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: arc-fade-in 160ms ease-out both;
 }
 
 .arc-stagger-enter {
-  animation: arc-card-enter 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: calc(var(--stagger, 0) * 50ms);
+  animation: arc-fade-in 180ms ease-out both;
+  animation-delay: calc(var(--stagger, 0) * 25ms);
 }
 
 .arc-modal-enter {
-  animation: arc-modal-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: arc-fade-in 140ms ease-out both;
 }
 
 .arc-sheet-enter {
-  animation: arc-sheet-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: arc-fade-in 160ms ease-out both;
 }
 
 .arc-notif-enter {
-  animation: arc-notif-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: arc-fade-in 140ms ease-out both;
+}
+
+.arc-toast-enter {
+  animation: arc-toast-in 160ms ease-out both;
+}
+
+@keyframes arc-float-slow {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes arc-float-alt {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, 5px, 0) rotate(2deg);
+  }
+}
+
+@keyframes arc-orb-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes arc-orb-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.arc-float-slow {
+  animation: arc-float-slow 5.5s ease-in-out infinite;
+}
+
+.arc-float-alt {
+  animation: arc-float-alt 6.5s ease-in-out infinite;
+}
+
+.arc-orb-spin {
+  animation: arc-orb-rotate 8s linear infinite;
+}
+
+.arc-orb-spin-fast {
+  animation: arc-orb-rotate 2.4s linear infinite;
+}
+
+.arc-orb-pulse {
+  animation: arc-orb-pulse 2.2s ease-in-out infinite;
 }
 
 .pb-safe {
@@ -289,19 +345,97 @@ body {
   padding-top: env(safe-area-inset-top);
 }
 
+.arc-dot-grid {
+  background-image: radial-gradient(rgba(250, 243, 225, 0.11) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.arc-dot-grid-light {
+  background-image: radial-gradient(rgba(34, 34, 34, 0.12) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+@keyframes arc-cable-dash {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.arc-cable-flow {
+  stroke-dasharray: 6 10;
+  animation: arc-cable-dash 1.2s linear infinite;
+}
+
+@keyframes arc-wink-blink {
+  0%,
+  84%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  88% {
+    transform: scaleY(0.14);
+  }
+}
+
+.arc-wink-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: arc-wink-blink 4.6s ease-in-out infinite;
+}
+
+@keyframes arc-charm-sway {
+  0%,
+  100% {
+    transform: rotate(-2.5deg);
+  }
+  50% {
+    transform: rotate(2.5deg);
+  }
+}
+
+.arc-charm-sway {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: arc-charm-sway 5.2s ease-in-out infinite;
+}
+
+@keyframes arc-orb-rotate-rev {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.arc-orb-spin-rev {
+  animation: arc-orb-rotate-rev 11s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .arc-liquid-hero,
-  .dark .arc-liquid-hero,
-  .arc-blob-a,
-  .arc-blob-b,
   .arc-page-enter,
   .arc-stagger-enter,
   .arc-modal-enter,
   .arc-sheet-enter,
-  .arc-notif-enter {
+  .arc-notif-enter,
+  .arc-toast-enter,
+  .arc-float-slow,
+  .arc-float-alt,
+  .arc-orb-spin,
+  .arc-orb-spin-fast,
+  .arc-orb-spin-rev,
+  .arc-orb-pulse,
+  .arc-cable-flow,
+  .arc-wink-eye,
+  .arc-charm-sway {
     animation: none !important;
   }
-  .arc-card {
+  .arc-card,
+  .arc-table tbody tr {
     transition: none !important;
   }
 }
