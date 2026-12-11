@@ -50,7 +50,7 @@ Variables in `.env.example`:
 - `ARC_SESSION_SECRET` — Optional HMAC secret for Local Private Mode session cookies
 - `GROQ_API_KEY` — Server-side API key for ARC AI Assistant
 - `ARC_AI_BASE_URL` — Defaults to `https://api.groq.com/openai/v1`
-- `ARC_AI_MODEL` — Defaults to `llama-3.3-70b-versatile`
+- `ARC_AI_MODEL` — Defaults to `openai/gpt-oss-120b`
 
 ## Supabase Database Setup
 

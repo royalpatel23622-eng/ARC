@@ -2,6 +2,7 @@ import {
   extractSafeErrorInfo,
   logAuthDiagnostic,
 } from '@/lib/auth/diagnostics';
+import { RETIRED_GROQ_MODELS, resolveAiModel } from '@/lib/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import {
   DEFAULT_DASHBOARD_WIDGETS,
@@ -77,7 +78,13 @@ export class SupabaseRepository implements ArcRepository {
       wrapped.code = error.code;
       throw wrapped;
     }
-    if (data) return data as Profile;
+    if (data) {
+      const profile = data as Profile;
+      if (profile.ai_model && RETIRED_GROQ_MODELS.has(profile.ai_model.trim())) {
+        return { ...profile, ai_model: resolveAiModel(profile.ai_model) };
+      }
+      return profile;
+    }
 
     const { data: inserted, error: insertError } = await supabase
       .from('profiles')
@@ -94,7 +101,7 @@ export class SupabaseRepository implements ArcRepository {
         notifications_enabled: true,
         dashboard_widgets: DEFAULT_DASHBOARD_WIDGETS,
         ai_provider: 'groq',
-        ai_model: process.env.ARC_AI_MODEL?.trim() || 'llama-3.3-70b-versatile',
+        ai_model: resolveAiModel(process.env.ARC_AI_MODEL),
         ai_allowed_categories: ['tasks', 'projects', 'goals', 'study', 'notes', 'quotes'],
       })
       .select('*')

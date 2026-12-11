@@ -34,6 +34,7 @@ describe('getSupabasePublicConfig & Repository Selection', () => {
       key: '',
     });
     expect(getRuntimeStatus().mode).toBe('local');
+    expect(getRuntimeStatus().aiModel).toBe('openai/gpt-oss-120b');
     expect(getRepository()).toBeInstanceOf(LocalRepository);
   });
 

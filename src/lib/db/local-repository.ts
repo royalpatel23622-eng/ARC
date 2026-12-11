@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { RETIRED_GROQ_MODELS, resolveAiModel } from '@/lib/config';
 import {
   DEFAULT_DASHBOARD_WIDGETS,
   type ArcExportSnapshot,
@@ -114,7 +115,12 @@ export class LocalRepository implements ArcRepository {
     return withWriteLock(async () => {
       const store = await readStore(this.storeFile);
       const existing = store.profiles.find((p) => p.id === userId);
-      if (existing) return existing;
+      if (existing) {
+        if (existing.ai_model && RETIRED_GROQ_MODELS.has(existing.ai_model.trim())) {
+          return { ...existing, ai_model: resolveAiModel(existing.ai_model) };
+        }
+        return existing;
+      }
 
       const now = new Date().toISOString();
       const profile: Profile = {
@@ -131,7 +137,7 @@ export class LocalRepository implements ArcRepository {
         notifications_enabled: true,
         dashboard_widgets: DEFAULT_DASHBOARD_WIDGETS,
         ai_provider: 'groq',
-        ai_model: process.env.ARC_AI_MODEL?.trim() || 'llama-3.3-70b-versatile',
+        ai_model: resolveAiModel(process.env.ARC_AI_MODEL),
         ai_allowed_categories: ['tasks', 'projects', 'goals', 'study', 'notes', 'quotes'],
         created_at: now,
         updated_at: now,
@@ -162,7 +168,7 @@ export class LocalRepository implements ArcRepository {
           notifications_enabled: patch.notifications_enabled ?? true,
           dashboard_widgets: patch.dashboard_widgets || DEFAULT_DASHBOARD_WIDGETS,
           ai_provider: patch.ai_provider || 'groq',
-          ai_model: patch.ai_model || 'llama-3.3-70b-versatile',
+          ai_model: resolveAiModel(patch.ai_model),
           ai_allowed_categories: patch.ai_allowed_categories || [
             'tasks',
             'projects',

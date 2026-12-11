@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/session';
-import { getAiEndpointConfig, isAiConfigured } from '@/lib/config';
+import { getAiEndpointConfig, isAiConfigured, resolveAiModel } from '@/lib/config';
 import { getRepository } from '@/lib/db';
 import { parseProposedActionFromText } from '@/lib/ai/actions';
 import { retrieveGroundedAiContext } from '@/lib/ai/context';
@@ -35,7 +35,7 @@ export async function GET(request: Request) {
   return NextResponse.json({
     configured: isAiConfigured(),
     provider: profile.ai_provider || 'groq',
-    model: profile.ai_model || endpointCfg.defaultModel,
+    model: resolveAiModel(profile.ai_model || endpointCfg.defaultModel),
     allowedCategories: profile.ai_allowed_categories,
     conversations,
     activeConversationId: activeConvId,
@@ -127,7 +127,7 @@ ${grounded.contextSummaryText}`;
   try {
     const provider = getAiProvider();
     const completion = await provider.complete({
-      model: profile.ai_model,
+      model: resolveAiModel(profile.ai_model),
       messages: [
         { role: 'system', content: systemPrompt },
         ...history.slice(-10).map((m) => ({

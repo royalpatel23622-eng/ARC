@@ -1,4 +1,5 @@
 import { findFuzzyDuplicateTask } from '@/lib/ai/command-engine';
+import { stripReasoningMarkup } from '@/lib/ai/provider';
 import {
   structuredPendingActionSchema,
   type CommandDomain,
@@ -13,12 +14,13 @@ export function parseProposedActionFromText(rawResponse: string): {
   pendingAction: AiPendingAction | null;
   validationError?: string;
 } {
-  const match = rawResponse.match(/```arc-action\s*([\s\S]*?)```/i);
+  const sanitized = stripReasoningMarkup(rawResponse);
+  const match = sanitized.match(/```arc-action\s*([\s\S]*?)```/i);
   if (!match) {
-    return { cleanText: rawResponse.trim(), pendingAction: null };
+    return { cleanText: sanitized, pendingAction: null };
   }
 
-  const cleanText = rawResponse.replace(match[0], '').trim();
+  const cleanText = sanitized.replace(match[0], '').trim();
   try {
     const rawJson = JSON.parse(match[1].trim());
     const validated = structuredPendingActionSchema.safeParse(rawJson);

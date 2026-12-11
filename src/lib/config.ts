@@ -86,11 +86,32 @@ export function getAllowedEmail(): string | null {
   return email && email.length > 0 ? email : null;
 }
 
+export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
+
+export const RETIRED_GROQ_MODELS = new Set<string>([
+  'llama-3.3-70b-versatile',
+  'llama3-70b-8192',
+  'llama3-8b-8192',
+  'mixtral-8x7b-32768',
+  'gemma2-9b-it',
+]);
+
+export function resolveAiModel(requested?: string | null): string {
+  const envRaw = process.env.ARC_AI_MODEL?.trim();
+  const effectiveDefault =
+    envRaw && !RETIRED_GROQ_MODELS.has(envRaw) ? envRaw : DEFAULT_GROQ_MODEL;
+  const candidate = requested?.trim();
+  if (!candidate || RETIRED_GROQ_MODELS.has(candidate)) {
+    return effectiveDefault;
+  }
+  return candidate;
+}
+
 export function getAiEndpointConfig() {
   return {
     apiKey: process.env.GROQ_API_KEY?.trim() || '',
     baseUrl: (process.env.ARC_AI_BASE_URL?.trim() || 'https://api.groq.com/openai/v1').replace(/\/$/, ''),
-    defaultModel: process.env.ARC_AI_MODEL?.trim() || 'llama-3.3-70b-versatile',
+    defaultModel: resolveAiModel(process.env.ARC_AI_MODEL),
   };
 }
 
