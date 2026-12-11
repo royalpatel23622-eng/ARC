@@ -5,7 +5,6 @@ import Link from 'next/link';
 import {
   AlertCircle,
   Check,
-  Command,
   MessageSquarePlus,
   Mic,
   MicOff,
@@ -17,6 +16,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { FormattedChatMessage } from '@/components/ai/FormattedChatMessage';
 import {
   Badge,
   Button,
@@ -25,6 +25,16 @@ import {
   LoadingCards,
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
+import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
+import {
+  buildApprovalPromptSpeech,
+  canSubmitVoiceTranscript,
+  createBoundApprovalSession,
+  evaluateSpokenApprovalAttempt,
+  extractSpeechTranscripts,
+  type BoundApprovalSession,
+  type SpeechResultItemLike,
+} from '@/lib/ai/voice-workflow';
 import type { AiContextCategory, AiConversation, AiMessage } from '@/lib/types';
 
 interface AiChatState {
@@ -37,17 +47,24 @@ interface AiChatState {
   messages: AiMessage[];
 }
 
-type ConsoleState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
+type ConsoleState =
+  | 'idle'
+  | 'listening'
+  | 'processing'
+  | 'speaking'
+  | 'awaiting_approval'
+  | 'error';
 
 interface BrowserSpeechRecognition {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((ev: { results: ArrayLike<SpeechResultItemLike> }) => void) | null;
   onerror: ((ev: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -56,98 +73,99 @@ const SUGGESTED_PROMPTS = [
   'Analyse my last five mock tests.',
   'Build a weekly study plan using my available schedule.',
   'Which founders need a follow-up?',
-  'What is delaying my project?',
 ];
 
-/**
- * Futuristic Luminous Multi-Filament Voice Ring (directly inspired by Reference 5 Libraries.dev Voice Ring).
- * Features layered organic curves, isolated luminous filter glow, directional dotted azimuth reticle,
- * miniature Thinking pill badge, and crisp visual states for idle, listening, processing, speaking, and error.
- */
 function ArcVoiceRing({
   state,
+  compact,
   liveCaption,
 }: {
   state: ConsoleState;
+  compact: boolean;
   liveCaption?: string;
 }) {
   const gradColors =
     state === 'error'
       ? { a: '#EF4444', b: '#F97316', c: '#FCA5A5' }
-      : state === 'speaking'
-      ? { a: '#34D399', b: '#38BDF8', c: '#FBBF24' }
-      : state === 'processing'
-      ? { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' }
-      : state === 'listening'
-      ? { a: '#FF6D1F', b: '#FBBF24', c: '#34D399' }
-      : { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' };
+      : state === 'awaiting_approval'
+        ? { a: '#FBBF24', b: '#FF6D1F', c: '#F5E7C6' }
+        : state === 'speaking'
+          ? { a: '#34D399', b: '#38BDF8', c: '#FBBF24' }
+          : state === 'processing'
+            ? { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' }
+            : state === 'listening'
+              ? { a: '#FF6D1F', b: '#FBBF24', c: '#34D399' }
+              : { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' };
 
-  const statusTag =
+  const statusText =
     state === 'listening'
-      ? 'LISTENING · LIVE VOICE'
+      ? liveCaption?.trim() || 'Listening... speak naturally'
       : state === 'processing'
-      ? 'THINKING · SEARCHING RECORDS'
-      : state === 'speaking'
-      ? 'SPEAKING · EXECUTIVE BRIEF'
-      : state === 'error'
-      ? 'SIGNAL INTERRUPTED'
-      : 'VOICE RING · STANDBY';
+        ? 'Searching saved records...'
+        : state === 'speaking'
+          ? 'Speaking response'
+          : state === 'awaiting_approval'
+            ? 'Confirmation required · Say Yes or No'
+            : state === 'error'
+              ? 'Voice interrupted · Retry or type below'
+              : 'Ready when you are';
+
+  const containerSize = compact ? 'h-16 w-16 sm:h-20 sm:w-20' : 'h-40 w-40';
+  const svgSize = compact ? 'h-16 w-16 sm:h-20 sm:w-20' : 'h-40 w-40';
 
   return (
-    <div className="relative flex flex-col items-center justify-center py-6 select-none overflow-hidden">
-      {/* Subtle Dotted Radial Compass Reticle on Right (Reference 5 detail) */}
-      <svg
-        viewBox="0 0 120 120"
-        className="pointer-events-none absolute right-4 top-6 hidden h-28 w-28 opacity-55 sm:block"
-        fill="none"
-        aria-hidden="true"
-      >
-        <circle cx="72" cy="60" r="34" stroke="#52525B" strokeWidth="1" strokeDasharray="1.5 4.5" />
-        <circle cx="72" cy="60" r="24" stroke="#71717A" strokeWidth="1" strokeDasharray="1.5 3.5" />
-        <path
-          d="M36 22 A48 48 0 0 0 36 98"
-          stroke="#A1A1AA"
-          strokeWidth="2"
-          strokeDasharray="1.5 7.5"
-          strokeLinecap="round"
-        />
-        <line x1="0" y1="60" x2="26" y2="60" stroke="#52525B" strokeWidth="1.2" strokeDasharray="1.5 5" />
-        <circle cx="72" cy="60" r="6" fill="#FAF3E1" />
-      </svg>
-
-      {/* Main Luminous Plasma Ring Stack */}
-      <div className="relative flex h-52 w-52 items-center justify-center">
-        {/* Soft ambient radial wash behind ring only */}
+    <div
+      className={`flex items-center gap-3.5 select-none ${
+        compact ? 'flex-row py-1.5 justify-start' : 'flex-col py-4 justify-center'
+      }`}
+    >
+      <div className={`relative flex shrink-0 items-center justify-center ${containerSize}`}>
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute h-40 w-40 rounded-full opacity-25 transition-all duration-500"
+          className="pointer-events-none absolute inset-2 rounded-full opacity-25 transition-all duration-300"
           style={{
-            background: `radial-gradient(circle, ${gradColors.b}66 0%, ${gradColors.c}22 45%, transparent 72%)`,
+            background: `radial-gradient(circle, ${gradColors.b}66 0%, ${gradColors.c}22 50%, transparent 75%)`,
           }}
         />
 
         <svg
           viewBox="0 0 220 220"
-          className={`relative h-48 w-48 ${
-            state === 'listening' || state === 'speaking' ? 'arc-orb-pulse' : ''
+          className={`relative ${svgSize} ${
+            state === 'listening' || state === 'speaking' || state === 'awaiting_approval'
+              ? 'arc-orb-pulse'
+              : ''
           }`}
           fill="none"
           role="img"
-          aria-label={`ARC voice ring state: ${state}`}
+          aria-label={`ARC voice state: ${state}`}
         >
           <defs>
-            <linearGradient id="arc-plasma-a" x1="20" y1="20" x2="200" y2="200" gradientUnits="userSpaceOnUse">
+            <linearGradient
+              id="arc-plasma-a"
+              x1="20"
+              y1="20"
+              x2="200"
+              y2="200"
+              gradientUnits="userSpaceOnUse"
+            >
               <stop offset="0%" stopColor={gradColors.a} />
               <stop offset="50%" stopColor={gradColors.b} />
               <stop offset="100%" stopColor={gradColors.c} />
             </linearGradient>
-            <linearGradient id="arc-plasma-b" x1="200" y1="30" x2="30" y2="190" gradientUnits="userSpaceOnUse">
+            <linearGradient
+              id="arc-plasma-b"
+              x1="200"
+              y1="30"
+              x2="30"
+              y2="190"
+              gradientUnits="userSpaceOnUse"
+            >
               <stop offset="0%" stopColor={gradColors.c} />
               <stop offset="55%" stopColor={gradColors.b} />
               <stop offset="100%" stopColor={gradColors.a} />
             </linearGradient>
-            <filter id="arc-ring-glow" x="-30%" y="-30%" width="160%" height="160%">
-              <feGaussianBlur stdDeviation="5.5" result="blur" />
+            <filter id="arc-ring-glow" x="-25%" y="-25%" width="150%" height="150%">
+              <feGaussianBlur stdDeviation="4.5" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -155,7 +173,6 @@ function ArcVoiceRing({
             </filter>
           </defs>
 
-          {/* Filament 1: Outer rotating organic contour with luminous glow */}
           <g
             style={{ transformOrigin: '110px 110px' }}
             className={state === 'processing' ? 'arc-orb-spin-fast' : 'arc-orb-spin'}
@@ -170,7 +187,6 @@ function ArcVoiceRing({
             />
           </g>
 
-          {/* Filament 2: Counter-rotating interwoven wave */}
           <g
             style={{ transformOrigin: '110px 110px' }}
             className={state === 'processing' ? 'arc-orb-spin' : 'arc-orb-spin-rev'}
@@ -184,55 +200,35 @@ function ArcVoiceRing({
               opacity="0.88"
             />
           </g>
-
-          {/* Filament 3: Crisp core highlight ribbon */}
-          <g
-            style={{ transformOrigin: '110px 110px' }}
-            className="arc-orb-spin"
-          >
-            <path
-              d="M110 35 C150 35, 182 66, 182 110 C182 152, 150 184, 110 184 C70 184, 38 152, 38 110 C38 66, 70 35, 110 35 Z"
-              stroke="#FAF3E1"
-              strokeWidth="1.8"
-              strokeDasharray="65 45 25 75"
-              strokeLinecap="round"
-              opacity="0.82"
-            />
-          </g>
         </svg>
 
-        {/* Reference 5 Floating "Thinking..." Capsule Badge */}
-        {state === 'processing' && (
-          <div className="absolute -bottom-1 inline-flex items-center gap-2.5 rounded-full border border-[#3F3F46] bg-[#141417]/95 px-4 py-1.5 text-sm font-medium text-[#FAF3E1] shadow-[0_12px_30px_rgba(0,0,0,0.65)]">
-            <span className="relative flex h-5 w-5 items-center justify-center">
-              <span
-                className="h-4 w-4 rounded-full border-2 border-transparent arc-orb-spin-fast"
-                style={{
-                  borderTopColor: '#FF6D1F',
-                  borderRightColor: '#38BDF8',
-                  borderBottomColor: '#FBBF24',
-                }}
-              />
-            </span>
-            <span>
-              Think<span className="text-[#A39E93]">ing...</span>
-            </span>
+        {state === 'processing' && !compact && (
+          <div className="absolute -bottom-1 inline-flex items-center gap-2 rounded-full border border-[#3F3F46] bg-[#141417]/95 px-3.5 py-1 text-xs font-medium text-[#FAF3E1] shadow-lg">
+            <span
+              className="h-3.5 w-3.5 rounded-full border-2 border-transparent arc-orb-spin-fast"
+              style={{
+                borderTopColor: '#FF6D1F',
+                borderRightColor: '#38BDF8',
+                borderBottomColor: '#FBBF24',
+              }}
+            />
+            <span>Thinking...</span>
           </div>
         )}
       </div>
 
-      {/* Live spoken / status subtitle beneath the Voice Ring */}
-      <p className="mt-2 max-w-md px-4 text-center text-sm font-medium text-[#FAF3E1]/90">
-        {liveCaption?.trim()
-          ? `"${liveCaption.trim()}"`
-          : state === 'listening'
-            ? 'Listening for your voice command...'
-            : state === 'speaking'
-              ? 'Reading ARC summary aloud...'
-              : 'Ready when you are.'}
-      </p>
-      <div className="arc-mono mt-1.5 text-[10px] tracking-[0.2em] uppercase text-[#7E7A72]">
-        {statusTag}
+      <div className={compact ? 'min-w-0 flex-1 text-left' : 'text-center px-4'}>
+        <p className="text-sm font-medium text-[#FAF3E1] break-words">{statusText}</p>
+        {state === 'listening' && (
+          <p className="mt-0.5 text-xs text-[#A39E93]">
+            Submitting automatically when you pause
+          </p>
+        )}
+        {state === 'awaiting_approval' && (
+          <p className="mt-0.5 text-xs text-[#FBBF24]">
+            Bound voice approval active · Or use buttons below
+          </p>
+        )}
       </div>
     </div>
   );
@@ -243,14 +239,92 @@ export default function ArcAssistantPage() {
   const [state, setState] = useState<AiChatState | null>(null);
   const [loading, setLoading] = useState(true);
   const [prompt, setPrompt] = useState('');
+  const [interimCaption, setInterimCaption] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
   const [consoleState, setConsoleState] = useState<ConsoleState>('idle');
-  const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(false);
+  const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(true);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [undoIdsByMsg, setUndoIdsByMsg] = useState<Record<string, string>>({});
+  const [activeApprovalSession, setActiveApprovalSession] =
+    useState<BoundApprovalSession | null>(null);
+
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const approvalSessionRef = useRef<BoundApprovalSession | null>(null);
+  const approvalTimerRef = useRef<number | null>(null);
+  const sendingRef = useRef(false);
+  const lastVoiceSubmitRef = useRef<{ text: string; atMs: number }>({
+    text: '',
+    atMs: 0,
+  });
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const startApprovalListeningRef = useRef<() => void>(() => {});
+  const sendMessageRef = useRef<
+    (textToSend?: string, forceNewChat?: boolean, origin?: 'text' | 'voice') => Promise<void>
+  >(async () => {});
+  const handleActionDecisionRef = useRef<
+    (messageId: string, decision: 'confirm' | 'reject') => Promise<void>
+  >(async () => {});
+
+  const clearApprovalSession = useCallback(() => {
+    if (approvalTimerRef.current !== null) {
+      window.clearTimeout(approvalTimerRef.current);
+      approvalTimerRef.current = null;
+    }
+    approvalSessionRef.current = null;
+    setActiveApprovalSession(null);
+  }, []);
+
+  const stopListening = useCallback(() => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore recognition stop hiccup
+    }
+    recognitionRef.current = null;
+  }, []);
+
+  const stopSpeaking = useCallback(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setConsoleState((prev) => (prev === 'speaking' ? 'idle' : prev));
+  }, []);
+
+  const speakCleanText = useCallback(
+    (rawText: string, options?: { force?: boolean; onFinished?: () => void }) => {
+      if (
+        (!voiceSpeakEnabled && !options?.force) ||
+        typeof window === 'undefined' ||
+        !('speechSynthesis' in window)
+      ) {
+        options?.onFinished?.();
+        return;
+      }
+
+      const spoken = cleanTextForSpeech(rawText);
+      window.speechSynthesis.cancel();
+      if (!spoken) {
+        options?.onFinished?.();
+        return;
+      }
+
+      const utterance = new SpeechSynthesisUtterance(spoken);
+      utterance.rate = 1.02;
+      utterance.onstart = () => setConsoleState('speaking');
+      utterance.onend = () => {
+        setConsoleState((prev) => (prev === 'speaking' ? 'idle' : prev));
+        options?.onFinished?.();
+      };
+      utterance.onerror = () => {
+        setConsoleState((prev) => (prev === 'speaking' ? 'idle' : prev));
+        options?.onFinished?.();
+      };
+      window.speechSynthesis.speak(utterance);
+    },
+    [voiceSpeakEnabled]
+  );
 
   const loadChat = useCallback(async (convId?: string | null) => {
     try {
@@ -275,79 +349,61 @@ export default function ArcAssistantPage() {
       queueMicrotask(() => setSpeechSupported(true));
     }
     return () => {
-      recognitionRef.current?.stop();
+      stopListening();
+      clearApprovalSession();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
     };
-  }, [loadChat]);
+  }, [loadChat, stopListening, clearApprovalSession]);
 
-  const speakResponse = (text: string) => {
-    if (!voiceSpeakEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const clean = text.replace(/```[\s\S]*?```/g, '').slice(0, 500);
-    if (!clean.trim()) return;
-    const utterance = new SpeechSynthesisUtterance(clean);
-    utterance.rate = 1.02;
-    utterance.onstart = () => setConsoleState('speaking');
-    utterance.onend = () => setConsoleState('idle');
-    utterance.onerror = () => setConsoleState('idle');
-    window.speechSynthesis.speak(utterance);
-  };
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [state?.messages.length]);
 
-  const stopSpeaking = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setConsoleState('idle');
-  };
+  const handleActionDecision = useCallback(
+    async (messageId: string, decision: 'confirm' | 'reject') => {
+      setError('');
+      stopListening();
+      clearApprovalSession();
 
-  const sendMessage = async (textToSend?: string, forceNewChat = false) => {
-    const content = (textToSend ?? prompt).trim();
-    if (!content) return;
-    setError('');
-    setActionNotice('');
-    setSending(true);
-    setConsoleState('processing');
-    try {
-      const res = await fetch('/api/ai/chat', {
+      const res = await fetch('/api/ai/actions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversationId: forceNewChat ? null : state?.activeConversationId,
-          message: content,
-          newChat: forceNewChat,
-        }),
+        body: JSON.stringify({ messageId, decision }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         error?: string;
-        conversationId?: string;
-        assistantMessage?: AiMessage;
+        result?: string;
+        undoId?: string | null;
       };
       if (!res.ok) {
-        const msg = json.error || 'Unable to contact ARC AI.';
-        setError(msg);
+        const errMsg = json.error || 'Failed to process action.';
+        setError(errMsg);
         setConsoleState('error');
-        showToast({ title: 'ARC request failed', description: msg, tone: 'red' });
         return;
       }
-      if (!textToSend) setPrompt('');
-      await loadChat(json.conversationId || state?.activeConversationId);
-      if (voiceSpeakEnabled && json.assistantMessage?.content) {
-        speakResponse(json.assistantMessage.content);
-      } else {
-        setConsoleState('idle');
+      const msg = json.result || 'Done.';
+      if (decision === 'confirm' && json.undoId) {
+        setUndoIdsByMsg((prev) => ({ ...prev, [messageId]: json.undoId! }));
       }
-    } finally {
-      setSending(false);
-    }
-  };
+      setActionNotice(msg);
+      showToast({
+        title: decision === 'confirm' ? 'Action approved & applied' : 'Action cancelled',
+        description: msg,
+        tone: decision === 'confirm' ? 'green' : 'neutral',
+      });
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      await loadChat(state?.activeConversationId);
+      setConsoleState('idle');
+    },
+    [clearApprovalSession, loadChat, showToast, state?.activeConversationId, stopListening]
+  );
 
-  const toggleMicrophone = () => {
-    if (consoleState === 'listening') {
-      recognitionRef.current?.stop();
+  const startApprovalListening = useCallback(() => {
+    const session = approvalSessionRef.current;
+    if (!session || session.locked || Date.now() > session.expiresAtMs) {
+      clearApprovalSession();
       setConsoleState('idle');
       return;
     }
@@ -358,31 +414,285 @@ export default function ArcAssistantPage() {
     };
     const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SpeechCtor) {
-      setError('Browser SpeechRecognition is unavailable on this browser. Use text input below.');
-      setConsoleState('error');
+      // Browser lacks SpeechRecognition -> fall back cleanly to visible Yes/No buttons
+      setConsoleState('idle');
       return;
     }
 
-    setError('');
+    stopListening();
     try {
       const rec = new SpeechCtor();
       rec.continuous = false;
       rec.interimResults = true;
       rec.lang = 'en-IN';
+
+      let handledFinal = false;
+
       rec.onresult = (ev) => {
-        const lastIdx = ev.results.length - 1;
-        if (lastIdx >= 0) {
-          const spoken = ev.results[lastIdx][0]?.transcript || '';
-          setPrompt(spoken);
+        if (handledFinal) return;
+        const { finalText, interimText, hasFinal } = extractSpeechTranscripts(ev.results);
+        if (interimText) setInterimCaption(interimText);
+        if (!hasFinal) return;
+
+        const evaluation = evaluateSpokenApprovalAttempt({
+          session: approvalSessionRef.current,
+          isFinalTranscript: true,
+          transcript: finalText,
+          nowMs: Date.now(),
+        });
+
+        if (evaluation.status === 'partial_ignored') return;
+        handledFinal = true;
+        setInterimCaption('');
+        rec.stop();
+
+        if (evaluation.status === 'expired' || evaluation.status === 'no_session') {
+          clearApprovalSession();
+          setActionNotice('Approval window expired. Confirm or Reject manually below.');
+          setConsoleState('idle');
+          return;
+        }
+        if (evaluation.status === 'already_processed') return;
+
+        if (evaluation.status === 'execute_confirm') {
+          if (approvalSessionRef.current) approvalSessionRef.current.locked = true;
+          speakCleanText('Confirmed. Applying your action now.', { force: true });
+          void handleActionDecisionRef.current(evaluation.messageId, 'confirm');
+          return;
+        }
+
+        if (evaluation.status === 'execute_reject') {
+          if (approvalSessionRef.current) approvalSessionRef.current.locked = true;
+          speakCleanText('Cancelled. No changes made.', { force: true });
+          void handleActionDecisionRef.current(evaluation.messageId, 'reject');
+          return;
+        }
+
+        // Ambiguous response -> ask again and allow a retry if window remains valid
+        setActionNotice('Heard an unclear reply. Say "Yes" to confirm or "No" to cancel.');
+        speakCleanText(evaluation.promptSpeech, {
+          force: true,
+          onFinished: () => {
+            if (
+              approvalSessionRef.current &&
+              !approvalSessionRef.current.locked &&
+              Date.now() < approvalSessionRef.current.expiresAtMs
+            ) {
+              startApprovalListeningRef.current();
+            }
+          },
+        });
+      };
+
+      rec.onerror = () => {
+        setInterimCaption('');
+        setConsoleState((prev) => (prev === 'awaiting_approval' ? 'idle' : prev));
+      };
+
+      rec.onend = () => {
+        recognitionRef.current = null;
+        if (!handledFinal) {
+          setInterimCaption('');
+          setConsoleState((prev) => (prev === 'awaiting_approval' ? 'idle' : prev));
         }
       };
+
+      recognitionRef.current = rec;
+      rec.start();
+      setConsoleState('awaiting_approval');
+    } catch {
+      setConsoleState('idle');
+    }
+  }, [clearApprovalSession, speakCleanText, stopListening]);
+
+  const sendMessage = useCallback(
+    async (
+      textToSend?: string,
+      forceNewChat = false,
+      origin: 'text' | 'voice' = 'text'
+    ) => {
+      const content = (textToSend ?? prompt).trim();
+      if (!content || sendingRef.current) return;
+
+      clearApprovalSession();
+      stopListening();
+      stopSpeaking();
+      setError('');
+      setActionNotice('');
+      setInterimCaption('');
+      sendingRef.current = true;
+      setSending(true);
+      setConsoleState('processing');
+
+      try {
+        const res = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conversationId: forceNewChat ? null : state?.activeConversationId,
+            message: content,
+            newChat: forceNewChat,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          conversationId?: string;
+          assistantMessage?: AiMessage;
+        };
+        if (!res.ok) {
+          const msg = json.error || 'Unable to contact ARC AI.';
+          setError(msg);
+          setConsoleState('error');
+          showToast({ title: 'ARC request failed', description: msg, tone: 'red' });
+          return;
+        }
+        if (!textToSend) setPrompt('');
+        await loadChat(json.conversationId || state?.activeConversationId);
+
+        const assistantMsg = json.assistantMessage;
+        const shouldSpeak = origin === 'voice' || voiceSpeakEnabled;
+
+        if (assistantMsg?.pending_action && assistantMsg.action_status === 'pending') {
+          if (shouldSpeak && speechSupported) {
+            const session = createBoundApprovalSession(
+              assistantMsg.id,
+              assistantMsg.pending_action.summary
+            );
+            approvalSessionRef.current = session;
+            setActiveApprovalSession(session);
+            approvalTimerRef.current = window.setTimeout(() => {
+              clearApprovalSession();
+              stopListening();
+              setConsoleState('idle');
+              setActionNotice('Voice approval window timed out. Tap Confirm or Reject below.');
+            }, session.expiresAtMs - session.createdAtMs);
+
+            const approvalPrompt = buildApprovalPromptSpeech(assistantMsg.pending_action);
+            speakCleanText(approvalPrompt, {
+              force: true,
+              onFinished: () => {
+                startApprovalListeningRef.current();
+              },
+            });
+          } else if (shouldSpeak) {
+            speakCleanText(buildApprovalPromptSpeech(assistantMsg.pending_action), {
+              force: origin === 'voice',
+            });
+          } else {
+            setConsoleState('idle');
+          }
+          return;
+        }
+
+        if (shouldSpeak && assistantMsg?.content) {
+          speakCleanText(assistantMsg.content, { force: origin === 'voice' });
+        } else {
+          setConsoleState('idle');
+        }
+      } finally {
+        sendingRef.current = false;
+        setSending(false);
+      }
+    },
+    [
+      clearApprovalSession,
+      loadChat,
+      prompt,
+      showToast,
+      speakCleanText,
+      speechSupported,
+      state?.activeConversationId,
+      stopListening,
+      stopSpeaking,
+      voiceSpeakEnabled,
+    ]
+  );
+
+  useEffect(() => {
+    startApprovalListeningRef.current = startApprovalListening;
+    sendMessageRef.current = sendMessage;
+    handleActionDecisionRef.current = handleActionDecision;
+  }, [startApprovalListening, sendMessage, handleActionDecision]);
+
+  const startVoiceCommand = () => {
+    if (consoleState === 'listening' || consoleState === 'awaiting_approval') {
+      stopListening();
+      clearApprovalSession();
+      setInterimCaption('');
+      setConsoleState('idle');
+      return;
+    }
+
+    stopSpeaking();
+    clearApprovalSession();
+
+    const w = window as unknown as {
+      SpeechRecognition?: new () => BrowserSpeechRecognition;
+      webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+    };
+    const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      setError('Speech recognition is unavailable in this browser. Use the text box below.');
+      setConsoleState('error');
+      return;
+    }
+
+    setError('');
+    setInterimCaption('');
+
+    try {
+      const rec = new SpeechCtor();
+      rec.continuous = false;
+      rec.interimResults = true;
+      rec.lang = 'en-IN';
+
+      let submittedFinal = false;
+
+      rec.onresult = (ev) => {
+        if (submittedFinal) return;
+        const { finalText, interimText, hasFinal } = extractSpeechTranscripts(ev.results);
+        if (interimText) {
+          setInterimCaption(interimText);
+        }
+        if (!hasFinal) return;
+
+        const canSubmit = canSubmitVoiceTranscript({
+          transcript: finalText,
+          isFinal: true,
+          inFlight: sendingRef.current,
+          lastSubmittedText: lastVoiceSubmitRef.current.text,
+          lastSubmittedAtMs: lastVoiceSubmitRef.current.atMs,
+        });
+
+        if (!canSubmit) return;
+
+        submittedFinal = true;
+        lastVoiceSubmitRef.current = { text: finalText, atMs: Date.now() };
+        setInterimCaption('');
+        rec.stop();
+        void sendMessageRef.current(finalText, false, 'voice');
+      };
+
       rec.onerror = (ev) => {
-        setError(`Microphone input error: ${ev.error}`);
+        setInterimCaption('');
+        const msg =
+          ev.error === 'not-allowed'
+            ? 'Microphone permission was denied. Allow mic access or type below.'
+            : ev.error === 'no-speech'
+              ? 'No speech detected. Tap the microphone to try again.'
+              : `Voice capture error (${ev.error}). Try again or use text input.`;
+        setError(msg);
         setConsoleState('error');
       };
+
       rec.onend = () => {
-        setConsoleState((prev) => (prev === 'listening' ? 'idle' : prev));
+        recognitionRef.current = null;
+        if (!submittedFinal) {
+          setInterimCaption('');
+          setConsoleState((prev) => (prev === 'listening' ? 'idle' : prev));
+        }
       };
+
       recognitionRef.current = rec;
       rec.start();
       setConsoleState('listening');
@@ -390,39 +700,6 @@ export default function ArcAssistantPage() {
       setError('Unable to initialize microphone capture.');
       setConsoleState('error');
     }
-  };
-
-  const handleActionDecision = async (
-    messageId: string,
-    decision: 'confirm' | 'reject'
-  ) => {
-    setError('');
-    const res = await fetch('/api/ai/actions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messageId, decision }),
-    });
-    const json = (await res.json().catch(() => ({}))) as {
-      error?: string;
-      result?: string;
-      undoId?: string | null;
-    };
-    if (!res.ok) {
-      setError(json.error || 'Failed to process action.');
-      return;
-    }
-    const msg = json.result || 'Done.';
-    if (decision === 'confirm' && json.undoId) {
-      setUndoIdsByMsg((prev) => ({ ...prev, [messageId]: json.undoId! }));
-    }
-    setActionNotice(msg);
-    showToast({
-      title: decision === 'confirm' ? 'Action approved & applied' : 'Action cancelled',
-      description: msg,
-      tone: decision === 'confirm' ? 'green' : 'neutral',
-    });
-    window.dispatchEvent(new CustomEvent('arc:data-updated'));
-    await loadChat(state?.activeConversationId);
   };
 
   const handleUndoMessageAction = async (messageId: string, undoId: string) => {
@@ -450,20 +727,18 @@ export default function ArcAssistantPage() {
 
   if (loading || !state) return <LoadingCards count={3} />;
 
+  const hasConversation = state.messages.length > 0;
+
   return (
     <div className="space-y-4">
-      {/* Header */}
+      {/* Focused Header */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <div className="arc-mono flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--arc-accent-text)]">
-            <Command className="h-3.5 w-3.5" />
-            Voice &amp; Grounded Intelligence
-          </div>
-          <h1 className="font-editorial mt-1 text-3xl sm:text-4xl font-medium tracking-tight">
-            ARC Console
+          <h1 className="font-editorial text-3xl sm:text-4xl font-medium tracking-tight">
+            ARC Intelligence
           </h1>
           <p className="text-xs text-[var(--arc-text-secondary)]">
-            Grounded executive assistant · {state.provider} ({state.model})
+            Grounded executive assistant · {state.model}
           </p>
         </div>
 
@@ -476,7 +751,9 @@ export default function ArcAssistantPage() {
           <Button
             size="sm"
             onClick={() => {
+              stopListening();
               stopSpeaking();
+              clearApprovalSession();
               setState((prev) =>
                 prev ? { ...prev, activeConversationId: null, messages: [] } : prev
               );
@@ -487,7 +764,7 @@ export default function ArcAssistantPage() {
         </div>
       </div>
 
-      {/* Unconfigured Provider Notice (No Simulated Responses) */}
+      {/* Unconfigured Provider Notice */}
       {!state.configured && (
         <Card className="border-[var(--arc-warning)]/40 bg-[var(--arc-warning-soft)] space-y-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--arc-warning)]">
@@ -506,23 +783,27 @@ export default function ArcAssistantPage() {
         </Card>
       )}
 
-      {/* Futuristic Dark Voice Stage + Conversation History Split */}
+      {/* Sessions + Obsidian Voice & Chat Console */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-        {/* Session History Sidebar */}
-        <Card className="lg:col-span-1 space-y-2.5 max-h-[58dvh] overflow-y-auto">
+        <Card className="lg:col-span-1 space-y-2.5 max-h-[42dvh] lg:max-h-[76dvh] overflow-y-auto">
           <div className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
             Sessions ({state.conversations.length})
           </div>
           {state.conversations.length === 0 ? (
-            <p className="text-xs text-[var(--arc-text-muted)]">No previous conversations yet.</p>
+            <p className="text-xs text-[var(--arc-text-muted)]">No previous sessions yet.</p>
           ) : (
             <div className="space-y-1.5">
               {state.conversations.map((c) => (
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => void loadChat(c.id)}
-                  className={`w-full text-left rounded px-3 py-2 text-xs font-medium truncate cursor-pointer border transition-colors ${
+                  onClick={() => {
+                    stopListening();
+                    stopSpeaking();
+                    clearApprovalSession();
+                    void loadChat(c.id);
+                  }}
+                  className={`w-full text-left rounded-xl px-3 py-2 text-xs font-medium truncate cursor-pointer border transition-colors ${
                     state.activeConversationId === c.id
                       ? 'bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)] border-[var(--arc-accent)]/35'
                       : 'border-transparent hover:bg-[var(--arc-surface-elevated)]'
@@ -535,22 +816,27 @@ export default function ArcAssistantPage() {
           )}
         </Card>
 
-        {/* Dedicated Dark Obsidian Voice Console (always deep pitch obsidian stage) */}
-        <section className="lg:col-span-3 flex flex-col rounded-[24px] border border-[#2C2C32] bg-[#0B0B0D] text-[#FAF3E1] min-h-[64dvh] max-h-[80dvh] overflow-hidden shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8)]">
-          {/* Top Voice Stage + Telemetry Strip */}
-          <div className="border-b border-[#1E1E24] bg-[#111114] arc-dot-grid px-4 py-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span className="arc-mono text-[#A39E93]">
-                SRC · VOICE RING · {state.allowedCategories.length} SCOPES
-              </span>
-              <div className="flex items-center gap-2">
+        {/* Obsidian Console Panel */}
+        <section className="lg:col-span-3 flex flex-col rounded-[24px] border border-[#2C2C32] bg-[#0B0B0D] text-[#FAF3E1] min-h-[68dvh] max-h-[84dvh] overflow-hidden shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8)]">
+          {/* Streamlined Voice Ring Header */}
+          <div className="border-b border-[#1E1E24] bg-[#111114] px-4 py-2.5 sm:px-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <ArcVoiceRing
+                  state={consoleState}
+                  compact={hasConversation}
+                  liveCaption={interimCaption}
+                />
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     if (consoleState === 'speaking') stopSpeaking();
                     setVoiceSpeakEnabled((v) => !v);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium cursor-pointer transition-colors ${
                     voiceSpeakEnabled
                       ? 'border-[#3F9E6E]/55 bg-[#3F9E6E]/15 text-[#52AD76]'
                       : 'border-[#2B2B32] bg-[#19191D] text-[#A39E93]'
@@ -566,42 +852,32 @@ export default function ArcAssistantPage() {
                     </>
                   )}
                 </button>
+
                 {consoleState === 'speaking' && (
                   <button
                     type="button"
                     onClick={stopSpeaking}
-                    className="rounded-full border border-[#D14949]/50 bg-[#D14949]/15 px-3 py-1 text-[11px] text-[#FCA5A5] cursor-pointer"
+                    className="min-h-[34px] rounded-full border border-[#D14949]/55 bg-[#D14949]/20 px-3 text-[11px] font-medium text-[#FCA5A5] cursor-pointer hover:bg-[#D14949]/30"
                   >
-                    Stop Audio
+                    Stop Speaking
                   </button>
                 )}
               </div>
             </div>
-
-            <ArcVoiceRing
-              state={consoleState}
-              liveCaption={
-                prompt ||
-                state.messages
-                  .filter((m) => m.role === 'assistant')
-                  .slice(-1)[0]?.content?.split('\n')[0]
-                  ?.slice(0, 96)
-              }
-            />
           </div>
 
-          {/* Conversational Transcript Log */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {state.messages.length === 0 ? (
-              <div className="space-y-4 py-2">
-                <div className="text-center space-y-1">
-                  <div className="font-editorial text-lg text-[#FAF3E1]">
+          {/* Spacious, Readable Chat Log */}
+          <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 space-y-5">
+            {!hasConversation ? (
+              <div className="space-y-5 py-4 max-w-xl mx-auto text-center">
+                <div className="space-y-1.5">
+                  <div className="font-editorial text-xl text-[#FAF3E1]">
                     Ask ARC or tap the microphone to speak
                   </div>
-                  <p className="text-xs text-[#ADA38D]">
+                  <p className="text-xs sm:text-sm text-[#A39E93] leading-relaxed">
                     {speechSupported
-                      ? 'Web Speech input is available in your browser. Replies stay grounded in saved data.'
-                      : 'Live browser speech recognition is unavailable here; type any command below.'}
+                      ? 'Hands-free voice capture automatically sends when you finish speaking.'
+                      : 'Voice capture is unavailable in this browser; type any command below.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
@@ -610,8 +886,8 @@ export default function ArcAssistantPage() {
                       key={sp}
                       type="button"
                       disabled={!state.configured || sending}
-                      onClick={() => void sendMessage(sp, true)}
-                      className="rounded border border-[#363532] bg-[#222222] px-3 py-2 text-xs text-[#F5E7C6] hover:border-[#FF6D1F] disabled:opacity-45 cursor-pointer transition-colors"
+                      onClick={() => void sendMessage(sp, true, 'text')}
+                      className="rounded-full border border-[#32323A] bg-[#1A1A1F] px-3.5 py-2 text-xs text-[#F5E7C6] hover:border-[#FF6D1F] disabled:opacity-45 cursor-pointer transition-colors"
                     >
                       {sp}
                     </button>
@@ -622,24 +898,26 @@ export default function ArcAssistantPage() {
               state.messages.map((m) => (
                 <div
                   key={m.id}
-                  className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+                  className={`flex flex-col gap-2 ${
+                    m.role === 'user' ? 'items-end' : 'items-start'
+                  }`}
                 >
-                  <div
-                    className={`max-w-[92%] sm:max-w-[82%] rounded px-4 py-3 text-xs sm:text-sm whitespace-pre-wrap leading-relaxed ${
-                      m.role === 'user'
-                        ? 'bg-[#FF6D1F] text-[#222222] font-medium'
-                        : 'bg-[#222222] border border-[#363532] text-[#FAF3E1]'
-                    }`}
-                  >
-                    {m.content}
-                  </div>
+                  {m.role === 'user' ? (
+                    <div className="max-w-[90%] sm:max-w-[78%] rounded-2xl rounded-br-sm bg-[#FF6D1F] px-4 py-3 text-sm font-medium leading-[1.6] text-[#222222] break-words shadow-sm">
+                      {m.content}
+                    </div>
+                  ) : (
+                    <div className="w-full max-w-[96%] sm:max-w-[88%] rounded-2xl rounded-bl-sm border border-[#2C2C34] bg-[#18181D] px-4 py-4 sm:px-5 sm:py-4 text-[#FAF3E1] shadow-sm">
+                      <FormattedChatMessage content={m.content} />
+                    </div>
+                  )}
 
                   {m.sources && m.sources.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
+                    <div className="flex flex-wrap gap-1.5 pl-1">
                       {m.sources.slice(0, 4).map((s) => (
                         <span
                           key={`${m.id}-${s.id}`}
-                          className="arc-mono rounded border border-[#363532] bg-[#222222] px-2 py-0.5 text-[10px] text-[#ADA38D]"
+                          className="arc-mono rounded-full border border-[#2C2C34] bg-[#141418] px-2.5 py-0.5 text-[10px] text-[#A39E93]"
                         >
                           {s.type}: {s.title}
                         </span>
@@ -648,17 +926,23 @@ export default function ArcAssistantPage() {
                   )}
 
                   {m.pending_action && (
-                    <div className="mt-2.5 w-full max-w-md rounded border border-[#FF6D1F]/45 bg-[#222222] p-3.5 space-y-2.5">
+                    <div className="w-full max-w-lg rounded-2xl border border-[#FF6D1F]/45 bg-[#19191E] p-4 space-y-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="arc-mono text-[10px] uppercase tracking-wider text-[#FF6D1F]">
+                        <span className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[#FF6D1F]">
                           Approval Required
                         </span>
+                        {activeApprovalSession?.messageId === m.id &&
+                          m.action_status === 'pending' && (
+                            <span className="arc-mono text-[10px] text-[#FBBF24]">
+                              Listening for Yes / No
+                            </span>
+                          )}
                       </div>
-                      <div className="text-xs font-semibold text-[#FAF3E1]">
+                      <p className="text-sm font-medium leading-snug text-[#FAF3E1] break-words">
                         {m.pending_action.summary}
-                      </div>
+                      </p>
                       {m.action_status === 'pending' ? (
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <Button
                             size="sm"
                             onClick={() => void handleActionDecision(m.id, 'confirm')}
@@ -669,7 +953,7 @@ export default function ArcAssistantPage() {
                             size="sm"
                             variant="secondary"
                             onClick={() => void handleActionDecision(m.id, 'reject')}
-                            className="bg-[#2A2A29] text-[#FAF3E1] border-[#4E4B45]"
+                            className="bg-[#27272E] text-[#FAF3E1] border-[#3F3F48]"
                           >
                             <X className="h-3.5 w-3.5" /> Reject
                           </Button>
@@ -690,7 +974,7 @@ export default function ArcAssistantPage() {
                               onClick={() =>
                                 void handleUndoMessageAction(m.id, undoIdsByMsg[m.id])
                               }
-                              className="inline-flex items-center gap-1 rounded-full border border-[#4E4B45] bg-[#2A2A29] px-2.5 py-0.5 text-[11px] font-medium text-[#FAF3E1] hover:border-[#FF6D1F] cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-full border border-[#4E4B45] bg-[#2A2A29] px-3 py-1 text-[11px] font-medium text-[#FAF3E1] hover:border-[#FF6D1F] cursor-pointer"
                             >
                               <RotateCcw className="h-3 w-3" /> Undo
                             </button>
@@ -702,56 +986,71 @@ export default function ArcAssistantPage() {
                 </div>
               ))
             )}
+            <div ref={messagesEndRef} />
           </div>
 
           {error && (
-            <div className="mx-4 mb-2 rounded border border-[#E46C64]/45 bg-[#E46C64]/15 px-3 py-2 text-xs text-[#E46C64]">
-              {error}
+            <div className="mx-4 mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D14949]/45 bg-[#D14949]/15 px-3.5 py-2.5 text-xs text-[#FCA5A5]">
+              <span>{error}</span>
+              {speechSupported && consoleState === 'error' && (
+                <button
+                  type="button"
+                  onClick={startVoiceCommand}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#FCA5A5]/40 bg-[#D14949]/20 px-2.5 py-1 text-[11px] font-semibold text-[#FAF3E1] cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" /> Retry Mic
+                </button>
+              )}
             </div>
           )}
+
           {actionNotice && (
-            <div className="mx-4 mb-2 rounded border border-[#52AD76]/45 bg-[#52AD76]/15 px-3 py-2 text-xs text-[#52AD76]">
+            <div className="mx-4 mb-2.5 rounded-xl border border-[#3F9E6E]/45 bg-[#3F9E6E]/15 px-3.5 py-2 text-xs text-[#6EE7B7]">
               {actionNotice}
             </div>
           )}
 
-          {/* Compact Floating Command Prompt Dock (Reference 5 Ask anything + Mic + X) */}
-          <div className="border-t border-[#1E1E24] bg-[#111114] p-3 sm:px-5">
+          {/* Clean Composer Pill */}
+          <div className="border-t border-[#1E1E24] bg-[#111114] px-3 py-3 sm:px-5 sm:py-3.5">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void sendMessage();
+                void sendMessage(undefined, false, 'text');
               }}
               className="mx-auto flex items-center gap-2"
             >
-              <div className="flex flex-1 items-center rounded-full border border-[#32323A] bg-[#202026] px-4 py-1 focus-within:border-[#FF6D1F]">
+              <div className="flex flex-1 items-center rounded-full border border-[#32323A] bg-[#1C1C22] px-4 py-1 focus-within:border-[#FF6D1F]">
                 <Input
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   placeholder={
                     state.configured
-                      ? 'Ask anything'
+                      ? 'Ask anything or tap mic...'
                       : 'Configure GROQ_API_KEY in .env.local to enable ARC'
                   }
                   disabled={!state.configured || sending}
-                  className="min-h-[40px] border-0 bg-transparent px-0 text-sm text-[#FAF3E1] placeholder:text-[#8E8A82] focus:ring-0"
+                  className="min-h-[42px] border-0 bg-transparent px-0 text-sm text-[#FAF3E1] placeholder:text-[#8E8A82] focus:ring-0"
                 />
               </div>
 
               <button
                 type="button"
-                onClick={toggleMicrophone}
+                onClick={startVoiceCommand}
                 disabled={!state.configured || sending}
-                aria-label={consoleState === 'listening' ? 'Stop listening' : 'Speak command'}
+                aria-label={
+                  consoleState === 'listening' || consoleState === 'awaiting_approval'
+                    ? 'Stop listening'
+                    : 'Speak command'
+                }
                 title={
                   speechSupported
-                    ? 'Toggle voice input'
-                    : 'Voice capture unavailable in this browser'
+                    ? 'Tap to speak (auto-submits when finished)'
+                    : 'Speech recognition unavailable in this browser'
                 }
                 className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border cursor-pointer transition-all disabled:opacity-40 ${
-                  consoleState === 'listening'
+                  consoleState === 'listening' || consoleState === 'awaiting_approval'
                     ? 'border-[#FF6D1F] bg-[#FF6D1F] text-[#FAF3E1] scale-105'
-                    : 'border-[#32323A] bg-[#202026] text-[#FAF3E1] hover:border-[#FF6D1F]'
+                    : 'border-[#32323A] bg-[#1C1C22] text-[#FAF3E1] hover:border-[#FF6D1F]'
                 }`}
               >
                 {speechSupported ? (
@@ -761,19 +1060,26 @@ export default function ArcAssistantPage() {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (prompt) setPrompt('');
-                  if (consoleState === 'speaking') stopSpeaking();
-                  if (consoleState === 'listening') recognitionRef.current?.stop();
-                  if (consoleState === 'error') setConsoleState('idle');
-                }}
-                aria-label="Reset or cancel voice console input"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#32323A] bg-[#202026] text-[#A39E93] hover:text-[#FAF3E1] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              {(prompt ||
+                consoleState === 'listening' ||
+                consoleState === 'awaiting_approval' ||
+                consoleState === 'speaking') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrompt('');
+                    setInterimCaption('');
+                    stopListening();
+                    stopSpeaking();
+                    clearApprovalSession();
+                    setConsoleState('idle');
+                  }}
+                  aria-label="Cancel or clear input"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#32323A] bg-[#1C1C22] text-[#A39E93] hover:text-[#FAF3E1] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
 
               {prompt.trim() && (
                 <button
