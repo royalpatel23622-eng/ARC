@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { requireApiAuth } from '@/lib/auth/session';
@@ -84,16 +85,27 @@ export async function GET(request: Request) {
     });
   }
 
-  // Durable cross-instance single-use replay rejection across serverless invocations
-  const nonceLock = await consumeOAuthNonceOnce({
-    nonce: stateCheck.payload.nonce,
-    userId: auth.user.id,
-    expiresAtMs: stateCheck.payload.exp,
-  }).catch(() => null);
-
-  if (!nonceLock || !nonceLock.ok) {
+  // Durable cross-instance single-use replay rejection (`consumed_at IS NULL`)
+  let nonceLock: Awaited<ReturnType<typeof consumeOAuthNonceOnce>>;
+  try {
+    nonceLock = await consumeOAuthNonceOnce({
+      nonce: stateCheck.payload.nonce,
+      userId: auth.user.id,
+    });
+  } catch {
+    const correlationId = crypto.randomUUID();
+    console.error('[ARC Google OAuth] Nonce verification failed', {
+      code: 'nonce_verification_failed',
+      correlationId,
+    });
     return redirectWithClear(request, safeReturnTo, {
-      google_error: nonceLock?.errorCode || 'nonce_replayed',
+      google_error: 'nonce_verification_failed',
+    });
+  }
+
+  if (!nonceLock.ok) {
+    return redirectWithClear(request, safeReturnTo, {
+      google_error: nonceLock.errorCode,
     });
   }
 

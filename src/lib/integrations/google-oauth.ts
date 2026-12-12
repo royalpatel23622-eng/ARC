@@ -424,7 +424,7 @@ export async function generateGoogleAuthRedirect(params: {
   bundle: OAuthScopeBundle;
   mode: OAuthActionMode;
   returnTo?: string;
-}): Promise<{ authUrl: string; cookieToken: string }> {
+}): Promise<{ authUrl: string; cookieToken: string; nonce: string; expiresAtMs: number }> {
   const { client } = createGoogleOAuthClient();
   if (!isIntegrationVaultConfigured()) {
     throw new Error('Encrypted token vault is not configured (ARC_INTEGRATION_ENCRYPTION_KEY required).');
@@ -436,6 +436,7 @@ export async function generateGoogleAuthRedirect(params: {
     params.bundle
   );
 
+  const nowMs = Date.now();
   const { stateParam, nonce, cookieToken } = createSignedOAuthState({
     userId: params.userId,
     codeVerifier: pkce.codeVerifier,
@@ -443,6 +444,7 @@ export async function generateGoogleAuthRedirect(params: {
     bundle: params.bundle,
     mode: params.mode,
     returnTo: params.returnTo,
+    nowMs,
   });
 
   // Only force consent screen when no encrypted refresh token exists or user explicitly requested reconnect
@@ -466,7 +468,7 @@ export async function generateGoogleAuthRedirect(params: {
       : {}),
   });
 
-  return { authUrl, cookieToken };
+  return { authUrl, cookieToken, nonce, expiresAtMs: nowMs + OAUTH_STATE_TTL_MS };
 }
 
 export async function revokeGoogleRefreshToken(refreshToken: string): Promise<boolean> {

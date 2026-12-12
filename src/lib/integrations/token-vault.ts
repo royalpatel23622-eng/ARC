@@ -23,7 +23,7 @@ interface ConsumedNonceRecord {
   nonce: string;
   user_id: string;
   expires_at: string;
-  consumed_at: string;
+  consumed_at: string | null;
 }
 
 interface LocalNonceFile {
@@ -577,6 +577,21 @@ async function writeLocalNoncesAtomic(filePath: string, data: LocalNonceFile): P
   await hardenSecretFilePermissions(filePath);
 }
 
+function parseNonceExpiryMs(value: unknown): number | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isNonceExpired(value: unknown, nowMs: number): boolean {
+  const parsed = parseNonceExpiryMs(value);
+  return parsed === null || parsed <= nowMs;
+}
+
+function sortByExpiryAsc(a: ConsumedNonceRecord, b: ConsumedNonceRecord): number {
+  return (parseNonceExpiryMs(a.expires_at) ?? 0) - (parseNonceExpiryMs(b.expires_at) ?? 0);
+}
+
 /**
  * Bounded opportunistic cleanup of expired OAuth nonce records.
  * - Never deletes unexpired nonces.
@@ -621,7 +636,7 @@ export async function cleanupExpiredOAuthNonces(
       const active: ConsumedNonceRecord[] = [];
       const expired: ConsumedNonceRecord[] = [];
       for (const rec of store.nonces) {
-        if (Date.parse(rec.expires_at) <= nowMs) {
+        if (isNonceExpired(rec.expires_at, nowMs)) {
           expired.push(rec);
         } else {
           active.push(rec);
@@ -629,7 +644,7 @@ export async function cleanupExpiredOAuthNonces(
       }
       if (expired.length === 0) return 0;
 
-      expired.sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
+      expired.sort(sortByExpiryAsc);
       const toDrop = Math.min(safeLimit, expired.length);
       const retainedExpired = expired.slice(toDrop);
       await writeLocalNoncesAtomic(filePath, {
@@ -642,11 +657,10 @@ export async function cleanupExpiredOAuthNonces(
 }
 
 /**
- * Durable cross-instance & cross-process single-use OAuth nonce replay lock.
- * - Supabase Mode: bounded cleanup + atomic PK insert into `public.integration_oauth_nonces`.
- * - Local Private Mode: OS-atomic lockfile (`wx`) + atomic temp-write/rename + bounded cleanup.
+ * Issues a new OAuth nonce in an UNCONSUMED state (`consumed_at = null`).
+ * Must succeed before redirecting the user to Google OAuth consent.
  */
-export async function consumeOAuthNonceOnce(
+export async function issueOAuthNonce(
   params: {
     nonce: string;
     userId: string;
@@ -655,16 +669,16 @@ export async function consumeOAuthNonceOnce(
     cleanupLimit?: number;
   },
   opts?: TokenVaultOptions
-): Promise<{ ok: true } | { ok: false; errorCode: 'nonce_replayed' | 'expired_state' }> {
+): Promise<{ ok: true }> {
   if (typeof window !== 'undefined') {
     throw new Error('token-vault is strictly server-only.');
   }
   const nowMs = params.nowMs ?? Date.now();
   if (!params.nonce.trim() || !params.userId.trim()) {
-    return { ok: false, errorCode: 'nonce_replayed' };
+    throw new Error('Non-empty nonce and userId are required to issue OAuth nonce.');
   }
   if (params.expiresAtMs <= nowMs) {
-    return { ok: false, errorCode: 'expired_state' };
+    throw new Error('Cannot issue an already-expired OAuth nonce.');
   }
 
   if (shouldUseSupabaseVault(opts)) {
@@ -677,14 +691,10 @@ export async function consumeOAuthNonceOnce(
       nonce: params.nonce,
       user_id: params.userId,
       expires_at: new Date(params.expiresAtMs).toISOString(),
-      consumed_at: new Date(nowMs).toISOString(),
+      consumed_at: null,
     });
-
     if (error) {
-      if (error.code === '23505') {
-        return { ok: false, errorCode: 'nonce_replayed' };
-      }
-      throw new Error(`OAuth nonce lock failed: ${error.message}`);
+      throw new Error(`OAuth nonce issuance failed: ${error.message}`);
     }
     return { ok: true };
   }
@@ -698,26 +708,26 @@ export async function consumeOAuthNonceOnce(
       const activeNonces: ConsumedNonceRecord[] = [];
       const expiredNonces: ConsumedNonceRecord[] = [];
       for (const n of store.nonces) {
-        if (Date.parse(n.expires_at) > nowMs) {
-          activeNonces.push(n);
-        } else {
+        if (isNonceExpired(n.expires_at, nowMs)) {
           expiredNonces.push(n);
+        } else {
+          activeNonces.push(n);
         }
       }
 
-      if (activeNonces.some((n) => n.nonce === params.nonce)) {
-        return { ok: false, errorCode: 'nonce_replayed' } as const;
-      }
-
-      // Bounded cleanup of up to `safeLimit` oldest expired records
-      expiredNonces.sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
+      expiredNonces.sort(sortByExpiryAsc);
       const keptExpired = expiredNonces.slice(Math.min(safeLimit, expiredNonces.length));
+
+      const retainedNonces = [...activeNonces, ...keptExpired];
+      if (retainedNonces.some((n) => n.nonce === params.nonce)) {
+        throw new Error('Duplicate OAuth nonce issued.');
+      }
 
       activeNonces.push({
         nonce: params.nonce,
         user_id: params.userId,
         expires_at: new Date(params.expiresAtMs).toISOString(),
-        consumed_at: new Date(nowMs).toISOString(),
+        consumed_at: null,
       });
 
       await writeLocalNoncesAtomic(filePath, {
@@ -725,6 +735,132 @@ export async function consumeOAuthNonceOnce(
         nonces: [...activeNonces, ...keptExpired],
       });
       return { ok: true } as const;
+    })
+  );
+}
+
+/**
+ * Atomic cross-instance & cross-process single-use OAuth nonce consumption.
+ * - Supabase Mode: `UPDATE ... SET consumed_at = now WHERE nonce = $1 AND user_id = $2
+ *   AND consumed_at IS NULL AND expires_at > now RETURNING nonce`.
+ * - Local Private Mode: OS-atomic lockfile (`wx`) verifying unconsumed (`consumed_at === null`),
+ *   matching `user_id`, and unexpired (`expires_at > now`), setting `consumed_at` once.
+ */
+export async function consumeOAuthNonceOnce(
+  params: {
+    nonce: string;
+    userId: string;
+    nowMs?: number;
+    cleanupLimit?: number;
+  },
+  opts?: TokenVaultOptions
+): Promise<
+  | { ok: true; consumedAt: string }
+  | { ok: false; errorCode: 'nonce_replayed' | 'expired_state' | 'user_mismatch' | 'nonce_missing' }
+> {
+  if (typeof window !== 'undefined') {
+    throw new Error('token-vault is strictly server-only.');
+  }
+  const nowMs = params.nowMs ?? Date.now();
+  if (!params.nonce.trim() || !params.userId.trim()) {
+    return { ok: false, errorCode: 'nonce_missing' };
+  }
+
+  if (shouldUseSupabaseVault(opts)) {
+    const admin = createServiceRoleVaultClient();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const { data, error } = await admin
+      .from('integration_oauth_nonces')
+      .update({ consumed_at: nowIso })
+      .eq('nonce', params.nonce)
+      .eq('user_id', params.userId)
+      .is('consumed_at', null)
+      .gt('expires_at', nowIso)
+      .select('nonce, consumed_at')
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`OAuth nonce consumption failed: ${error.message}`);
+    }
+
+    if (data?.consumed_at) {
+      await cleanupExpiredOAuthNonces({ nowMs, limit: params.cleanupLimit ?? 100 }, opts).catch(
+        () => {}
+      );
+      return { ok: true, consumedAt: String(data.consumed_at) };
+    }
+
+    // Atomic conditional UPDATE matched zero rows: inspect reason read-only without mutating
+    const { data: existing, error: lookupError } = await admin
+      .from('integration_oauth_nonces')
+      .select('user_id, expires_at, consumed_at')
+      .eq('nonce', params.nonce)
+      .maybeSingle();
+
+    if (lookupError) {
+      throw new Error(`OAuth nonce classification failed: ${lookupError.message}`);
+    }
+
+    if (!existing) return { ok: false, errorCode: 'nonce_missing' };
+    if (existing.user_id !== params.userId) return { ok: false, errorCode: 'user_mismatch' };
+    if (existing.consumed_at !== null && existing.consumed_at !== undefined) {
+      return { ok: false, errorCode: 'nonce_replayed' };
+    }
+    if (isNonceExpired(existing.expires_at, nowMs)) {
+      return { ok: false, errorCode: 'expired_state' };
+    }
+
+    throw new Error(
+      'OAuth nonce verification failed: conditional update matched no rows while nonce remained unconsumed.'
+    );
+  }
+
+  const filePath = opts?.localNoncesFile || DEFAULT_NONCES_FILE;
+  const safeLimit = Math.max(1, Math.min(500, Math.floor(params.cleanupLimit ?? 100)));
+
+  return withLocalVaultLock(() =>
+    withExclusiveFileLock(filePath, async () => {
+      const store = await readLocalNoncesFile(filePath);
+      const idx = store.nonces.findIndex((n) => n.nonce === params.nonce);
+      if (idx === -1) {
+        return { ok: false, errorCode: 'nonce_missing' } as const;
+      }
+
+      const target = store.nonces[idx];
+      if (target.user_id !== params.userId) {
+        // Cross-user attempt must reject without consuming victim user's nonce
+        return { ok: false, errorCode: 'user_mismatch' } as const;
+      }
+      if (target.consumed_at !== null && target.consumed_at !== undefined) {
+        return { ok: false, errorCode: 'nonce_replayed' } as const;
+      }
+      const expiresAtMs = Date.parse(String(target.expires_at));
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) {
+        return { ok: false, errorCode: 'expired_state' } as const;
+      }
+
+      const consumedAt = new Date(nowMs).toISOString();
+      store.nonces[idx] = { ...target, consumed_at: consumedAt };
+
+      // Bounded cleanup of up to `safeLimit` oldest expired records (never touches unexpired)
+      const activeNonces: ConsumedNonceRecord[] = [];
+      const expiredNonces: ConsumedNonceRecord[] = [];
+      for (const n of store.nonces) {
+        if (isNonceExpired(n.expires_at, nowMs)) {
+          expiredNonces.push(n);
+        } else {
+          activeNonces.push(n);
+        }
+      }
+      expiredNonces.sort(sortByExpiryAsc);
+      const keptExpired = expiredNonces.slice(Math.min(safeLimit, expiredNonces.length));
+
+      await writeLocalNoncesAtomic(filePath, {
+        version: 1,
+        nonces: [...activeNonces, ...keptExpired],
+      });
+      return { ok: true, consumedAt } as const;
     })
   );
 }

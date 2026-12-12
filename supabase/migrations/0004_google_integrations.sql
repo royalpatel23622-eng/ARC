@@ -60,7 +60,7 @@ create table if not exists public.integration_oauth_nonces (
   nonce text primary key,
   user_id uuid not null references auth.users(id) on delete cascade,
   expires_at timestamptz not null,
-  consumed_at timestamptz not null default timezone('utc', now())
+  consumed_at timestamptz
 );
 
 -- Indexes
@@ -91,7 +91,7 @@ create policy "integration_connections_own_all"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
-revoke all on table public.integration_connections from anon, public;
+revoke all on table public.integration_connections from anon, authenticated, public;
 grant select, insert, update, delete on table public.integration_connections to authenticated;
 
 -- Strict defense-in-depth lock on integration_secrets (zero client/PostgREST access)

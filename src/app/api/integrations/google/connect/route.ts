@@ -10,8 +10,8 @@ import {
   type OAuthScopeBundle,
 } from '@/lib/integrations/google-oauth';
 import {
-  cleanupExpiredOAuthNonces,
   hasRefreshTokenSecret,
+  issueOAuthNonce,
 } from '@/lib/integrations/token-vault';
 
 export async function GET(request: Request) {
@@ -58,16 +58,21 @@ export async function GET(request: Request) {
       }).catch(() => false)
     : false;
 
-  // Opportunistic bounded cleanup of expired OAuth replay nonces (zero cron needed)
-  void cleanupExpiredOAuthNonces({ limit: 100 }).catch(() => {});
-
-  const { authUrl, cookieToken } = await generateGoogleAuthRedirect({
+  const { authUrl, cookieToken, nonce, expiresAtMs } = await generateGoogleAuthRedirect({
     userId: auth.user.id,
     existingConnection,
     hasExistingSecret: hasSecret,
     bundle,
     mode,
     returnTo,
+  });
+
+  // Persist nonce unconsumed (`consumed_at = null`) + bounded cleanup before issuing auth redirect
+  await issueOAuthNonce({
+    nonce,
+    userId: auth.user.id,
+    expiresAtMs,
+    cleanupLimit: 100,
   });
 
   const res =

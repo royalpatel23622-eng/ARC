@@ -33,6 +33,7 @@ import {
   deleteRefreshTokenSecret,
   getRefreshTokenSecret,
   hasRefreshTokenSecret,
+  issueOAuthNonce,
   saveRefreshTokenSecret,
   withExclusiveFileLock,
 } from '@/lib/integrations/token-vault';
@@ -248,8 +249,10 @@ describe('Phase 3.1 — Server Token Vault Isolation & Export Hygiene', () => {
     expect(sql).toContain('grant all privileges on table public.integration_secrets to service_role');
     expect(sql).toContain('revoke all on table public.integration_oauth_nonces from anon, authenticated, public');
     expect(sql).toContain('grant all privileges on table public.integration_oauth_nonces to service_role');
-    expect(sql).toContain('revoke all on table public.integration_connections from anon, public');
-    expect(sql).toContain('grant select, insert, update, delete on table public.integration_connections to authenticated');
+    expect(sql).toMatch(/revoke all on table public\.integration_connections from anon, authenticated, public;\s*grant select, insert, update, delete on table public\.integration_connections to authenticated;/);
+    expect(sql).toMatch(/integration_oauth_nonces\s*\([\s\S]*consumed_at timestamptz\s*\)/);
+    expect(sql).not.toMatch(/consumed_at timestamptz not null/i);
+    expect(sql).not.toMatch(/consumed_at[\s\S]*default/i);
   });
 });
 
@@ -309,32 +312,170 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
     });
     expect(ok.ok).toBe(true);
 
-    // Durable persistent nonce lock blocks replay across separate serverless instances
+    // Durable persistent nonce lock lifecycle:
+    // 1) issued unconsumed (`consumed_at === null`)
+    // 2) cross-user rejected without consuming
+    // 3) first valid user consumption succeeds (`consumed_at` set)
+    // 4) second consumption fails (`nonce_replayed`)
+    // 5) expired nonce rejected without being marked consumed
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'arc-nonce-'));
     const noncesFile = path.join(tmpDir, 'nonces.json');
     try {
-      const firstUse = await consumeOAuthNonceOnce(
+      await issueOAuthNonce(
         {
           nonce: created.nonce,
           userId: 'user-1',
           expiresAtMs: nowMs + 5 * 60_000,
+          nowMs,
+        },
+        { localNoncesFile: noncesFile }
+      );
+
+      // Verify newly inserted nonce begins unconsumed (consumed_at === null)
+      const afterIssueRaw = JSON.parse(await fs.readFile(noncesFile, 'utf8')) as {
+        nonces: Array<{ nonce: string; user_id: string; consumed_at: string | null }>;
+      };
+      expect(afterIssueRaw.nonces).toHaveLength(1);
+      expect(afterIssueRaw.nonces[0].consumed_at).toBeNull();
+
+      // Cross-user consumption attempt is rejected AND does NOT consume user-1's nonce
+      const crossUserAttempt = await consumeOAuthNonceOnce(
+        {
+          nonce: created.nonce,
+          userId: 'attacker-user',
+          nowMs: nowMs + 5_000,
+        },
+        { localNoncesFile: noncesFile }
+      );
+      expect(crossUserAttempt.ok).toBe(false);
+      if (!crossUserAttempt.ok) expect(crossUserAttempt.errorCode).toBe('user_mismatch');
+
+      const afterCrossAttemptRaw = JSON.parse(await fs.readFile(noncesFile, 'utf8')) as {
+        nonces: Array<{ consumed_at: string | null }>;
+      };
+      expect(afterCrossAttemptRaw.nonces[0].consumed_at).toBeNull();
+
+      // First valid consumption succeeds and sets consumed_at
+      const firstUse = await consumeOAuthNonceOnce(
+        {
+          nonce: created.nonce,
+          userId: 'user-1',
           nowMs: nowMs + 10_000,
         },
         { localNoncesFile: noncesFile }
       );
       expect(firstUse.ok).toBe(true);
+      if (firstUse.ok) {
+        expect(firstUse.consumedAt).toBeTruthy();
+      }
 
+      // Second consumption fails
       const secondReplay = await consumeOAuthNonceOnce(
         {
           nonce: created.nonce,
           userId: 'user-1',
-          expiresAtMs: nowMs + 5 * 60_000,
           nowMs: nowMs + 15_000,
         },
         { localNoncesFile: noncesFile }
       );
       expect(secondReplay.ok).toBe(false);
       if (!secondReplay.ok) expect(secondReplay.errorCode).toBe('nonce_replayed');
+
+      // Expired nonce cannot be consumed
+      await issueOAuthNonce(
+        {
+          nonce: 'soon-to-expire-nonce',
+          userId: 'user-1',
+          expiresAtMs: nowMs + 30_000,
+          nowMs,
+        },
+        { localNoncesFile: noncesFile }
+      );
+      const expiredConsume = await consumeOAuthNonceOnce(
+        {
+          nonce: 'soon-to-expire-nonce',
+          userId: 'user-1',
+          nowMs: nowMs + 40_000,
+        },
+        { localNoncesFile: noncesFile }
+      );
+      expect(expiredConsume.ok).toBe(false);
+      if (!expiredConsume.ok) expect(expiredConsume.errorCode).toBe('expired_state');
+
+      // Invalid / non-finite expiry timestamps in Local Private Mode MUST reject with expired_state
+      await fs.writeFile(
+        noncesFile,
+        JSON.stringify({
+          version: 1,
+          nonces: [
+            {
+              nonce: 'invalid-expiry-string',
+              user_id: 'user-1',
+              expires_at: 'not-a-valid-date',
+              consumed_at: null,
+            },
+            {
+              nonce: 'empty-expiry-string',
+              user_id: 'user-1',
+              expires_at: '',
+              consumed_at: null,
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      for (const badNonce of ['invalid-expiry-string', 'empty-expiry-string']) {
+        const res = await consumeOAuthNonceOnce(
+          { nonce: badNonce, userId: 'user-1', nowMs },
+          { localNoncesFile: noncesFile }
+        );
+        expect(res).toEqual({ ok: false, errorCode: 'expired_state' });
+      }
+
+      // Duplicate nonce issuance is rejected even when an expired record is retained by bounded cleanup
+      await fs.writeFile(
+        noncesFile,
+        JSON.stringify({
+          version: 1,
+          nonces: [
+            {
+              nonce: 'expired-oldest-evicted',
+              user_id: 'user-1',
+              expires_at: new Date(nowMs - 60_000).toISOString(),
+              consumed_at: null,
+            },
+            {
+              nonce: 'expired-retained-nonce',
+              user_id: 'user-1',
+              expires_at: new Date(nowMs - 10_000).toISOString(),
+              consumed_at: null,
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      await expect(
+        issueOAuthNonce(
+          {
+            nonce: 'expired-retained-nonce',
+            userId: 'user-1',
+            expiresAtMs: nowMs + 60_000,
+            nowMs,
+            cleanupLimit: 1,
+          },
+          { localNoncesFile: noncesFile }
+        )
+      ).rejects.toThrow(/Duplicate OAuth nonce issued/);
+
+      const afterDupJson = JSON.parse(await fs.readFile(noncesFile, 'utf8')) as {
+        nonces: Array<{ nonce: string }>;
+      };
+      const matchingCount = afterDupJson.nonces.filter(
+        (n) => n.nonce === 'expired-retained-nonce'
+      ).length;
+      expect(matchingCount).toBe(1);
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
@@ -550,9 +691,9 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
     const nowMs = Date.UTC(2026, 11, 12, 9, 0, 0);
 
     try {
-      // Seed 5 nonces that expire at nowMs + 20s, and 2 nonces that expire at nowMs + 200s
+      // Seed 5 unconsumed nonces expiring at nowMs + 20s, and 2 active nonces expiring at nowMs + 200s
       for (let i = 0; i < 5; i++) {
-        await consumeOAuthNonceOnce(
+        await issueOAuthNonce(
           {
             nonce: `old-nonce-${i}`,
             userId: 'u-1',
@@ -562,7 +703,7 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
           { localNoncesFile: noncesFile }
         );
       }
-      await consumeOAuthNonceOnce(
+      await issueOAuthNonce(
         {
           nonce: 'active-nonce-1',
           userId: 'u-1',
@@ -571,7 +712,7 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
         },
         { localNoncesFile: noncesFile }
       );
-      await consumeOAuthNonceOnce(
+      await issueOAuthNonce(
         {
           nonce: 'active-nonce-2',
           userId: 'u-1',
@@ -580,6 +721,13 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
         },
         { localNoncesFile: noncesFile }
       );
+
+      // Consume active-nonce-1 once cleanly
+      const firstActive = await consumeOAuthNonceOnce(
+        { nonce: 'active-nonce-1', userId: 'u-1', nowMs },
+        { localNoncesFile: noncesFile }
+      );
+      expect(firstActive.ok).toBe(true);
 
       // Advance clock to nowMs + 50s: 5 old nonces are expired, 2 active nonces are still valid
       const tCleanup = nowMs + 50_000;
@@ -591,12 +739,11 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
       );
       expect(dropped1).toBe(3);
 
-      // Unexpired nonces still block replay!
+      // Consumed unexpired nonce still blocks replay!
       const stillBlocked = await consumeOAuthNonceOnce(
         {
           nonce: 'active-nonce-1',
           userId: 'u-1',
-          expiresAtMs: nowMs + 200_000,
           nowMs: tCleanup,
         },
         { localNoncesFile: noncesFile }
@@ -618,14 +765,22 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
         'active-nonce-2',
       ]);
 
-      // Simultaneous concurrent calls for identical nonce: strictly ONE winner, 9 rejected
+      // Issue unconsumed nonce, then fire 10 simultaneous concurrent consume calls: strictly ONE winner, 9 rejected
+      await issueOAuthNonce(
+        {
+          nonce: 'concurrent-single-use-nonce',
+          userId: 'u-1',
+          expiresAtMs: tCleanup + 60_000,
+          nowMs: tCleanup,
+        },
+        { localNoncesFile: noncesFile }
+      );
       const results = await Promise.all(
         Array.from({ length: 10 }, () =>
           consumeOAuthNonceOnce(
             {
               nonce: 'concurrent-single-use-nonce',
               userId: 'u-1',
-              expiresAtMs: tCleanup + 60_000,
               nowMs: tCleanup,
             },
             { localNoncesFile: noncesFile }
@@ -731,6 +886,14 @@ describe('Phase 3.1 — Exclusive File Lock Lease, Multi-Process & Recovery', ()
     const noncesFile = path.join(tmpDir, 'nonces.json');
 
     try {
+      await issueOAuthNonce(
+        {
+          nonce: 'multi-process-shared-nonce',
+          userId: 'user-mp',
+          expiresAtMs: Date.now() + 60_000,
+        },
+        { localNoncesFile: noncesFile }
+      );
       await transpileVaultBundleForChildProcess(tmpDir);
       const workerScript = path.join(tmpDir, 'worker.cjs');
       await fs.writeFile(
@@ -753,7 +916,6 @@ describe('Phase 3.1 — Exclusive File Lock Lease, Multi-Process & Recovery', ()
             {
               nonce: 'multi-process-shared-nonce',
               userId: 'user-mp',
-              expiresAtMs: Date.now() + 60000,
             },
             { localNoncesFile: noncesFile }
           );
