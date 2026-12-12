@@ -38,6 +38,7 @@ export interface FloatingCalendarItem {
 export interface CalendarSyncBannerState {
   connected: boolean;
   readGranted: boolean;
+  syncGranted?: boolean;
   writeGranted: boolean;
   syncing: boolean;
   offline?: boolean;
@@ -418,7 +419,7 @@ export function FloatingScheduleCalendar({
           >
             <ChevronRight className="h-4 w-4" />
           </button>
-          {syncState?.readGranted && syncState.onSync && (
+          {syncState?.readGranted && syncState.syncGranted !== false && syncState.onSync && (
             <button
               type="button"
               disabled={syncState.syncing || syncState.offline}
@@ -461,6 +462,10 @@ export function FloatingScheduleCalendar({
               </span>
             ) : syncState?.error ? (
               <span className="font-medium text-[var(--arc-danger)]">{syncState.error}</span>
+            ) : syncState?.readGranted && syncState.syncGranted === false ? (
+              <span className="font-medium text-[var(--arc-warning)]">
+                Calendar list permission (`calendar.calendarlist.readonly`) needed to sync — click Grant Calendar List Sync in Business or Settings
+              </span>
             ) : syncState?.readGranted ? (
               <span>
                 Google Calendar connected ·{' '}

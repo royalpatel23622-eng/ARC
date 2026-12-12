@@ -37,7 +37,9 @@ export interface GoogleIntegrationStatusView {
     accountEmail: string;
     grantedScopes: string[];
     gmailPermissionGranted: boolean;
+    calendarListPermissionGranted?: boolean;
     calendarReadPermissionGranted: boolean;
+    calendarSyncPermissionGranted?: boolean;
     calendarWritePermissionGranted?: boolean;
     gmailSyncImplemented: false;
     calendarSyncImplemented: boolean;
@@ -187,6 +189,11 @@ export function ConnectedAppsBoard({
     googleStatus?.vaultReady ?? runtime?.integrationVaultReady
   );
   const googleConnected = gConn?.status === 'connected';
+  const gmailPerm = Boolean(googleConnected && gConn?.gmailPermissionGranted);
+  const calReadPerm = Boolean(googleConnected && gConn?.calendarReadPermissionGranted);
+  const calListPerm = Boolean(googleConnected && gConn?.calendarListPermissionGranted);
+  const calSyncPerm = Boolean(googleConnected && calReadPerm && calListPerm);
+  const calWritePerm = Boolean(googleConnected && gConn?.calendarWritePermissionGranted);
 
   const startGoogleOAuth = async (
     scope: 'identity' | 'gmail' | 'calendar_read' | 'calendar',
@@ -287,9 +294,6 @@ export function ConnectedAppsBoard({
   const specs = useMemo<AppConnectorSpec[]>(() => {
     const supaActive = Boolean(runtime?.supabaseConfigured);
     const groqActive = Boolean(runtime?.aiConfigured);
-    const gmailPerm = Boolean(googleConnected && gConn?.gmailPermissionGranted);
-    const calReadPerm = Boolean(googleConnected && gConn?.calendarReadPermissionGranted);
-    const calWritePerm = Boolean(googleConnected && gConn?.calendarWritePermissionGranted);
 
     return [
       {
@@ -351,41 +355,49 @@ export function ConnectedAppsBoard({
       {
         id: 'calendar',
         name: 'G-Calendar',
-        subtitle: calWritePerm
-          ? `Two-way synced (${gConn?.syncedCalendarsCount ?? 0} cal)`
+        subtitle: calSyncPerm
+          ? calWritePerm
+            ? `Two-way synced (${gConn?.syncedCalendarsCount ?? 0} cal)`
+            : 'Read-only synced'
           : calReadPerm
-            ? 'Read-only synced'
+            ? 'Needs calendar list scope'
             : googleConnected
               ? 'Identity linked · Not granted'
               : 'Not connected',
         cableColor: '#FBBF24',
         glowColor: 'rgba(251, 191, 36, 0.35)',
-        configured: calReadPerm,
-        connectedByDefault: calReadPerm,
-        detailText: calWritePerm
-          ? `calendar.events.owned active for ${gConn?.accountEmail || 'your account'}${
-              gConn?.lastCalendarSyncedAt
-                ? ` · Last sync ${new Date(gConn.lastCalendarSyncedAt).toLocaleString()}`
-                : ''
-            }.`
+        configured: calSyncPerm,
+        connectedByDefault: calSyncPerm,
+        detailText: calSyncPerm
+          ? calWritePerm
+            ? `calendar.events.owned + calendarlist.readonly active for ${gConn?.accountEmail || 'your account'}${
+                gConn?.lastCalendarSyncedAt
+                  ? ` · Last sync ${new Date(gConn.lastCalendarSyncedAt).toLocaleString()}`
+                  : ''
+              }.`
+            : `Read-only Calendar scope active for ${gConn?.accountEmail || 'your account'}. Enable two-way access to create or modify events.`
           : calReadPerm
-            ? `Read-only Calendar scope active for ${gConn?.accountEmail || 'your account'}. Enable two-way access to create or modify events.`
-            : 'Grant Google Calendar (`calendar.events.owned`) to sync schedules and approve ARC events.',
-        hubActionLabel: calWritePerm
-          ? 'Two-Way Active'
+            ? `Event permission granted for ${gConn?.accountEmail || 'your account'}, but calendar.calendarlist.readonly is missing for calendarList.list sync.`
+            : 'Grant Google Calendar (`calendar.events.owned` + `calendar.calendarlist.readonly`) to sync schedules and approve ARC events.',
+        hubActionLabel: calSyncPerm
+          ? calWritePerm
+            ? 'Two-Way Active'
+            : 'Read Sync Active'
           : calReadPerm
-            ? 'Read Sync Active'
+            ? 'Needs List Scope'
             : 'Grant Calendar',
-        honestNote: calWritePerm
-          ? 'Two-way owned-calendar permission (`calendar.events.owned`) is active. Synced events appear in Plan & Study calendars, and edits/creates require explicit preview approval.'
+        honestNote: calSyncPerm
+          ? calWritePerm
+            ? 'Two-way owned-calendar permission (`calendar.events.owned` + `calendar.calendarlist.readonly`) is active. Synced events appear in Plan & Study calendars, and edits/creates require explicit preview approval.'
+            : 'Read-only owned-calendar and calendar-list permissions are active. Upgrade incrementally to `calendar.events.owned` whenever you want ARC to create, update, or delete events after approval.'
           : calReadPerm
-            ? 'Read-only owned-calendar permission is active. Upgrade incrementally to `calendar.events.owned` whenever you want ARC to create, update, or delete events after approval.'
+            ? 'Your account has event permissions, but Google requires `calendar.calendarlist.readonly` for calendarList.list synchronization. Click "Grant Calendar List Sync" to add it incrementally without disconnecting.'
             : googleConnected
               ? 'Your Google identity is connected, but Calendar permission has not been granted yet.'
               : 'Connect your Google account below, then enable Google Calendar access incrementally.',
       },
     ];
-  }, [runtime, googleConnected, gConn]);
+  }, [runtime, googleConnected, gConn, gmailPerm, calReadPerm, calSyncPerm, calWritePerm]);
 
   const [pluggedOverrides, setPluggedOverrides] = useState<
     Partial<Record<AppConnectorSpec['id'], boolean>>
@@ -701,7 +713,19 @@ export function ConnectedAppsBoard({
                         Add Gmail Read
                       </Button>
                     )}
-                    {!gConn?.calendarWritePermissionGranted && (
+                    {calReadPerm && !calListPerm && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={!googleConfigured || !googleVaultReady}
+                        onClick={() =>
+                          startGoogleOAuth(calWritePerm ? 'calendar' : 'calendar_read', 'incremental')
+                        }
+                      >
+                        Grant Calendar List Sync
+                      </Button>
+                    )}
+                    {!calWritePerm && (
                       <Button
                         type="button"
                         size="sm"
@@ -709,12 +733,12 @@ export function ConnectedAppsBoard({
                         disabled={!googleConfigured || !googleVaultReady}
                         onClick={() => startGoogleOAuth('calendar', 'incremental')}
                       >
-                        {gConn?.calendarReadPermissionGranted
+                        {calReadPerm
                           ? 'Enable Two-Way Calendar'
                           : 'Enable Google Calendar'}
                       </Button>
                     )}
-                    {gConn?.calendarReadPermissionGranted && (
+                    {calSyncPerm && (
                       <Button
                         type="button"
                         size="sm"
@@ -786,13 +810,15 @@ export function ConnectedAppsBoard({
 
             {googleConnected && (
               <p className="text-[11px] text-[#8C877E]">
-                {gConn?.calendarReadPermissionGranted
-                  ? `Google Calendar sync is active (${gConn.syncedCalendarsCount ?? 0} calendar(s)${
-                      gConn.lastCalendarSyncedAt
+                {calSyncPerm
+                  ? `Google Calendar sync is active (${gConn?.syncedCalendarsCount ?? 0} calendar(s)${
+                      gConn?.lastCalendarSyncedAt
                         ? `, last synced ${new Date(gConn.lastCalendarSyncedAt).toLocaleString()}`
                         : ''
                     }). Gmail email triage activates in Phase 3.4.`
-                  : 'Google OAuth vault active. Enable Google Calendar above for two-way sync; Gmail email triage arrives in Phase 3.4.'}
+                  : calReadPerm && !calListPerm
+                    ? 'Calendar event scope is linked, but `calendar.calendarlist.readonly` is required for calendarList.list sync. Click "Grant Calendar List Sync" above without disconnecting.'
+                    : 'Google OAuth vault active. Enable Google Calendar above for two-way sync; Gmail email triage arrives in Phase 3.4.'}
               </p>
             )}
           </div>
@@ -884,7 +910,20 @@ export function ConnectedAppsBoard({
                         >
                           Add Gmail Read Permission
                         </Button>
-                      ) : inspectApp.id === 'calendar' && !gConn?.calendarWritePermissionGranted ? (
+                      ) : inspectApp.id === 'calendar' && !calListPerm ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() =>
+                            startGoogleOAuth(
+                              calReadPerm && !calWritePerm ? 'calendar_read' : 'calendar',
+                              'incremental'
+                            )
+                          }
+                        >
+                          {calReadPerm ? 'Grant Calendar List Sync' : 'Enable Google Calendar'}
+                        </Button>
+                      ) : inspectApp.id === 'calendar' && !calWritePerm ? (
                         <Button
                           type="button"
                           size="sm"

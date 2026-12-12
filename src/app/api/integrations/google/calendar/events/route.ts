@@ -67,6 +67,8 @@ export async function GET(request: Request) {
       tokenStatus: conn?.token_status || 'none',
       accountEmail: conn?.account_email || '',
       readGranted: Boolean(connected && caps.calendarEnabled),
+      calendarListGranted: Boolean(connected && caps.calendarListEnabled),
+      syncGranted: Boolean(connected && caps.calendarSyncEnabled),
       writeGranted: Boolean(connected && caps.calendarWriteEnabled),
       timeZone,
       fromDate,

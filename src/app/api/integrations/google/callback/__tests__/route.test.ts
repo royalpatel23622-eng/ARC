@@ -1,6 +1,14 @@
 import crypto from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSignedOAuthState, GOOGLE_IDENTITY_SCOPES, GOOGLE_OAUTH_STATE_COOKIE } from '@/lib/integrations/google-oauth';
+import {
+  createSignedOAuthState,
+  GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+  GOOGLE_CALENDAR_LIST_READ_SCOPE,
+  GOOGLE_CALENDAR_READ_SCOPE,
+  GOOGLE_GMAIL_READ_SCOPE,
+  GOOGLE_IDENTITY_SCOPES,
+  GOOGLE_OAUTH_STATE_COOKIE,
+} from '@/lib/integrations/google-oauth';
 
 const TEST_KEY_V1 = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
@@ -181,5 +189,119 @@ describe('GET /api/integrations/google/callback — Nonce Error Handling & Fail-
       expect(mocks.repoUpdate).not.toHaveBeenCalled();
       expect(mocks.saveRefreshTokenSecret).not.toHaveBeenCalled();
     }
+  });
+
+  it('preserves existing Gmail/Calendar scopes and encrypted refresh token during incremental calendar.calendarlist.readonly authorization without disconnecting', async () => {
+    mocks.consumeOAuthNonceOnce.mockResolvedValueOnce({ ok: true });
+    mocks.hasRefreshTokenSecret.mockResolvedValueOnce(true);
+    mocks.repoList.mockResolvedValueOnce([
+      {
+        id: 'conn-existing-1',
+        user_id: 'user-1',
+        provider: 'google',
+        google_sub: 'sub-owner',
+        account_email: 'owner@gmail.com',
+        status: 'connected',
+        granted_scopes: [
+          ...GOOGLE_IDENTITY_SCOPES,
+          GOOGLE_GMAIL_READ_SCOPE,
+          GOOGLE_CALENDAR_READ_SCOPE,
+          GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+        ],
+        gmail_enabled: true,
+        calendar_enabled: true,
+        token_status: 'valid',
+        last_error_code: null,
+        last_checked_at: null,
+        created_at: '',
+        updated_at: '',
+      },
+    ]);
+    mocks.repoUpdate.mockImplementation(
+      async (_tbl: string, _uid: string, id: string, patch: Record<string, unknown>) => ({
+        id,
+        user_id: 'user-1',
+        ...patch,
+      })
+    );
+
+    const getTokenMock = vi.fn().mockResolvedValueOnce({
+      tokens: {
+        id_token: 'mock-id-token',
+        // Simulate Google returning incremental scopes without re-issuing refresh_token
+        scope: `openid email profile ${GOOGLE_CALENDAR_LIST_READ_SCOPE} ${GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE}`,
+        refresh_token: undefined,
+      },
+    });
+    const verifyIdTokenMock = vi.fn().mockImplementationOnce(async () => ({
+      getPayload: () => ({
+        iss: 'https://accounts.google.com',
+        aud: 'test-client-id',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+        nonce: signed.nonce,
+        email_verified: true,
+        email: 'owner@gmail.com',
+        sub: 'sub-owner',
+      }),
+    }));
+
+    mocks.createGoogleOAuthClient.mockReturnValueOnce({
+      cfg: {
+        configured: true,
+        clientId: 'test-client-id',
+        clientSecret: 'test-client-secret',
+        redirectUri: 'http://localhost:3000/api/integrations/google/callback',
+      },
+      client: {
+        getToken: getTokenMock,
+        verifyIdToken: verifyIdTokenMock,
+      },
+    });
+
+    const signed = createSignedOAuthState({
+      userId: 'user-1',
+      codeVerifier: crypto.randomBytes(32).toString('base64url'),
+      requestedScopes: [
+        ...GOOGLE_IDENTITY_SCOPES,
+        GOOGLE_GMAIL_READ_SCOPE,
+        GOOGLE_CALENDAR_READ_SCOPE,
+        GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+        GOOGLE_CALENDAR_LIST_READ_SCOPE,
+      ],
+      bundle: 'calendar',
+      mode: 'incremental',
+      returnTo: '/business',
+    });
+    mocks.cookiesGet.mockImplementation((name: string) =>
+      name === GOOGLE_OAUTH_STATE_COOKIE ? { value: signed.cookieToken } : undefined
+    );
+
+    const reqUrl = `http://localhost:3000/api/integrations/google/callback?code=auth-code-inc&state=${encodeURIComponent(
+      signed.stateParam
+    )}`;
+    const res = await GET(new Request(reqUrl));
+    expect(res.status).toBe(307);
+
+    const location = new URL(res.headers.get('location') || '');
+    expect(location.pathname).toBe('/business');
+    expect(location.searchParams.get('google')).toBe('connected');
+
+    // Existing refresh token preserved when Google omits refresh_token on incremental consent
+    expect(mocks.saveRefreshTokenSecret).not.toHaveBeenCalled();
+    expect(mocks.repoUpdate).toHaveBeenCalledTimes(1);
+
+    const updatePatch = mocks.repoUpdate.mock.calls[0]?.[3] as {
+      status: string;
+      granted_scopes: string[];
+      gmail_enabled: boolean;
+      calendar_enabled: boolean;
+    };
+    expect(updatePatch.status).toBe('connected');
+    expect(updatePatch.gmail_enabled).toBe(true);
+    expect(updatePatch.calendar_enabled).toBe(true);
+    expect(updatePatch.granted_scopes).toContain(GOOGLE_GMAIL_READ_SCOPE);
+    expect(updatePatch.granted_scopes).toContain(GOOGLE_CALENDAR_READ_SCOPE);
+    expect(updatePatch.granted_scopes).toContain(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
+    expect(updatePatch.granted_scopes).toContain(GOOGLE_CALENDAR_LIST_READ_SCOPE);
   });
 });

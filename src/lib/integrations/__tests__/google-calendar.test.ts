@@ -11,6 +11,7 @@ import {
 } from '@/lib/integrations/calendar-time';
 import {
   GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+  GOOGLE_CALENDAR_LIST_READ_SCOPE,
   GOOGLE_CALENDAR_READ_SCOPE,
   GOOGLE_IDENTITY_SCOPES,
 } from '@/lib/integrations/google-oauth';
@@ -67,6 +68,7 @@ import {
   createGoogleCalendarEvent,
   deleteGoogleCalendarEvent,
   getValidGoogleCalendarAccess,
+  GoogleCalendarError,
   syncGoogleCalendarsAndEvents,
   updateGoogleCalendarEvent,
 } from '@/lib/integrations/google-calendar';
@@ -223,7 +225,11 @@ describe('Phase 3.2 — Google Calendar Sync, Token Refresh, CRUD, Retries & Cro
 
   async function seedConnectedUser(
     userId: string,
-    scopes: string[] = [...GOOGLE_IDENTITY_SCOPES, GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE]
+    scopes: string[] = [
+      ...GOOGLE_IDENTITY_SCOPES,
+      GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+      GOOGLE_CALENDAR_LIST_READ_SCOPE,
+    ]
   ) {
     const conn = await repo.insert('integration_connections', userId, {
       provider: 'google',
@@ -580,5 +586,92 @@ describe('Phase 3.2 — Google Calendar Sync, Token Refresh, CRUD, Retries & Cro
     const connsAfter = await repo.list('integration_connections', 'user-owner');
     expect(connsAfter[0].status).toBe('revoked');
     expect(connsAfter[0].last_error_code).toBe('oauth_invalid_grant');
+  });
+
+  it('rejects sync when calendar.calendarlist.readonly is missing, reports Google 403 insufficientPermissions accurately, and syncs cleanly when calendarlist scope is granted', async () => {
+    // 1) Calendar list scope missing (legacy event-only connection) -> pre-flight fails cleanly without disconnecting
+    await seedConnectedUser('user-no-list', [
+      ...GOOGLE_IDENTITY_SCOPES,
+      GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+    ]);
+    await expect(syncGoogleCalendarsAndEvents(repo, 'user-no-list')).rejects.toMatchObject({
+      name: 'GoogleCalendarError',
+      code: 'calendar_list_scope_missing',
+      status: 403,
+      actionRequired: 'grant_calendar',
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const connStillActive = await repo.list('integration_connections', 'user-no-list');
+    expect(connStillActive[0].status).toBe('connected');
+
+    // 2) Google API 403 insufficientPermissions on calendarList.list -> reported accurately
+    await seedConnectedUser('user-google-403', [
+      ...GOOGLE_IDENTITY_SCOPES,
+      GOOGLE_CALENDAR_READ_SCOPE,
+      GOOGLE_CALENDAR_LIST_READ_SCOPE,
+    ]);
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 403,
+            message: 'Request had insufficient authentication scopes.',
+            errors: [{ reason: 'insufficientPermissions', message: 'Insufficient Permission' }],
+            details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }],
+          },
+        }),
+        { status: 403 }
+      )
+    );
+    await expect(syncGoogleCalendarsAndEvents(repo, 'user-google-403')).rejects.toMatchObject({
+      name: 'GoogleCalendarError',
+      code: 'insufficient_calendar_permissions',
+      status: 403,
+      actionRequired: 'grant_calendar',
+    });
+
+    // 3) Read-only event scope + calendar.calendarlist.readonly -> read sync succeeds cleanly, writes still gated
+    await seedConnectedUser('user-ro-list', [
+      ...GOOGLE_IDENTITY_SCOPES,
+      GOOGLE_CALENDAR_READ_SCOPE,
+      GOOGLE_CALENDAR_LIST_READ_SCOPE,
+    ]);
+    fetchSpy.mockImplementation(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('/calendarList')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'primary',
+                summary: 'Primary Calendar',
+                timeZone: 'Asia/Kolkata',
+                accessRole: 'owner',
+                primary: true,
+                selected: true,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/calendars/primary/events')) {
+        return new Response(
+          JSON.stringify({
+            items: [],
+            nextSyncToken: 'ro-sync-tok-1',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+
+    const roSync = await syncGoogleCalendarsAndEvents(repo, 'user-ro-list');
+    expect(roSync.skipped).toBe(false);
+    expect(roSync.calendarsSynced).toBe(1);
+    await expect(getValidGoogleCalendarAccess(repo, 'user-ro-list', 'write')).rejects.toBeInstanceOf(
+      GoogleCalendarError
+    );
   });
 });

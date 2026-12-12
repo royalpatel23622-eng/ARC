@@ -16,6 +16,8 @@ import type { GoogleCalendarRecord } from '@/lib/types';
 interface CalendarEventsApiResponse {
   connected?: boolean;
   readGranted?: boolean;
+  calendarListGranted?: boolean;
+  syncGranted?: boolean;
   writeGranted?: boolean;
   timeZone?: string;
   calendars?: GoogleCalendarRecord[];
@@ -28,6 +30,7 @@ export function useGoogleCalendarData() {
   const { showToast } = useToast();
   const [connected, setConnected] = useState(false);
   const [readGranted, setReadGranted] = useState(false);
+  const [syncGranted, setSyncGranted] = useState(false);
   const [writeGranted, setWriteGranted] = useState(false);
   const [timeZone, setTimeZone] = useState('Asia/Kolkata');
   const [calendars, setCalendars] = useState<GoogleCalendarRecord[]>([]);
@@ -63,6 +66,7 @@ export function useGoogleCalendarData() {
       }
       setConnected(Boolean(json.connected));
       setReadGranted(Boolean(json.readGranted));
+      setSyncGranted(Boolean(json.syncGranted ?? (json.readGranted && json.calendarListGranted !== false)));
       setWriteGranted(Boolean(json.writeGranted));
       if (json.timeZone) setTimeZone(json.timeZone);
       setCalendars(json.calendars || []);
@@ -221,6 +225,7 @@ export function useGoogleCalendarData() {
     () => ({
       connected,
       readGranted,
+      syncGranted,
       writeGranted,
       syncing,
       offline,
@@ -237,6 +242,7 @@ export function useGoogleCalendarData() {
       openCreateGoogleModal,
       readGranted,
       syncGoogleCalendar,
+      syncGranted,
       syncing,
       writeGranted,
     ]
@@ -245,6 +251,7 @@ export function useGoogleCalendarData() {
   return {
     connected,
     readGranted,
+    syncGranted,
     writeGranted,
     timeZone,
     calendars,

@@ -191,7 +191,7 @@ async function writeSafeAuditLog(
 export async function getValidGoogleCalendarAccess(
   repo: ArcRepository,
   userId: string,
-  requiredAccess: 'read' | 'write'
+  requiredAccess: 'read' | 'sync' | 'write'
 ): Promise<{
   accessToken: string;
   connection: IntegrationConnection;
@@ -225,6 +225,15 @@ export async function getValidGoogleCalendarAccess(
     throw new GoogleCalendarError({
       code: 'calendar_scope_missing',
       message: 'Google Calendar permission has not been granted yet. Enable Google Calendar access first.',
+      status: 403,
+      actionRequired: 'grant_calendar',
+    });
+  }
+  if (requiredAccess === 'sync' && !caps.calendarListEnabled) {
+    throw new GoogleCalendarError({
+      code: 'calendar_list_scope_missing',
+      message:
+        'Google Calendar list permission (`calendar.calendarlist.readonly`) is missing. Grant updated Calendar permissions in Business or Settings without disconnecting.',
       status: 403,
       actionRequired: 'grant_calendar',
     });
@@ -353,9 +362,16 @@ export async function googleCalendarFetch<T>(params: {
     }
 
     const errJson = (await res.json().catch(() => null)) as {
-      error?: { code?: number; message?: string; status?: string; errors?: Array<{ reason?: string }> };
+      error?: {
+        code?: number;
+        message?: string;
+        status?: string;
+        errors?: Array<{ reason?: string }>;
+        details?: Array<{ reason?: string }>;
+      };
     } | null;
     const reason = errJson?.error?.errors?.[0]?.reason || '';
+    const detailReason = errJson?.error?.details?.[0]?.reason || '';
 
     // Transient rate limit / backend error retry
     if (
@@ -380,11 +396,20 @@ export async function googleCalendarFetch<T>(params: {
 
     if (res.status === 403) {
       const isQuota = /rateLimitExceeded|userRateLimitExceeded|quotaExceeded/i.test(reason);
+      const isInsufficientScope =
+        /insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(
+          `${reason} ${detailReason}`
+        ) ||
+        /insufficient authentication scopes|insufficient permission/i.test(
+          errJson?.error?.message || ''
+        );
       throw new GoogleCalendarError({
         code: isQuota ? 'google_rate_limited' : 'insufficient_calendar_permissions',
         message: isQuota
           ? 'Google Calendar API rate limit reached. Wait a moment and try again.'
-          : 'Google Calendar permission is insufficient for this action. Re-authorize Calendar access.',
+          : isInsufficientScope
+            ? 'Google Calendar permission is insufficient (for example, missing `calendar.calendarlist.readonly`). Grant updated Calendar access without disconnecting.'
+            : 'Google Calendar permission is insufficient for this action. Re-authorize Calendar access.',
         status: isQuota ? 429 : 403,
         retryable: isQuota,
         actionRequired: isQuota ? undefined : 'grant_calendar',
@@ -562,7 +587,7 @@ async function runSyncCalendarsInternal(
   userId: string,
   options: SyncCalendarsOptions = {}
 ): Promise<SyncCalendarsSummary> {
-  const { accessToken, connection } = await getValidGoogleCalendarAccess(repo, userId, 'read');
+  const { accessToken, connection } = await getValidGoogleCalendarAccess(repo, userId, 'sync');
 
   // 1. Paginate Google calendarList and filter to owned (or primary) calendars
   const discoveredCalendars: Array<z.infer<typeof googleCalendarListItemSchema>> = [];

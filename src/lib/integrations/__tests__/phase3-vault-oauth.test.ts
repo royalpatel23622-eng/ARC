@@ -12,7 +12,9 @@ import {
   buildSafeGoogleStatusDto,
   computePkceS256Challenge,
   createSignedOAuthState,
+  deriveCapabilityFlags,
   GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+  GOOGLE_CALENDAR_LIST_READ_SCOPE,
   GOOGLE_CALENDAR_READ_SCOPE,
   GOOGLE_GMAIL_READ_SCOPE,
   GOOGLE_IDENTITY_SCOPES,
@@ -565,13 +567,54 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
     const addCalendar = buildRequestedScopes(addGmail, 'calendar_read');
     expect(addCalendar).toContain(GOOGLE_GMAIL_READ_SCOPE);
     expect(addCalendar).toContain(GOOGLE_CALENDAR_READ_SCOPE);
+    expect(addCalendar).toContain(GOOGLE_CALENDAR_LIST_READ_SCOPE);
     expect(addCalendar.some((s) => s.endsWith('/calendar.events'))).toBe(false);
     expect(addCalendar.some((s) => s.endsWith('/calendar.events.owned'))).toBe(false);
 
     const addCalendarOwned = buildRequestedScopes(addGmail, 'calendar');
     expect(addCalendarOwned).toContain(GOOGLE_GMAIL_READ_SCOPE);
     expect(addCalendarOwned).toContain(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
+    expect(addCalendarOwned).toContain(GOOGLE_CALENDAR_LIST_READ_SCOPE);
     expect(addCalendarOwned.some((s) => s.endsWith('/calendar'))).toBe(false);
+
+    // Incremental upgrade from legacy event-only scopes adds calendarlist.readonly while preserving Gmail & Calendar event scopes
+    const upgradeLegacyCalendar = buildRequestedScopes(
+      [...GOOGLE_IDENTITY_SCOPES, GOOGLE_GMAIL_READ_SCOPE, GOOGLE_CALENDAR_READ_SCOPE, GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE],
+      'calendar'
+    );
+    expect(upgradeLegacyCalendar).toContain(GOOGLE_GMAIL_READ_SCOPE);
+    expect(upgradeLegacyCalendar).toContain(GOOGLE_CALENDAR_READ_SCOPE);
+    expect(upgradeLegacyCalendar).toContain(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
+    expect(upgradeLegacyCalendar).toContain(GOOGLE_CALENDAR_LIST_READ_SCOPE);
+
+    // Adding Gmail later MUST preserve calendarlist.readonly & event scopes
+    const addGmailAfterCalendar = buildRequestedScopes(
+      [...GOOGLE_IDENTITY_SCOPES, GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE, GOOGLE_CALENDAR_LIST_READ_SCOPE],
+      'gmail'
+    );
+    expect(addGmailAfterCalendar).toContain(GOOGLE_GMAIL_READ_SCOPE);
+    expect(addGmailAfterCalendar).toContain(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
+    expect(addGmailAfterCalendar).toContain(GOOGLE_CALENDAR_LIST_READ_SCOPE);
+
+    // Capability flags accurately detect missing vs granted calendarList read permission
+    const missingListCaps = deriveCapabilityFlags([
+      ...GOOGLE_IDENTITY_SCOPES,
+      GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+    ]);
+    expect(missingListCaps.calendarEnabled).toBe(true);
+    expect(missingListCaps.calendarWriteEnabled).toBe(true);
+    expect(missingListCaps.calendarListEnabled).toBe(false);
+    expect(missingListCaps.calendarSyncEnabled).toBe(false);
+
+    const fullCalCaps = deriveCapabilityFlags([
+      ...GOOGLE_IDENTITY_SCOPES,
+      GOOGLE_CALENDAR_READ_SCOPE,
+      GOOGLE_CALENDAR_LIST_READ_SCOPE,
+    ]);
+    expect(fullCalCaps.calendarEnabled).toBe(true);
+    expect(fullCalCaps.calendarListEnabled).toBe(true);
+    expect(fullCalCaps.calendarSyncEnabled).toBe(true);
+    expect(fullCalCaps.calendarWriteEnabled).toBe(false);
 
     const existing: IntegrationConnection = {
       id: 'conn-1',
@@ -658,7 +701,38 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
     expect(serialized).not.toContain('refresh_token');
     expect(dto.connection.gmailSyncImplemented).toBe(false);
     expect(dto.connection.calendarSyncImplemented).toBe(true);
+    expect(dto.connection.calendarListPermissionGranted).toBe(false);
+    expect(dto.connection.calendarSyncPermissionGranted).toBe(false);
     expect(dto.connection.calendarWritePermissionGranted).toBe(false);
+
+    const grantedDto = buildSafeGoogleStatusDto(runtime, {
+      id: 'conn-2',
+      user_id: 'u-1',
+      provider: 'google',
+      google_sub: 'sensitive-sub-identifier',
+      account_email: 'owner@gmail.com',
+      status: 'connected',
+      granted_scopes: [
+        'openid',
+        'email',
+        'profile',
+        GOOGLE_GMAIL_READ_SCOPE,
+        GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+        GOOGLE_CALENDAR_LIST_READ_SCOPE,
+      ],
+      gmail_enabled: true,
+      calendar_enabled: true,
+      token_status: 'valid',
+      last_error_code: null,
+      last_checked_at: '2026-12-12T08:00:00Z',
+      created_at: '2026-12-12T08:00:00Z',
+      updated_at: '2026-12-12T08:00:00Z',
+    });
+    expect(grantedDto.connection.gmailPermissionGranted).toBe(true);
+    expect(grantedDto.connection.calendarListPermissionGranted).toBe(true);
+    expect(grantedDto.connection.calendarReadPermissionGranted).toBe(true);
+    expect(grantedDto.connection.calendarSyncPermissionGranted).toBe(true);
+    expect(grantedDto.connection.calendarWritePermissionGranted).toBe(true);
   });
 
   it('rejects open-redirect bypass vectors in returnTo while preserving approved internal paths', () => {

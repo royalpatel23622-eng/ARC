@@ -59,7 +59,12 @@ import {
   PATCH as calEventPatch,
 } from '@/app/api/integrations/google/calendar/events/[id]/route';
 import { POST as calSyncPost } from '@/app/api/integrations/google/calendar/sync/route';
-import { GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE, GOOGLE_IDENTITY_SCOPES } from '@/lib/integrations/google-oauth';
+import {
+  GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+  GOOGLE_CALENDAR_LIST_READ_SCOPE,
+  GOOGLE_IDENTITY_SCOPES,
+} from '@/lib/integrations/google-oauth';
+import { GoogleCalendarError } from '@/lib/integrations/google-calendar';
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -406,5 +411,73 @@ describe('Phase 3.2 — Calendar API Auth, Approval Gates & Private Deterministi
     expect(confirmRes.status).toBe(200);
     expect(mocks.createGoogleCalendarEvent).toHaveBeenCalledTimes(1);
     expect(mocks.getAiProviderComplete).not.toHaveBeenCalled();
+  });
+
+  it('reports calendarListGranted accurately in GET /events and propagates 403 insufficient scope errors from POST /sync', async () => {
+    // Seeded connection above has calendar.events.owned WITHOUT calendar.calendarlist.readonly
+    const missingListRes = await calEventsGet(
+      new Request('http://localhost/api/integrations/google/calendar/events')
+    );
+    expect(missingListRes.status).toBe(200);
+    const missingListJson = (await missingListRes.json()) as {
+      readGranted: boolean;
+      calendarListGranted: boolean;
+      syncGranted: boolean;
+      writeGranted: boolean;
+    };
+    expect(missingListJson.readGranted).toBe(true);
+    expect(missingListJson.writeGranted).toBe(true);
+    expect(missingListJson.calendarListGranted).toBe(false);
+    expect(missingListJson.syncGranted).toBe(false);
+
+    // Simulate missing list scope / Google 403 insufficient scope returned by syncGoogleCalendarsAndEvents
+    mocks.syncGoogleCalendarsAndEvents.mockRejectedValueOnce(
+      new GoogleCalendarError({
+        code: 'calendar_list_scope_missing',
+        message: 'Google Calendar list permission (`calendar.calendarlist.readonly`) is missing.',
+        status: 403,
+        actionRequired: 'grant_calendar',
+      })
+    );
+    const syncErrRes = await calSyncPost(
+      new Request('http://localhost/api/integrations/google/calendar/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullResync: false }),
+      })
+    );
+    expect(syncErrRes.status).toBe(403);
+    const syncErrJson = (await syncErrRes.json()) as {
+      code: string;
+      actionRequired: string;
+      error: string;
+    };
+    expect(syncErrJson.code).toBe('calendar_list_scope_missing');
+    expect(syncErrJson.actionRequired).toBe('grant_calendar');
+    expect(syncErrJson.error).toContain('calendar.calendarlist.readonly');
+
+    // Once incremental OAuth adds calendar.calendarlist.readonly, GET /events reflects syncGranted: true
+    const conns = await repo.list('integration_connections', 'user-cal-1');
+    await repo.update('integration_connections', 'user-cal-1', conns[0].id, {
+      granted_scopes: [
+        ...GOOGLE_IDENTITY_SCOPES,
+        GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+        GOOGLE_CALENDAR_LIST_READ_SCOPE,
+      ],
+    });
+    const grantedRes = await calEventsGet(
+      new Request('http://localhost/api/integrations/google/calendar/events')
+    );
+    expect(grantedRes.status).toBe(200);
+    const grantedJson = (await grantedRes.json()) as {
+      readGranted: boolean;
+      calendarListGranted: boolean;
+      syncGranted: boolean;
+      writeGranted: boolean;
+    };
+    expect(grantedJson.readGranted).toBe(true);
+    expect(grantedJson.calendarListGranted).toBe(true);
+    expect(grantedJson.syncGranted).toBe(true);
+    expect(grantedJson.writeGranted).toBe(true);
   });
 });
