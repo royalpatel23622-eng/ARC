@@ -6,10 +6,7 @@ import { getRepository } from '@/lib/db';
 import { parseProposedActionFromText } from '@/lib/ai/actions';
 import { retrieveGroundedAiContext } from '@/lib/ai/context';
 import { getAiProvider } from '@/lib/ai/provider';
-import {
-  isCalendarIntent,
-  resolveCalendarCommandOrQuery,
-} from '@/lib/ai/calendar-intelligence';
+import { resolveCalendarCommandOrQuery } from '@/lib/ai/calendar-intelligence';
 import {
   isTaskDeletionIntent,
   resolveTaskDeletionQuery,
@@ -91,38 +88,36 @@ export async function POST(request: Request) {
     sources: [],
   });
 
-  // Deterministic Google Calendar intelligence (privacy boundary: NEVER forwarded to Groq)
-  if (isCalendarIntent(parsed.data.message)) {
-    const calRes = await resolveCalendarCommandOrQuery({
-      repo,
-      userId: auth.user.id,
-      profile,
-      rawText: parsed.data.message,
+  // Server-side Google Calendar intelligence & typed tool executor (private event data never leaks to Groq)
+  const calRes = await resolveCalendarCommandOrQuery({
+    repo,
+    userId: auth.user.id,
+    profile,
+    rawText: parsed.data.message,
+  });
+  if (calRes.handled) {
+    const pendingAction: AiPendingAction | null =
+      calRes.outcome === 'needs_approval'
+        ? (calRes.proposedAction as unknown as AiPendingAction)
+        : null;
+
+    const assistantMsg = await repo.insert('ai_messages', auth.user.id, {
+      conversation_id: conversationId,
+      role: 'assistant',
+      content: calRes.responseText,
+      pending_action: pendingAction,
+      action_status: pendingAction ? 'pending' : null,
+      sources: calRes.sources,
     });
-    if (calRes.handled) {
-      const pendingAction: AiPendingAction | null =
-        calRes.outcome === 'needs_approval'
-          ? (calRes.proposedAction as unknown as AiPendingAction)
-          : null;
 
-      const assistantMsg = await repo.insert('ai_messages', auth.user.id, {
-        conversation_id: conversationId,
-        role: 'assistant',
-        content: calRes.responseText,
-        pending_action: pendingAction,
-        action_status: pendingAction ? 'pending' : null,
-        sources: calRes.sources,
-      });
+    await repo.update('ai_conversations', auth.user.id, conversationId, {});
 
-      await repo.update('ai_conversations', auth.user.id, conversationId, {});
-
-      return NextResponse.json({
-        conversationId,
-        userMessage: userMsg,
-        assistantMessage: assistantMsg,
-        clarificationOptions: calRes.outcome === 'clarify' ? calRes.clarificationOptions : [],
-      });
-    }
+    return NextResponse.json({
+      conversationId,
+      userMessage: userMsg,
+      assistantMessage: assistantMsg,
+      clarificationOptions: calRes.outcome === 'clarify' ? calRes.clarificationOptions : [],
+    });
   }
 
   // Deterministic grounded task-deletion resolution (always requires explicit confirmation)

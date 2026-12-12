@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Download, Shield, Upload } from 'lucide-react';
 import { ConnectedAppsBoard } from '@/components/integrations/ConnectedAppsBoard';
+import { PushNotificationSettings } from '@/components/notifications/PushNotificationSettings';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import {
   Badge,
@@ -36,6 +37,7 @@ export default function SettingsPage() {
     supabaseConfigured: boolean;
     aiConfigured: boolean;
     allowlistedEmailConfigured: boolean;
+    cronSecretConfigured?: boolean;
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -144,6 +146,11 @@ export default function SettingsPage() {
         runtime={runtime}
         hubName="ARC System Core"
         hubSummary="Verified server database, AI inference engine & external OAuth connectors"
+      />
+
+      {/* Web Push & Scheduled Briefing Alerts */}
+      <PushNotificationSettings
+        cronSecretConfigured={runtime.cronSecretConfigured}
       />
 
       <form onSubmit={handleSave} className="space-y-4">

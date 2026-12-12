@@ -1,0 +1,575 @@
+import { findFreeTimeSlots, findSchedulingConflicts } from '@/lib/ai/calendar-intelligence';
+import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
+import type { BriefingStoreAdapter } from '@/lib/briefings/cron-store';
+import {
+  fetchGmailUnreadHighlights,
+  type GmailFetcherFn,
+  type GmailHighlightsResult,
+} from '@/lib/briefings/gmail-highlights';
+import {
+  addDaysToDateOnly,
+  calculateCompletedStudyMinutes,
+  calculateProjectProgress,
+  formatLocalDate,
+  getTodayDateStr,
+  partitionRevisions,
+} from '@/lib/domain/calculations';
+import { partitionStudyTasks, isStudyTask } from '@/lib/domain/study-tasks';
+import {
+  expandCalendarEventsForRange,
+  resolveSafeTimeZone,
+  type ExpandedCalendarOccurrence,
+} from '@/lib/integrations/calendar-time';
+import { deriveCapabilityFlags } from '@/lib/integrations/google-oauth';
+import type {
+  BriefingReport,
+  BriefingReportType,
+  IntegrationConnection,
+  Profile,
+  Project,
+  Task,
+  TaskPriority,
+} from '@/lib/types';
+
+const PRIORITY_WEIGHT: Record<TaskPriority, number> = {
+  urgent: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+const BUSINESS_PATTERN =
+  /\b(leadsense|business|client|prospect|sales|pitch|investor|founder|outreach|revenue|invoice|contract|crm|partnership|marketing|company|startup)\b/i;
+
+function isBusinessTask(task: Task, projectMap: Map<string, Project>): boolean {
+  if (isStudyTask(task)) return false;
+  if (task.project_id) {
+    const project = projectMap.get(task.project_id);
+    if (project) {
+      const cat = (project.category || '').toLowerCase();
+      if (
+        cat === 'business' ||
+        cat === 'startup' ||
+        cat === 'venture' ||
+        cat === 'work' ||
+        BUSINESS_PATTERN.test(project.name)
+      ) {
+        return true;
+      }
+    }
+  }
+  return (
+    BUSINESS_PATTERN.test(task.title) ||
+    BUSINESS_PATTERN.test(task.description || '')
+  );
+}
+
+function formatReadableDateHeading(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map((n) => Number.parseInt(n, 10));
+  if (!y || !m || !d) return dateStr;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return new Intl.DateTimeFormat('en-IN', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(dt);
+}
+
+function formatOccurrenceTimeLabel(o: ExpandedCalendarOccurrence): string {
+  if (o.isAllDay) return 'All day';
+  if (!o.endTimeLabel || o.endTimeLabel === o.timeLabel) {
+    return o.timeLabel || 'Scheduled';
+  }
+  return `${o.timeLabel} – ${o.endTimeLabel}`;
+}
+
+function formatIsoLocalDate(isoStr: string | null | undefined, tz: string): string {
+  if (!isoStr) return '';
+  const ms = Date.parse(isoStr);
+  if (!Number.isFinite(ms)) return '';
+  return formatLocalDate(new Date(ms), tz);
+}
+
+export interface GenerateBriefingParams {
+  store: BriefingStoreAdapter;
+  userId: string;
+  profile: Profile;
+  reportType: BriefingReportType;
+  generatedBy?: 'scheduled' | 'manual' | 'catchup';
+  timeZone?: string;
+  reportDate?: string;
+  gmailFetcher?: GmailFetcherFn;
+}
+
+export async function generateAndSaveBriefingReport(
+  params: GenerateBriefingParams
+): Promise<BriefingReport> {
+  const tz = resolveSafeTimeZone(
+    params.timeZone || params.profile.timezone || 'Asia/Kolkata'
+  );
+  const reportDate = params.reportDate || getTodayDateStr(tz);
+  const tomorrowDate = addDaysToDateOnly(reportDate, 1);
+
+  const [
+    tasks,
+    studySessions,
+    revisions,
+    chapters,
+    subjects,
+    exams,
+    projects,
+    milestones,
+    contacts,
+    interactions,
+    calendars,
+    calendarEvents,
+    connections,
+  ] = await Promise.all([
+    params.store.list('tasks', params.userId),
+    params.store.list('study_sessions', params.userId),
+    params.store.list('revisions', params.userId),
+    params.store.list('chapters', params.userId),
+    params.store.list('subjects', params.userId),
+    params.store.list('exams', params.userId),
+    params.store.list('projects', params.userId),
+    params.store.list('milestones', params.userId),
+    params.store.list('contacts', params.userId),
+    params.store.list('interactions', params.userId),
+    params.store.list('google_calendars', params.userId),
+    params.store.list('google_calendar_events', params.userId),
+    params.store.list('integration_connections', params.userId),
+  ]);
+
+  const googleConnection: IntegrationConnection | null =
+    connections.find((c) => c.provider === 'google') || null;
+  const googleCaps = googleConnection
+    ? deriveCapabilityFlags(googleConnection.granted_scopes || [])
+    : null;
+
+  const gmailHighlights: GmailHighlightsResult = params.gmailFetcher
+    ? googleConnection
+      ? await params.gmailFetcher(params.userId, googleConnection)
+      : {
+          connected: false,
+          statusNote:
+            'Google account not connected. Connect Google in Settings to include inbox highlights.',
+          messages: [],
+        }
+    : await fetchGmailUnreadHighlights(params.userId, googleConnection);
+
+  // Calendar expansion for today and tomorrow
+  const calendarNameMap: Record<string, string> = {};
+  for (const cal of calendars) {
+    calendarNameMap[cal.google_calendar_id] = cal.summary || 'Google Calendar';
+  }
+
+  const expandedTwoDays = expandCalendarEventsForRange(
+    calendarEvents,
+    reportDate,
+    tomorrowDate,
+    tz,
+    calendarNameMap
+  ).filter((o) => o.status !== 'cancelled');
+
+  const todayEvents = expandedTwoDays.filter(
+    (o) => o.startDate <= reportDate && o.endDate >= reportDate
+  );
+  const tomorrowEvents = expandedTwoDays.filter(
+    (o) => o.startDate <= tomorrowDate && o.endDate >= tomorrowDate
+  );
+
+  const conflicts = findSchedulingConflicts(todayEvents).map(
+    (c) =>
+      `${c.a.summary} (${formatOccurrenceTimeLabel(c.a)}) overlaps ${c.b.summary} (${formatOccurrenceTimeLabel(c.b)})`
+  );
+  const freeSlots = findFreeTimeSlots({
+    occurrences: todayEvents,
+    targetDate: reportDate,
+    timeZone: tz,
+    durationMinutes: 45,
+  }).map((s) => s.label);
+
+  const calendarConnected =
+    Boolean(googleConnection && googleConnection.status === 'connected' && googleCaps?.calendarEnabled);
+
+  const calendarHeadline =
+    todayEvents.length > 0
+      ? params.reportType === 'morning'
+        ? `${todayEvents.length} scheduled event${todayEvents.length === 1 ? '' : 's'} today${conflicts.length > 0 ? ` · ${conflicts.length} overlap detected` : ''}.`
+        : `${todayEvents.length} scheduled event${todayEvents.length === 1 ? '' : 's'} appeared on today's calendar (scheduled, attendance not automatically assumed).`
+      : calendarConnected
+        ? 'No scheduled Google Calendar events recorded for today.'
+        : 'Google Calendar is not connected yet — showing ARC data only.';
+
+  // Tasks & priorities
+  const openTasks = tasks.filter((t) => t.status !== 'done');
+  const overdueTasks = openTasks
+    .filter((t) => Boolean(t.due_date && t.due_date < reportDate))
+    .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
+  const pendingDueToday = openTasks
+    .filter((t) => t.due_date === reportDate)
+    .sort((a, b) => PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]);
+  const completedTodayTasks = tasks.filter(
+    (t) =>
+      t.status === 'done' &&
+      formatIsoLocalDate(t.completed_at || t.updated_at, tz) === reportDate
+  );
+
+  const pinnedTopThree = openTasks
+    .filter((t) => t.is_top_three)
+    .sort((a, b) => PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]);
+
+  const remainingForTopThree = [...overdueTasks, ...pendingDueToday, ...openTasks].filter(
+    (t) => !pinnedTopThree.some((p) => p.id === t.id)
+  );
+  const uniqueFallback: Task[] = [];
+  for (const t of remainingForTopThree) {
+    if (!uniqueFallback.some((u) => u.id === t.id)) {
+      uniqueFallback.push(t);
+    }
+  }
+  uniqueFallback.sort((a, b) => {
+    const aOver = a.due_date && a.due_date <= reportDate ? 1 : 0;
+    const bOver = b.due_date && b.due_date <= reportDate ? 1 : 0;
+    if (aOver !== bOver) return bOver - aOver;
+    return PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
+  });
+
+  const topThreeTasks = [...pinnedTopThree, ...uniqueFallback].slice(0, 3);
+
+  // Study summary
+  const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+  const targetMinutes = params.profile.daily_study_goal_minutes || 240;
+  const completedTodayMinutes = calculateCompletedStudyMinutes(studySessions, {
+    fromDate: reportDate,
+    toDate: reportDate,
+    timeZone: tz,
+  });
+  const recordedTodaySessions = studySessions.filter(
+    (s) =>
+      s.status === 'completed' &&
+      formatIsoLocalDate(s.ended_at || s.started_at || s.created_at, tz) === reportDate
+  );
+  const partitionedRevs = partitionRevisions(revisions, reportDate);
+  const dueRevisions = [...partitionedRevs.overdue, ...partitionedRevs.dueToday].map((r) => ({
+    id: r.id,
+    title: r.title,
+    dueDate: r.due_date,
+    overdue: r.due_date < reportDate,
+  }));
+
+  const { pending: pendingStudyTasks } = partitionStudyTasks(tasks);
+  const studyTodosPending = pendingStudyTasks
+    .slice(0, 8)
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      dueDate: t.due_date,
+    }));
+
+  const lowConfidenceChapters = chapters
+    .filter((c) => c.status !== 'completed' && c.confidence <= 2)
+    .slice(0, 6)
+    .map((c) => ({
+      name: `${subjectMap.get(c.subject_id)?.name ? `${subjectMap.get(c.subject_id)!.name}: ` : ''}${c.name}`,
+      confidence: c.confidence,
+    }));
+
+  const activeExams = exams
+    .filter((e) => e.is_active && (!e.exam_date || e.exam_date >= reportDate))
+    .sort((a, b) => (a.exam_date || '9999-99-99').localeCompare(b.exam_date || '9999-99-99'))
+    .slice(0, 4)
+    .map((e) => ({ name: e.name, examDate: e.exam_date }));
+
+  // Business summary
+  const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const businessTasksAll = tasks.filter((t) => isBusinessTask(t, projectMap));
+  const businessOpenTasks = businessTasksAll.filter((t) => t.status !== 'done');
+  const businessCompletedToday = businessTasksAll.filter(
+    (t) =>
+      t.status === 'done' &&
+      formatIsoLocalDate(t.completed_at || t.updated_at, tz) === reportDate
+  );
+
+  const activeProjects = projects
+    .filter((p) => p.status === 'active' || p.status === 'planning')
+    .slice(0, 6)
+    .map((p) => {
+      const prog = calculateProjectProgress(p, milestones, tasks);
+      return {
+        name: p.name,
+        progressPercent: prog.percent,
+        status: p.status,
+      };
+    });
+
+  const dueFollowUps = contacts
+    .filter((c) => Boolean(c.next_follow_up_date && c.next_follow_up_date <= reportDate))
+    .sort((a, b) =>
+      (a.next_follow_up_date || '').localeCompare(b.next_follow_up_date || '')
+    )
+    .slice(0, 8)
+    .map((c) => ({
+      name: c.name,
+      company: c.company || '',
+      nextFollowUpDate: c.next_follow_up_date,
+    }));
+
+  const interactionsRecordedToday = interactions.filter(
+    (i) => i.interaction_date === reportDate
+  ).length;
+
+  // Tomorrow preview (critical for Nightly Review, useful context anytime)
+  const tomorrowTasksDue = openTasks
+    .filter((t) => t.due_date === tomorrowDate)
+    .sort((a, b) => PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority])
+    .slice(0, 6)
+    .map((t) => ({ id: t.id, title: t.title, priority: t.priority }));
+
+  const tomorrowRevisionsDue = revisions
+    .filter((r) => r.status !== 'completed' && r.due_date === tomorrowDate)
+    .slice(0, 6)
+    .map((r) => ({ id: r.id, title: r.title }));
+
+  // Attention areas
+  const attentionAreas: string[] = [];
+  if (overdueTasks.length > 0) {
+    attentionAreas.push(
+      `${overdueTasks.length} overdue task${overdueTasks.length === 1 ? '' : 's'} need rescheduling or completion.`
+    );
+  }
+  if (partitionedRevs.overdue.length > 0) {
+    attentionAreas.push(
+      `${partitionedRevs.overdue.length} overdue JEE/study revision${partitionedRevs.overdue.length === 1 ? '' : 's'} waiting.`
+    );
+  }
+  if (conflicts.length > 0) {
+    attentionAreas.push(`${conflicts.length} calendar scheduling conflict${conflicts.length === 1 ? '' : 's'} detected.`);
+  }
+  if (dueFollowUps.length > 0) {
+    attentionAreas.push(`${dueFollowUps.length} contact follow-up${dueFollowUps.length === 1 ? '' : 's'} due.`);
+  }
+  if (params.reportType === 'nightly' && completedTodayMinutes === 0 && targetMinutes > 0) {
+    attentionAreas.push('No completed study timer sessions were recorded in ARC today.');
+  }
+  if (lowConfidenceChapters.length > 0) {
+    attentionAreas.push(
+      `${lowConfidenceChapters.length} low-confidence syllabus chapter${lowConfidenceChapters.length === 1 ? '' : 's'} flagged for reinforcement.`
+    );
+  }
+
+  // First priority recommendation
+  let recommendedFirstPriority = '';
+  if (params.reportType === 'morning') {
+    if (overdueTasks.length > 0) {
+      recommendedFirstPriority = `Clear overdue task first: "${overdueTasks[0].title}"${overdueTasks[0].due_date ? ` (was due ${overdueTasks[0].due_date})` : ''}.`;
+    } else if (topThreeTasks.length > 0) {
+      recommendedFirstPriority = `Start with your top priority: "${topThreeTasks[0].title}".`;
+    } else if (dueRevisions.length > 0) {
+      recommendedFirstPriority = `Complete due study revision: "${dueRevisions[0].title}".`;
+    } else if (dueFollowUps.length > 0) {
+      recommendedFirstPriority = `Follow up with ${dueFollowUps[0].name}${dueFollowUps[0].company ? ` (${dueFollowUps[0].company})` : ''}.`;
+    } else if (todayEvents.length > 0) {
+      recommendedFirstPriority = `Prepare for today's first calendar event: "${todayEvents[0].summary}" (${formatOccurrenceTimeLabel(todayEvents[0])}).`;
+    } else {
+      recommendedFirstPriority =
+        'No urgent backlog recorded today — begin with a focused study or LeadSense work block and log your top priority.';
+    }
+  } else {
+    if (overdueTasks.length > 0) {
+      recommendedFirstPriority = `Tomorrow's first priority: resolve overdue task "${overdueTasks[0].title}" before adding new work.`;
+    } else if (tomorrowTasksDue.length > 0) {
+      recommendedFirstPriority = `Start tomorrow (${tomorrowDate}) with "${tomorrowTasksDue[0].title}".`;
+    } else if (tomorrowRevisionsDue.length > 0) {
+      recommendedFirstPriority = `Open tomorrow with revision "${tomorrowRevisionsDue[0].title}".`;
+    } else if (tomorrowEvents.length > 0) {
+      recommendedFirstPriority = `Prep ahead for tomorrow's first calendar commitment: "${tomorrowEvents[0].summary}" (${formatOccurrenceTimeLabel(tomorrowEvents[0])}).`;
+    } else if (openTasks.length > 0) {
+      recommendedFirstPriority = `Pick up open priority "${topThreeTasks[0]?.title || openTasks[0].title}" first tomorrow morning.`;
+    } else {
+      recommendedFirstPriority =
+        'Your queue is clear for tomorrow — review study goals and set your top 3 tasks in the morning.';
+    }
+  }
+
+  const readableDate = formatReadableDateHeading(reportDate);
+  const title =
+    params.reportType === 'morning'
+      ? `Morning Briefing · ${readableDate}`
+      : `Nightly Review · ${readableDate}`;
+
+  const summaryParts: string[] = [];
+  if (params.reportType === 'morning') {
+    summaryParts.push(
+      `Morning command brief for ${readableDate} (${tz}).`,
+      todayEvents.length > 0
+        ? `Calendar shows ${todayEvents.length} event${todayEvents.length === 1 ? '' : 's'} today${conflicts.length > 0 ? ` with ${conflicts.length} conflict` : ''}.`
+        : calendarConnected
+          ? 'No Google Calendar events scheduled today.'
+          : 'Google Calendar is not connected.',
+      `You have ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'} (${overdueTasks.length} overdue, ${pendingDueToday.length} due today).`,
+      `Study target is ${targetMinutes} min; ${dueRevisions.length} revision${dueRevisions.length === 1 ? '' : 's'} due and ${studyTodosPending.length} pending study to-do${studyTodosPending.length === 1 ? '' : 's'}.`,
+      businessOpenTasks.length > 0 || dueFollowUps.length > 0
+        ? `Business desk: ${businessOpenTasks.length} active business task${businessOpenTasks.length === 1 ? '' : 's'} and ${dueFollowUps.length} follow-up${dueFollowUps.length === 1 ? '' : 's'} due.`
+        : 'No urgent business follow-ups due today.',
+      gmailHighlights.connected
+        ? `Gmail: ${gmailHighlights.messages.length} unread inbox message${gmailHighlights.messages.length === 1 ? '' : 's'} checked.`
+        : 'Gmail is not connected yet.',
+      recommendedFirstPriority
+    );
+  } else {
+    summaryParts.push(
+      `Nightly review for ${readableDate} (${tz}).`,
+      `Recorded today: ${completedTodayTasks.length} task${completedTodayTasks.length === 1 ? '' : 's'} marked done, ${recordedTodaySessions.length} study session${recordedTodaySessions.length === 1 ? '' : 's'} totaling ${completedTodayMinutes} min (target ${targetMinutes} min), and ${businessCompletedToday.length} business task${businessCompletedToday.length === 1 ? '' : 's'} closed (${interactionsRecordedToday} network interaction${interactionsRecordedToday === 1 ? '' : 's'} logged).`,
+      `${openTasks.length} task${openTasks.length === 1 ? '' : 's'} remain open (${overdueTasks.length} overdue).`,
+      todayEvents.length > 0
+        ? `${todayEvents.length} calendar event${todayEvents.length === 1 ? '' : 's'} were scheduled today.`
+        : '',
+      `Tomorrow (${tomorrowDate}): ${tomorrowEvents.length} calendar event${tomorrowEvents.length === 1 ? '' : 's'}, ${tomorrowTasksDue.length} task${tomorrowTasksDue.length === 1 ? '' : 's'} due, and ${tomorrowRevisionsDue.length} scheduled revision${tomorrowRevisionsDue.length === 1 ? '' : 's'}.`,
+      recommendedFirstPriority
+    );
+  }
+
+  const summaryText = summaryParts.filter(Boolean).join(' ');
+
+  const speechDraft =
+    params.reportType === 'morning'
+      ? [
+          `Good morning. Here is your ARC briefing for ${readableDate}.`,
+          todayEvents.length > 0
+            ? `You have ${todayEvents.length} calendar event${todayEvents.length === 1 ? '' : 's'} today, starting with ${todayEvents[0].summary} at ${formatOccurrenceTimeLabel(todayEvents[0])}.`
+            : 'No Google Calendar events are on today’s schedule.',
+          conflicts.length > 0 ? `Heads up: ${conflicts[0]}.` : '',
+          topThreeTasks.length > 0
+            ? `Your top priorities are ${topThreeTasks.map((t) => t.title).join(', ')}.`
+            : 'You have no open priority tasks yet.',
+          overdueTasks.length > 0
+            ? `${overdueTasks.length} task${overdueTasks.length === 1 ? ' is' : 's are'} overdue.`
+            : '',
+          dueRevisions.length > 0 || studyTodosPending.length > 0
+            ? `In Study, you have ${dueRevisions.length} due revision${dueRevisions.length === 1 ? '' : 's'} and ${studyTodosPending.length} pending study to-do${studyTodosPending.length === 1 ? '' : 's'}.`
+            : `Your study goal today is ${targetMinutes} minutes.`,
+          businessOpenTasks.length > 0 || dueFollowUps.length > 0
+            ? `For Business and LeadSense, there are ${businessOpenTasks.length} open task${businessOpenTasks.length === 1 ? '' : 's'} and ${dueFollowUps.length} follow-up${dueFollowUps.length === 1 ? '' : 's'} due.`
+            : '',
+          gmailHighlights.connected && gmailHighlights.messages.length > 0
+            ? `In Gmail, you have ${gmailHighlights.messages.length} unread message${gmailHighlights.messages.length === 1 ? '' : 's'}, including ${gmailHighlights.messages[0].subject}.`
+            : '',
+          recommendedFirstPriority,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : [
+          `Good evening. Here is your ARC nightly review for ${readableDate}.`,
+          `Today ARC recorded ${completedTodayTasks.length} completed task${completedTodayTasks.length === 1 ? '' : 's'} and ${completedTodayMinutes} minutes of focused study across ${recordedTodaySessions.length} session${recordedTodaySessions.length === 1 ? '' : 's'}.`,
+          openTasks.length > 0
+            ? `${openTasks.length} task${openTasks.length === 1 ? ' remains' : 's remain'} open${overdueTasks.length > 0 ? `, including ${overdueTasks.length} overdue` : ''}.`
+            : 'All tracked tasks are complete.',
+          `Looking ahead to tomorrow: ${tomorrowEvents.length} calendar event${tomorrowEvents.length === 1 ? '' : 's'}, ${tomorrowTasksDue.length} task${tomorrowTasksDue.length === 1 ? '' : 's'} due, and ${tomorrowRevisionsDue.length} scheduled study revision${tomorrowRevisionsDue.length === 1 ? '' : 's'}.`,
+          recommendedFirstPriority,
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+  const speechText = cleanTextForSpeech(speechDraft, { maxLength: 2400 });
+
+  const sections: BriefingReport['sections'] = {
+    calendarSummary: {
+      headline: calendarHeadline,
+      events: todayEvents.slice(0, 12).map((o) => ({
+        summary: o.summary,
+        timeLabel: formatOccurrenceTimeLabel(o),
+        calendarName: o.calendarName || 'Google Calendar',
+        location: o.location || undefined,
+        isAllDay: o.isAllDay,
+      })),
+      conflicts,
+      freeSlots: freeSlots.slice(0, 6),
+    },
+    prioritiesAndTasks: {
+      topThree: topThreeTasks.map((t) => ({
+        id: t.id,
+        title: t.title,
+        priority: t.priority,
+        dueDate: t.due_date,
+      })),
+      pendingDueToday: pendingDueToday.slice(0, 10).map((t) => ({
+        id: t.id,
+        title: t.title,
+        dueDate: t.due_date,
+        priority: t.priority,
+      })),
+      overdue: overdueTasks.slice(0, 10).map((t) => ({
+        id: t.id,
+        title: t.title,
+        dueDate: t.due_date,
+        priority: t.priority,
+      })),
+      completedToday: completedTodayTasks.slice(0, 10).map((t) => ({
+        id: t.id,
+        title: t.title,
+      })),
+      totalOpenCount: openTasks.length,
+    },
+    studySummary: {
+      targetMinutes,
+      completedTodayMinutes,
+      sessionsRecordedCount: recordedTodaySessions.length,
+      sessionHighlights: recordedTodaySessions.slice(0, 6).map((s) => ({
+        title: s.subject_id
+          ? subjectMap.get(s.subject_id)?.name || 'Study Session'
+          : s.mode === 'pomodoro'
+            ? 'Pomodoro Focus'
+            : 'Focus Session',
+        durationMinutes: s.actual_minutes || s.planned_minutes,
+        status: s.status,
+      })),
+      dueRevisions: dueRevisions.slice(0, 8),
+      studyTodosPending,
+      lowConfidenceChapters,
+      activeExams,
+    },
+    businessSummary: {
+      businessTasks: businessOpenTasks.slice(0, 8).map((t) => ({
+        id: t.id,
+        title: t.title,
+        status: t.status,
+        dueDate: t.due_date,
+      })),
+      activeProjects,
+      dueFollowUps,
+      interactionsRecordedToday,
+    },
+    gmailHighlights,
+    tomorrowPreview: {
+      date: tomorrowDate,
+      events: tomorrowEvents.slice(0, 10).map((o) => ({
+        summary: o.summary,
+        timeLabel: formatOccurrenceTimeLabel(o),
+        calendarName: o.calendarName || 'Google Calendar',
+      })),
+      tasksDue: tomorrowTasksDue,
+      revisionsDue: tomorrowRevisionsDue,
+    },
+    attentionAreas,
+  };
+
+  return params.store.upsertBriefingReport(params.userId, params.reportType, reportDate, {
+    timezone: tz,
+    title,
+    summary_text: summaryText,
+    recommended_first_priority: recommendedFirstPriority,
+    sections,
+    speech_text: speechText,
+    source_metadata: {
+      generatedAt: new Date().toISOString(),
+      calendarConnected,
+      gmailConnected: gmailHighlights.connected,
+      taskCountEvaluated: tasks.length,
+      calendarEventsTodayCount: todayEvents.length,
+      completedTodayEvidenceCount: completedTodayTasks.length,
+    },
+    generated_by: params.generatedBy || 'manual',
+  });
+}

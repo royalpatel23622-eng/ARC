@@ -19,6 +19,20 @@ export interface RuntimeStatus {
   googleOAuthPartial: boolean;
   googleOAuthError: string | null;
   integrationVaultReady: boolean;
+  webPushConfigured: boolean;
+  webPushPartial: boolean;
+  webPushError: string | null;
+  webPushPublicKey: string;
+  cronSecretConfigured: boolean;
+}
+
+export interface WebPushConfig {
+  configured: boolean;
+  partial: boolean;
+  error: string | null;
+  publicKey: string;
+  privateKey: string;
+  subject: string;
 }
 
 export interface GoogleOAuthConfig {
@@ -218,11 +232,80 @@ export function isIntegrationVaultConfigured(): boolean {
   return true;
 }
 
+export function getWebPushConfig(): WebPushConfig {
+  const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || '';
+  const privateKey = process.env.VAPID_PRIVATE_KEY?.trim() || '';
+  const subject =
+    process.env.VAPID_SUBJECT?.trim() ||
+    (process.env.ARC_ALLOWED_EMAIL?.trim()
+      ? `mailto:${process.env.ARC_ALLOWED_EMAIL.trim()}`
+      : '');
+
+  const hasAny = Boolean(publicKey || privateKey);
+  if (!hasAny) {
+    return {
+      configured: false,
+      partial: false,
+      error: null,
+      publicKey: '',
+      privateKey: '',
+      subject: '',
+    };
+  }
+
+  if (!publicKey || !privateKey || !subject) {
+    const missing: string[] = [];
+    if (!publicKey) missing.push('NEXT_PUBLIC_VAPID_PUBLIC_KEY');
+    if (!privateKey) missing.push('VAPID_PRIVATE_KEY');
+    if (!subject) missing.push('VAPID_SUBJECT (or ARC_ALLOWED_EMAIL)');
+    return {
+      configured: false,
+      partial: true,
+      error: `Web Push VAPID configuration incomplete. Missing: ${missing.join(', ')}.`,
+      publicKey,
+      privateKey,
+      subject,
+    };
+  }
+
+  const validSubject =
+    subject.startsWith('mailto:') ||
+    subject.startsWith('https://');
+  if (!validSubject) {
+    return {
+      configured: false,
+      partial: true,
+      error: 'VAPID_SUBJECT must start with mailto: or https://.',
+      publicKey,
+      privateKey,
+      subject,
+    };
+  }
+
+  return {
+    configured: true,
+    partial: false,
+    error: null,
+    publicKey,
+    privateKey,
+    subject,
+  };
+}
+
+export function getCronSecret(): string {
+  return process.env.ARC_CRON_SECRET?.trim() || '';
+}
+
+export function isCronSecretConfigured(): boolean {
+  return getCronSecret().length >= 24;
+}
+
 export function getRuntimeStatus(): RuntimeStatus {
   const sb = getSupabasePublicConfig();
   const aiConfigured = isAiConfigured();
   const aiConfig = getAiEndpointConfig();
   const google = getGoogleOAuthConfig();
+  const webPush = getWebPushConfig();
   return {
     supabaseConfigured: sb.configured,
     supabasePartial: sb.partial,
@@ -236,5 +319,10 @@ export function getRuntimeStatus(): RuntimeStatus {
     googleOAuthPartial: google.partial,
     googleOAuthError: google.error,
     integrationVaultReady: isIntegrationVaultConfigured(),
+    webPushConfigured: webPush.configured,
+    webPushPartial: webPush.partial,
+    webPushError: webPush.error,
+    webPushPublicKey: webPush.configured ? webPush.publicKey : '',
+    cronSecretConfigured: isCronSecretConfigured(),
   };
 }

@@ -18,6 +18,7 @@ interface CalendarEventsApiResponse {
   readGranted?: boolean;
   calendarListGranted?: boolean;
   syncGranted?: boolean;
+  fullEventsGranted?: boolean;
   writeGranted?: boolean;
   timeZone?: string;
   calendars?: GoogleCalendarRecord[];
@@ -26,11 +27,30 @@ interface CalendarEventsApiResponse {
   error?: string;
 }
 
+const CALENDAR_COLOR_PALETTE = [
+  '#3B82F6',
+  '#3F9E6E',
+  '#FF6D1F',
+  '#D99B26',
+  '#0EA5E9',
+  '#14B8A6',
+] as const;
+
+export function getCalendarColorHex(
+  cal: GoogleCalendarRecord | undefined,
+  fallbackIndex = 0
+): string {
+  const bg = (cal?.background_color || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(bg)) return bg;
+  return CALENDAR_COLOR_PALETTE[fallbackIndex % CALENDAR_COLOR_PALETTE.length];
+}
+
 export function useGoogleCalendarData() {
   const { showToast } = useToast();
   const [connected, setConnected] = useState(false);
   const [readGranted, setReadGranted] = useState(false);
   const [syncGranted, setSyncGranted] = useState(false);
+  const [fullEventsGranted, setFullEventsGranted] = useState(false);
   const [writeGranted, setWriteGranted] = useState(false);
   const [timeZone, setTimeZone] = useState('Asia/Kolkata');
   const [calendars, setCalendars] = useState<GoogleCalendarRecord[]>([]);
@@ -49,36 +69,53 @@ export function useGoogleCalendarData() {
   const [deleteGoogleTarget, setDeleteGoogleTarget] =
     useState<GoogleCalendarUiEvent | null>(null);
 
-  const loadGoogleCalendar = useCallback(async () => {
-    setCalLoading(true);
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setOffline(true);
-    } else {
-      setOffline(false);
-    }
+  const [rangeOverride, setRangeOverride] = useState<{ from: string; to: string } | null>(null);
 
-    try {
-      const res = await fetch('/api/integrations/google/calendar/events');
-      const json = (await res.json().catch(() => ({}))) as CalendarEventsApiResponse;
-      if (!res.ok) {
-        setCalError(json.error || 'Could not load Google Calendar events.');
-        return;
+  const loadGoogleCalendar = useCallback(
+    async (customRange?: { from: string; to: string }) => {
+      setCalLoading(true);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setOffline(true);
+      } else {
+        setOffline(false);
       }
-      setConnected(Boolean(json.connected));
-      setReadGranted(Boolean(json.readGranted));
-      setSyncGranted(Boolean(json.syncGranted ?? (json.readGranted && json.calendarListGranted !== false)));
-      setWriteGranted(Boolean(json.writeGranted));
-      if (json.timeZone) setTimeZone(json.timeZone);
-      setCalendars(json.calendars || []);
-      setGoogleEvents(json.events || []);
-      setLastSyncedAt(json.lastSyncedAt ?? null);
-      setCalError(null);
-    } catch {
-      setOffline(true);
-      setCalError('Network offline — showing cached schedule events.');
-    } finally {
-      setCalLoading(false);
-    }
+
+      const activeRange = customRange ?? rangeOverride;
+      const qs = activeRange
+        ? `?from=${encodeURIComponent(activeRange.from)}&to=${encodeURIComponent(activeRange.to)}`
+        : '';
+
+      try {
+        const res = await fetch(`/api/integrations/google/calendar/events${qs}`);
+        const json = (await res.json().catch(() => ({}))) as CalendarEventsApiResponse;
+        if (!res.ok) {
+          setCalError(json.error || 'Could not load Google Calendar events.');
+          return;
+        }
+        setConnected(Boolean(json.connected));
+        setReadGranted(Boolean(json.readGranted));
+        setSyncGranted(
+          Boolean(json.syncGranted ?? (json.readGranted && json.calendarListGranted !== false))
+        );
+        setFullEventsGranted(Boolean(json.fullEventsGranted));
+        setWriteGranted(Boolean(json.writeGranted));
+        if (json.timeZone) setTimeZone(json.timeZone);
+        setCalendars(json.calendars || []);
+        setGoogleEvents(json.events || []);
+        setLastSyncedAt(json.lastSyncedAt ?? null);
+        setCalError(null);
+      } catch {
+        setOffline(true);
+        setCalError('Network offline — showing cached schedule events.');
+      } finally {
+        setCalLoading(false);
+      }
+    },
+    [rangeOverride]
+  );
+
+  const setDateRangeAndLoad = useCallback((from: string, to: string) => {
+    setRangeOverride({ from, to });
   }, []);
 
   useEffect(() => {
@@ -125,6 +162,7 @@ export function useGoogleCalendarData() {
         return;
       }
       await loadGoogleCalendar();
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
       showToast({
         title: json.skipped ? 'Sync in progress' : 'Google Calendar synced',
         description: json.skipped
@@ -248,18 +286,35 @@ export function useGoogleCalendarData() {
     ]
   );
 
+  const calendarColorsById = useMemo(() => {
+    const map: Record<string, string> = {};
+    calendars.forEach((cal, idx) => {
+      map[cal.google_calendar_id] = getCalendarColorHex(cal, idx);
+    });
+    return map;
+  }, [calendars]);
+
   return {
     connected,
     readGranted,
     syncGranted,
+    fullEventsGranted,
     writeGranted,
     timeZone,
     calendars,
+    calendarColorsById,
     googleEvents,
     googleFloatingItems,
     calLoading,
+    syncing,
+    offline,
+    calError,
+    lastSyncedAt,
     syncState,
+    setDateRangeAndLoad,
     loadGoogleCalendar,
+    syncGoogleCalendar,
+    openCreateGoogleModal,
     selectedGoogleEvent,
     setSelectedGoogleEvent,
     googleDraft,

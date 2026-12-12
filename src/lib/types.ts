@@ -743,3 +743,143 @@ export interface GoogleCalendarAuditLog {
   event_count: number;
   created_at: string;
 }
+
+export interface PushSubscriptionRecord {
+  id: string;
+  user_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  device_label: string;
+  user_agent: string;
+  is_active: boolean;
+  failure_count: number;
+  last_error_code: string | null;
+  last_sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationCategoryPreferences {
+  briefings: boolean;
+  calendar: boolean;
+  study: boolean;
+  tasks: boolean;
+  business: boolean;
+  gmail: boolean;
+}
+
+export interface NotificationPreference {
+  id: string;
+  user_id: string;
+  push_enabled: boolean;
+  morning_briefing_enabled: boolean;
+  morning_time: string;
+  nightly_review_enabled: boolean;
+  nightly_time: string;
+  timezone: string;
+  quiet_hours_enabled: boolean;
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+  categories: NotificationCategoryPreferences;
+  created_at: string;
+  updated_at: string;
+}
+
+export type BriefingReportType = 'morning' | 'nightly';
+
+export interface BriefingReport {
+  id: string;
+  user_id: string;
+  report_type: BriefingReportType;
+  report_date: string;
+  timezone: string;
+  title: string;
+  summary_text: string;
+  recommended_first_priority: string;
+  sections: {
+    calendarSummary: {
+      headline: string;
+      events: Array<{
+        summary: string;
+        timeLabel: string;
+        calendarName: string;
+        location?: string;
+        isAllDay?: boolean;
+      }>;
+      conflicts: string[];
+      freeSlots: string[];
+    };
+    prioritiesAndTasks: {
+      topThree: Array<{ id: string; title: string; priority: string; dueDate: string | null }>;
+      pendingDueToday: Array<{ id: string; title: string; dueDate: string | null; priority: string }>;
+      overdue: Array<{ id: string; title: string; dueDate: string | null; priority: string }>;
+      completedToday?: Array<{ id: string; title: string }>;
+      totalOpenCount: number;
+    };
+    studySummary: {
+      targetMinutes: number;
+      completedTodayMinutes: number;
+      sessionsRecordedCount: number;
+      sessionHighlights: Array<{ title: string; durationMinutes: number; status: string }>;
+      dueRevisions: Array<{ id: string; title: string; dueDate: string; overdue: boolean }>;
+      studyTodosPending: Array<{ id: string; title: string; dueDate: string | null }>;
+      lowConfidenceChapters: Array<{ name: string; confidence: number }>;
+      activeExams: Array<{ name: string; examDate: string | null }>;
+    };
+    businessSummary: {
+      businessTasks: Array<{ id: string; title: string; status: string; dueDate: string | null }>;
+      activeProjects: Array<{ name: string; progressPercent: number; status: string }>;
+      dueFollowUps: Array<{ name: string; company: string; nextFollowUpDate: string | null }>;
+      interactionsRecordedToday?: number;
+    };
+    gmailHighlights: {
+      connected: boolean;
+      statusNote: string;
+      messages: Array<{ id: string; subject: string; from: string; date: string; snippet: string }>;
+    };
+    tomorrowPreview?: {
+      date: string;
+      events: Array<{ summary: string; timeLabel: string; calendarName: string }>;
+      tasksDue: Array<{ id: string; title: string; priority: string }>;
+      revisionsDue: Array<{ id: string; title: string }>;
+    };
+    attentionAreas: string[];
+  };
+  speech_text: string;
+  source_metadata: Record<string, unknown>;
+  generated_by: 'scheduled' | 'manual' | 'catchup';
+  created_at: string;
+  updated_at: string;
+}
+
+export type NotificationDeliveryStatus =
+  | 'pending'
+  | 'sent'
+  | 'partial_failure'
+  | 'failed'
+  | 'skipped_quiet_hours'
+  | 'skipped_stale'
+  | 'skipped_disabled'
+  | 'skipped_no_devices';
+
+export interface NotificationDelivery {
+  id: string;
+  user_id: string;
+  report_id: string | null;
+  delivery_key: string;
+  channel: 'web_push' | 'in_app';
+  notification_type: 'morning_briefing' | 'nightly_review' | 'test' | 'reminder';
+  title: string;
+  body: string;
+  target_url: string;
+  status: NotificationDeliveryStatus;
+  attempt_count: number;
+  devices_attempted: number;
+  devices_succeeded: number;
+  last_error_code: string | null;
+  scheduled_for: string | null;
+  delivered_at: string | null;
+  created_at: string;
+  updated_at: string;
+}

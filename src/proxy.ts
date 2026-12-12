@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { getAllowedEmail, getSupabasePublicConfig } from '@/lib/config';
 import { LOCAL_SESSION_COOKIE } from '@/lib/auth/session';
+import { sanitizePostLoginRedirect } from '@/lib/auth/redirect';
 
 const PUBLIC_PATHS = [
   '/login',
@@ -16,6 +17,7 @@ function isPublicPath(pathname: string): boolean {
   if (pathname.startsWith('/_next/')) return true;
   if (pathname.startsWith('/api/health')) return true;
   if (pathname.startsWith('/api/auth/')) return true;
+  if (pathname === '/api/cron/briefings') return true;
   return false;
 }
 
@@ -78,6 +80,13 @@ export async function proxy(request: NextRequest) {
       const loginUrl = new URL('/login', request.url);
       if (user && !emailAllowed) {
         loginUrl.searchParams.set('error', 'unauthorized-email');
+      } else {
+        const nextPath = sanitizePostLoginRedirect(
+          `${pathname}${request.nextUrl.search}`
+        );
+        if (nextPath !== '/') {
+          loginUrl.searchParams.set('next', nextPath);
+        }
       }
       return NextResponse.redirect(loginUrl);
     }
@@ -91,7 +100,14 @@ export async function proxy(request: NextRequest) {
     if (pathname.startsWith('/api/')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    return NextResponse.redirect(new URL('/login', request.url));
+    const loginUrl = new URL('/login', request.url);
+    const nextPath = sanitizePostLoginRedirect(
+      `${pathname}${request.nextUrl.search}`
+    );
+    if (nextPath !== '/') {
+      loginUrl.searchParams.set('next', nextPath);
+    }
+    return NextResponse.redirect(loginUrl);
   }
 
   return NextResponse.next();

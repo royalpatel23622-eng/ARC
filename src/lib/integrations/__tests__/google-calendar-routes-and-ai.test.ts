@@ -61,6 +61,7 @@ import {
 import { POST as calSyncPost } from '@/app/api/integrations/google/calendar/sync/route';
 import {
   GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+  GOOGLE_CALENDAR_EVENTS_SCOPE,
   GOOGLE_CALENDAR_LIST_READ_SCOPE,
   GOOGLE_IDENTITY_SCOPES,
 } from '@/lib/integrations/google-oauth';
@@ -479,5 +480,219 @@ describe('Phase 3.2 — Calendar API Auth, Approval Gates & Private Deterministi
     expect(grantedJson.calendarListGranted).toBe(true);
     expect(grantedJson.syncGranted).toBe(true);
     expect(grantedJson.writeGranted).toBe(true);
+  });
+
+  it('handles afternoon availability, next-week summary, attendee search, chemistry revision move, contact email lookup, and privacy-safe Groq tool fallback', async () => {
+    const conns = await repo.list('integration_connections', 'user-cal-1');
+    await repo.update('integration_connections', 'user-cal-1', conns[0].id, {
+      granted_scopes: [
+        ...GOOGLE_IDENTITY_SCOPES,
+        GOOGLE_CALENDAR_EVENTS_SCOPE,
+        GOOGLE_CALENDAR_LIST_READ_SCOPE,
+      ],
+    });
+    const cals = await repo.list('google_calendars', 'user-cal-1');
+    const studyCal = await repo.insert('google_calendars', 'user-cal-1', {
+      connection_id: conns[0].id,
+      google_calendar_id: 'study@group.calendar.google.com',
+      summary: 'JEE Study',
+      description: '',
+      time_zone: 'Asia/Kolkata',
+      access_role: 'owner',
+      background_color: '#3F9E6E',
+      is_primary: false,
+      selected: true,
+      sync_token: 'tok-study',
+      last_synced_at: new Date().toISOString(),
+      sync_status: 'synced',
+      sync_started_at: null,
+      last_error_code: null,
+    });
+    await repo.insert('google_calendar_events', 'user-cal-1', {
+      calendar_record_id: studyCal.id,
+      google_calendar_id: 'study@group.calendar.google.com',
+      google_event_id: 'g-chem-rev',
+      recurring_event_id: null,
+      original_start_at: null,
+      original_start_date: null,
+      ical_uid: '',
+      etag: '"e-chem"',
+      status: 'confirmed',
+      summary: 'Chemistry Revision',
+      description: 'Organic reaction mechanisms',
+      location: 'Desk',
+      html_link: '',
+      is_all_day: false,
+      start_at: '2026-12-13T09:30:00.000Z', // Dec 13 3:00 PM IST (tomorrow afternoon)
+      end_at: '2026-12-13T10:30:00.000Z',
+      start_date: '2026-12-13',
+      end_date: '2026-12-13',
+      event_time_zone: 'Asia/Kolkata',
+      recurrence: [],
+      attendees: [{ email: 'vivek@leadsense.in', displayName: 'Vivek Sharma' }],
+      organizer_email: 'commander@gmail.com',
+      organizer_display_name: 'Commander',
+      source_attribution: 'google_calendar',
+      arc_request_id: null,
+      google_updated_at: null,
+    });
+    await repo.insert('google_calendar_events', 'user-cal-1', {
+      calendar_record_id: studyCal.id,
+      google_calendar_id: 'study@group.calendar.google.com',
+      google_event_id: 'g-next-week-mock',
+      recurring_event_id: null,
+      original_start_at: null,
+      original_start_date: null,
+      ical_uid: '',
+      etag: '"e-nextweek"',
+      status: 'confirmed',
+      summary: 'Allen Full Syllabus Mock Analysis',
+      description: 'Weekly review session',
+      location: 'Study Room',
+      html_link: '',
+      is_all_day: false,
+      start_at: '2026-12-16T05:30:00.000Z', // Wed Dec 16 11:00 AM IST (next week)
+      end_at: '2026-12-16T06:30:00.000Z',
+      start_date: '2026-12-16',
+      end_date: '2026-12-16',
+      event_time_zone: 'Asia/Kolkata',
+      recurrence: [],
+      attendees: [],
+      organizer_email: 'commander@gmail.com',
+      organizer_display_name: 'Commander',
+      source_attribution: 'google_calendar',
+      arc_request_id: null,
+      google_updated_at: null,
+    });
+    await repo.insert('contacts', 'user-cal-1', {
+      name: 'Vivek Sharma',
+      category: 'LeadSense',
+      company: 'LeadSense',
+      designation: 'Founder',
+      email: 'vivek@leadsense.in',
+      phone: '',
+      linkedin_url: '',
+      last_interaction_at: null,
+      next_follow_up_date: null,
+      personal_notes: '',
+      project_id: null,
+    });
+
+    // 1. Afternoon availability ("Am I free tomorrow afternoon?")
+    const availRes = await chatPost(
+      new Request('http://localhost/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Am I free tomorrow afternoon?' }),
+      })
+    );
+    const availJson = (await availRes.json()) as { assistantMessage: { content: string } };
+    expect(availJson.assistantMessage.content).toContain('afternoon');
+    expect(availJson.assistantMessage.content).toContain('Chemistry Revision');
+    expect(availJson.assistantMessage.content).toContain('JEE Study');
+    expect(mocks.getAiProviderComplete).not.toHaveBeenCalled();
+
+    // 2. Search by attendee ("Do I have any events with Vivek?")
+    const searchRes = await chatPost(
+      new Request('http://localhost/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Do I have any events with Vivek?' }),
+      })
+    );
+    const searchJson = (await searchRes.json()) as { assistantMessage: { content: string } };
+    expect(searchJson.assistantMessage.content).toContain('Chemistry Revision');
+    expect(searchJson.assistantMessage.content).toContain('Vivek Sharma');
+
+    // 3. Move Chemistry Revision without saying the word "event" -> needs_approval + updates with etag
+    const moveRes = await chatPost(
+      new Request('http://localhost/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Move my chemistry revision to 7 PM.' }),
+      })
+    );
+    const moveJson = (await moveRes.json()) as {
+      assistantMessage: {
+        pending_action: { type: string; payload: { event_record_id: string; start_time: string } };
+        action_status: string;
+      };
+    };
+    expect(moveJson.assistantMessage.pending_action.type).toBe('update_google_calendar_event');
+    expect(moveJson.assistantMessage.pending_action.payload.start_time).toBe('19:00');
+    expect(moveJson.assistantMessage.action_status).toBe('pending');
+    expect(mocks.updateGoogleCalendarEvent).not.toHaveBeenCalled();
+
+    // 4. Weekly schedule ("Show my schedule for next week.")
+    const nextWeekRes = await chatPost(
+      new Request('http://localhost/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Show my schedule for next week.' }),
+      })
+    );
+    expect(nextWeekRes.status).toBe(200);
+    const nextWeekJson = (await nextWeekRes.json()) as { assistantMessage: { content: string } };
+    expect(nextWeekJson.assistantMessage.content).toContain('JEE Study');
+    expect(mocks.getAiProviderComplete).not.toHaveBeenCalled();
+
+    // 5. Create event with contact CRM email resolution ("Schedule a meeting with Vivek tomorrow at 4 PM for 1 hour.")
+    const createWithContactRes = await chatPost(
+      new Request('http://localhost/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Schedule a meeting with Vivek tomorrow at 4 PM for 1 hour.',
+        }),
+      })
+    );
+    const createJson = (await createWithContactRes.json()) as {
+      assistantMessage: {
+        content: string;
+        pending_action: { payload: { attendees?: string[]; calendar_id: string } };
+      };
+    };
+    expect(createJson.assistantMessage.pending_action.payload.attendees).toEqual([
+      'vivek@leadsense.in',
+    ]);
+    expect(createJson.assistantMessage.pending_action.payload.calendar_id).toBe(
+      cals[0].google_calendar_id
+    );
+    expect(createJson.assistantMessage.content).toContain('vivek@leadsense.in');
+
+    // 6. Cancel meeting tomorrow ("Cancel my meeting tomorrow.")
+    const cancelRes = await chatPost(
+      new Request('http://localhost/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Cancel my meeting tomorrow.' }),
+      })
+    );
+    const cancelJson = (await cancelRes.json()) as {
+      assistantMessage: { pending_action: { type: string; payload: { summary: string } } };
+    };
+    expect(cancelJson.assistantMessage.pending_action.type).toBe('delete_google_calendar_event');
+    expect(cancelJson.assistantMessage.pending_action.payload.summary).toBe('Chemistry Revision');
+    expect(mocks.deleteGoogleCalendarEvent).not.toHaveBeenCalled();
+
+    // 7. Privacy-safe Groq tool planner fallback: prompt uses calendar keyword cleanly; NEVER sends private event descriptions to Groq!
+    mocks.getAiProviderComplete.mockResolvedValueOnce({
+      content: JSON.stringify({
+        tool: 'search_events',
+        query: 'Investor',
+      }),
+    });
+    const fallbackRes = await chatPost(
+      new Request('http://localhost/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Please review calendar items involving the Investor.' }),
+      })
+    );
+    const fallbackJson = (await fallbackRes.json()) as { assistantMessage: { content: string } };
+    expect(fallbackJson.assistantMessage.content).toContain('Investor Check-In');
+    const groqSent = JSON.stringify(mocks.getAiProviderComplete.mock.calls);
+    expect(groqSent).not.toContain('Confidential pitch numbers');
+    expect(groqSent).not.toContain('Organic reaction mechanisms');
   });
 });

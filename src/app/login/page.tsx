@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { sanitizePostLoginRedirect } from '@/lib/auth/redirect';
 import {
   ArrowRight,
   Lock,
@@ -88,7 +89,12 @@ export default function LoginPage() {
         description: 'Entering ARC Mission Control.',
         tone: 'green',
       });
-      router.replace('/');
+      const rawNext =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('next')
+          : null;
+      const nextDestination = sanitizePostLoginRedirect(rawNext);
+      router.replace(nextDestination);
       router.refresh();
     } catch {
       setError('Unable to connect to authentication service.');

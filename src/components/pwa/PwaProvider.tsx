@@ -91,6 +91,20 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
 
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; targetUrl?: unknown } | null;
+      if (data?.type === 'ARC_NAVIGATE' && typeof data.targetUrl === 'string') {
+        const safe = data.targetUrl.trim();
+        if (safe.startsWith('/') && !safe.startsWith('//') && !safe.includes('\\')) {
+          window.location.assign(safe);
+        }
+      }
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+
     const handleOnline = () => {
       setIsOnline(true);
       void syncOfflineQueue();
@@ -111,6 +125,9 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('beforeinstallprompt', handleInstallPrompt);

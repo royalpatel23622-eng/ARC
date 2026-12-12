@@ -7,11 +7,13 @@ import {
   Bell,
   BookOpen,
   Briefcase,
+  CalendarDays,
   CheckSquare,
   CloudOff,
   Command,
   Compass,
   Download,
+  FileText,
   Film,
   Home,
   Library,
@@ -65,11 +67,15 @@ const MOBILE_PRIMARY_NAV: NavItem[] = [
 ];
 
 const TABLET_RAIL_EXTRA: NavItem[] = [
+  { href: '/briefings', label: 'Briefings', shortLabel: 'Briefs', icon: FileText },
+  { href: '/calendar', label: 'Calendar', shortLabel: 'Cal', icon: CalendarDays },
   { href: '/finance', label: 'Finance', shortLabel: 'Capital', icon: Wallet },
   { href: '/vault', label: 'Vault', shortLabel: 'Vault', icon: Library },
 ];
 
 const MORE_MODULES: NavItem[] = [
+  { href: '/briefings', label: 'Executive Briefings', icon: FileText },
+  { href: '/calendar', label: 'Calendar Workspace', icon: CalendarDays },
   { href: '/finance', label: 'Capital Room (Finance)', icon: Wallet },
   { href: '/plan', label: 'Tasks & Planner', icon: CheckSquare },
   { href: '/network', label: 'Network CRM', icon: Users },
@@ -86,12 +92,14 @@ const DESKTOP_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     title: 'Command',
     items: [
       { href: '/', label: 'Mission Control', icon: Home },
+      { href: '/briefings', label: 'Daily Briefings', icon: FileText },
       { href: '/arc', label: 'ARC Intelligence', icon: Command },
     ],
   },
   {
     title: 'Workspaces',
     items: [
+      { href: '/calendar', label: 'Calendar', icon: CalendarDays },
       { href: '/study', label: 'Study · Focus Lab', icon: BookOpen },
       { href: '/business', label: 'Business · Desk', icon: Briefcase },
       { href: '/progress', label: 'Progress · Ledger', icon: TrendingUp },

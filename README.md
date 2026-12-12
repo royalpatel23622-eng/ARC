@@ -51,13 +51,32 @@ Variables in `.env.example`:
 - `GROQ_API_KEY` — Server-side API key for ARC AI Assistant
 - `ARC_AI_BASE_URL` — Defaults to `https://api.groq.com/openai/v1`
 - `ARC_AI_MODEL` — Defaults to `openai/gpt-oss-120b`
+- `NEXT_PUBLIC_VAPID_PUBLIC_KEY` — Public VAPID key for Web Push browser subscriptions
+- `VAPID_PRIVATE_KEY` — Server-only private VAPID key (never expose to client)
+- `VAPID_SUBJECT` — `mailto:you@example.com` or `https://your-domain` VAPID contact URI
+- `ARC_CRON_SECRET` — Server-only secret (minimum 24 characters) authenticating `/api/cron/briefings`
 
 ## Supabase Database Setup
 
 1. Create a new Supabase project.
 2. Disable public sign-ups in **Authentication → Providers → Email** (turn off "Allow new users to sign up") and create your single private user in **Authentication → Users**.
-3. Run the SQL migrations in `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_quotes_categories.sql`, and `supabase/migrations/0003_authenticated_grants.sql` in the Supabase SQL Editor (or via Supabase CLI `supabase db push`).
+3. Run the SQL migrations in `supabase/migrations/` in order (`0001_initial_schema.sql` through `0007_push_rate_limits.sql`) in the Supabase SQL Editor (or via Supabase CLI `supabase db push`).
 4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`), and `ARC_ALLOWED_EMAIL` in `.env.local`.
+
+## Phase 3.3 — Web Push & Scheduled Daily Briefings Setup
+
+1. Generate VAPID keys once locally and add them to `.env.local` and Vercel Environment Variables:
+   ```bash
+   npx web-push generate-vapid-keys
+   ```
+   Set `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT=mailto:your-email@example.com`.
+2. Generate `ARC_CRON_SECRET`:
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+3. Run `supabase/migrations/0006_push_and_briefings.sql` and `supabase/migrations/0007_push_rate_limits.sql` in the Supabase SQL Editor.
+4. For server-side scheduled Morning (07:00 IST) & Nightly (21:00 IST) push triggers, review and run `supabase/cron_setup.sql` in the Supabase SQL Editor (`pg_cron` + `pg_net` + Supabase Vault calling `/api/cron/briefings`), replacing the placeholder Vercel URL and `ARC_CRON_SECRET`.
+5. Open **Settings → Web Push & Daily Briefing Alerts** in ARC (desktop or installed Android Galaxy S24 PWA) and click **Enable Push on This Device**, then click **Send Test Notification**.
 
 ## Running Locally
 

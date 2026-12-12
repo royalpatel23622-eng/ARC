@@ -105,6 +105,7 @@ export const createGoogleCalendarEventPayloadSchema = z.object({
     .optional(),
   duration_minutes: z.number().int().min(5).max(1440).optional().default(60),
   time_zone: z.string().trim().min(1).max(80).optional().default('Asia/Kolkata'),
+  attendees: z.array(z.string().trim().email()).max(30).optional(),
   request_id: z.string().trim().min(8).max(120),
 });
 
@@ -126,6 +127,7 @@ export const updateGoogleCalendarEventPayloadSchema = z.object({
     .regex(/^([01]\d|2[0-3]):([0-5]\d)$/)
     .optional(),
   duration_minutes: z.number().int().min(5).max(1440).optional(),
+  attendees: z.array(z.string().trim().email()).max(30).optional(),
   time_zone: z.string().trim().min(1).max(80).optional(),
 });
 

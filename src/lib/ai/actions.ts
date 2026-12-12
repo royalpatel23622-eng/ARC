@@ -557,6 +557,7 @@ export async function executeConfirmedAiAction(
         endTime: p.end_time,
         durationMinutes: p.duration_minutes,
         timeZone: options.timeZone || p.time_zone,
+        attendees: p.attendees,
         requestId: p.request_id,
         sourceAttribution: options.sourceKind === 'command' ? 'arc_command' : 'arc_chat',
       },
@@ -590,6 +591,7 @@ export async function executeConfirmedAiAction(
         endTime: p.end_time,
         durationMinutes: p.duration_minutes,
         timeZone: options.timeZone || p.time_zone,
+        attendees: p.attendees,
         expectedEtag: p.expected_etag,
       },
       options.timeZone || p.time_zone

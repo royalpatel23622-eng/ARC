@@ -15,6 +15,8 @@ export const GOOGLE_CALENDAR_READ_SCOPE =
   'https://www.googleapis.com/auth/calendar.events.owned.readonly';
 export const GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE =
   'https://www.googleapis.com/auth/calendar.events.owned';
+export const GOOGLE_CALENDAR_EVENTS_SCOPE =
+  'https://www.googleapis.com/auth/calendar.events';
 
 const PRESERVED_KNOWN_GOOGLE_SCOPES = new Set<string>([
   ...GOOGLE_IDENTITY_SCOPES,
@@ -24,7 +26,7 @@ const PRESERVED_KNOWN_GOOGLE_SCOPES = new Set<string>([
   GOOGLE_CALENDAR_READ_SCOPE,
   'https://www.googleapis.com/auth/calendar.events.readonly',
   GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
-  'https://www.googleapis.com/auth/calendar.events',
+  GOOGLE_CALENDAR_EVENTS_SCOPE,
   'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/calendar',
 ]);
@@ -74,7 +76,7 @@ export function buildRequestedScopes(
     scopeSet.add(GOOGLE_CALENDAR_READ_SCOPE);
     scopeSet.add(GOOGLE_CALENDAR_LIST_READ_SCOPE);
   } else if (bundle === 'calendar') {
-    scopeSet.add(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
+    scopeSet.add(GOOGLE_CALENDAR_EVENTS_SCOPE);
     scopeSet.add(GOOGLE_CALENDAR_LIST_READ_SCOPE);
   }
   return Array.from(scopeSet);
@@ -85,13 +87,15 @@ export function deriveCapabilityFlags(scopes: string[]): {
   calendarEnabled: boolean;
   calendarListEnabled: boolean;
   calendarSyncEnabled: boolean;
+  calendarFullEventsEnabled: boolean;
   calendarWriteEnabled: boolean;
 } {
   const set = new Set(scopes);
-  const calendarWriteEnabled =
-    set.has(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE) ||
-    set.has('https://www.googleapis.com/auth/calendar.events') ||
+  const calendarFullEventsEnabled =
+    set.has(GOOGLE_CALENDAR_EVENTS_SCOPE) ||
     set.has('https://www.googleapis.com/auth/calendar');
+  const calendarWriteEnabled =
+    calendarFullEventsEnabled || set.has(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
   const calendarEnabled =
     set.has(GOOGLE_CALENDAR_READ_SCOPE) ||
     set.has('https://www.googleapis.com/auth/calendar.events.readonly') ||
@@ -107,6 +111,7 @@ export function deriveCapabilityFlags(scopes: string[]): {
     calendarEnabled,
     calendarListEnabled,
     calendarSyncEnabled: calendarEnabled && calendarListEnabled,
+    calendarFullEventsEnabled,
     calendarWriteEnabled,
   };
 }
@@ -133,6 +138,7 @@ export interface SignedOAuthStatePayload {
 
 export const APPROVED_OAUTH_RETURN_PATHS = new Set<string>([
   '/',
+  '/calendar',
   '/business',
   '/settings',
   '/study',
@@ -145,6 +151,7 @@ export const APPROVED_OAUTH_RETURN_PATHS = new Set<string>([
   '/personal',
   '/quotes',
   '/arc',
+  '/briefings',
   '/search',
 ]);
 
@@ -533,6 +540,7 @@ export interface SafeGoogleIntegrationStatusDto {
     calendarListPermissionGranted: boolean;
     calendarReadPermissionGranted: boolean;
     calendarSyncPermissionGranted: boolean;
+    calendarFullEventsPermissionGranted: boolean;
     calendarWritePermissionGranted: boolean;
     gmailSyncImplemented: false;
     calendarSyncImplemented: true;
@@ -564,6 +572,7 @@ export function buildSafeGoogleStatusDto(
       calendarListPermissionGranted: caps.calendarListEnabled,
       calendarReadPermissionGranted: caps.calendarEnabled,
       calendarSyncPermissionGranted: caps.calendarSyncEnabled,
+      calendarFullEventsPermissionGranted: caps.calendarFullEventsEnabled,
       calendarWritePermissionGranted: caps.calendarWriteEnabled,
       gmailSyncImplemented: false,
       calendarSyncImplemented: true,

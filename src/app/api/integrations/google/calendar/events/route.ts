@@ -69,6 +69,7 @@ export async function GET(request: Request) {
       readGranted: Boolean(connected && caps.calendarEnabled),
       calendarListGranted: Boolean(connected && caps.calendarListEnabled),
       syncGranted: Boolean(connected && caps.calendarSyncEnabled),
+      fullEventsGranted: Boolean(connected && caps.calendarFullEventsEnabled),
       writeGranted: Boolean(connected && caps.calendarWriteEnabled),
       timeZone,
       fromDate,

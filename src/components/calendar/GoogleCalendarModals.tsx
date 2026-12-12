@@ -59,6 +59,7 @@ export type GoogleCalendarDraftInput = {
   startTime: string;
   durationMinutes: number;
   timeZone: string;
+  attendeesText?: string;
   requestId: string;
   originalSummary?: string;
   originalStartDate?: string;
@@ -112,11 +113,24 @@ export function buildEditDraftFromEvent(
     startTime,
     durationMinutes,
     timeZone: ev.eventTimeZone || fallbackTz || 'Asia/Kolkata',
+    attendeesText: (ev.attendees || [])
+      .map((a) => a.email)
+      .filter(Boolean)
+      .join(', '),
     requestId: makeDraftRequestId(),
     originalSummary: ev.summary,
     originalStartDate: ev.startDate,
     originalTimeLabel: ev.timeLabel,
   };
+}
+
+function parseAttendeeEmailsText(raw?: string): string[] | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const list = raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
+  return list.length > 0 ? Array.from(new Set(list)).slice(0, 30) : undefined;
 }
 
 export function GoogleCalendarModals({
@@ -164,6 +178,7 @@ export function GoogleCalendarModals({
             startTime: draft.isAllDay ? undefined : draft.startTime,
             durationMinutes: draft.isAllDay ? undefined : draft.durationMinutes,
             timeZone: draft.timeZone || timeZone,
+            attendees: parseAttendeeEmailsText(draft.attendeesText),
             requestId: draft.requestId,
             sourceAttribution: 'arc_ui',
           }),
@@ -190,6 +205,9 @@ export function GoogleCalendarModals({
               startTime: draft.isAllDay ? undefined : draft.startTime,
               durationMinutes: draft.isAllDay ? undefined : draft.durationMinutes,
               timeZone: draft.timeZone || timeZone,
+              ...(draft.attendeesText !== undefined
+                ? { attendees: parseAttendeeEmailsText(draft.attendeesText) || [] }
+                : {}),
               expectedEtag: draft.expectedEtag,
             }),
           }
@@ -202,6 +220,7 @@ export function GoogleCalendarModals({
       }
       setPreviewStep(false);
       onUpdateDraft(null);
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
       await onSuccess();
     } finally {
       setSubmitting(false);
@@ -226,6 +245,7 @@ export function GoogleCalendarModals({
         return;
       }
       onCloseDelete();
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
       await onSuccess();
     } finally {
       setDeleting(false);
@@ -356,8 +376,8 @@ export function GoogleCalendarModals({
 
             {!writeGranted && (
               <p className="text-[11px] text-[var(--arc-warning)]">
-                Two-way Calendar access (`calendar.events.owned`) is required before editing or
-                deleting events on Google Calendar.
+                Calendar write permission (`calendar.events`) is required before editing or deleting
+                events on Google Calendar.
               </p>
             )}
           </div>
@@ -493,6 +513,17 @@ export function GoogleCalendarModals({
             </div>
 
             <div>
+              <label className="text-xs font-medium block mb-1">
+                Attendees (comma-separated emails, optional)
+              </label>
+              <Input
+                value={draft.attendeesText || ''}
+                onChange={(e) => onUpdateDraft({ ...draft, attendeesText: e.target.value })}
+                placeholder="vivek@example.com, team@leadsense.in"
+              />
+            </div>
+
+            <div>
               <label className="text-xs font-medium block mb-1">Description (optional)</label>
               <Textarea
                 rows={2}
@@ -537,6 +568,11 @@ export function GoogleCalendarModals({
                   : ` at ${draft.startTime} (${draft.durationMinutes} mins, ${draft.timeZone})`}
               </p>
               {draft.location && <p className="text-[var(--arc-text-secondary)]">Location: {draft.location}</p>}
+              {parseAttendeeEmailsText(draft.attendeesText) && (
+                <p className="text-[var(--arc-text-secondary)]">
+                  Attendees: {parseAttendeeEmailsText(draft.attendeesText)!.join(', ')}
+                </p>
+              )}
             </div>
 
             <div className="flex justify-end gap-2">

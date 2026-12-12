@@ -14,6 +14,7 @@ import {
   createSignedOAuthState,
   deriveCapabilityFlags,
   GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+  GOOGLE_CALENDAR_EVENTS_SCOPE,
   GOOGLE_CALENDAR_LIST_READ_SCOPE,
   GOOGLE_CALENDAR_READ_SCOPE,
   GOOGLE_GMAIL_READ_SCOPE,
@@ -571,13 +572,13 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
     expect(addCalendar.some((s) => s.endsWith('/calendar.events'))).toBe(false);
     expect(addCalendar.some((s) => s.endsWith('/calendar.events.owned'))).toBe(false);
 
-    const addCalendarOwned = buildRequestedScopes(addGmail, 'calendar');
-    expect(addCalendarOwned).toContain(GOOGLE_GMAIL_READ_SCOPE);
-    expect(addCalendarOwned).toContain(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
-    expect(addCalendarOwned).toContain(GOOGLE_CALENDAR_LIST_READ_SCOPE);
-    expect(addCalendarOwned.some((s) => s.endsWith('/calendar'))).toBe(false);
+    const addCalendarFull = buildRequestedScopes(addGmail, 'calendar');
+    expect(addCalendarFull).toContain(GOOGLE_GMAIL_READ_SCOPE);
+    expect(addCalendarFull).toContain(GOOGLE_CALENDAR_EVENTS_SCOPE);
+    expect(addCalendarFull).toContain(GOOGLE_CALENDAR_LIST_READ_SCOPE);
+    expect(addCalendarFull.some((s) => s.endsWith('/calendar'))).toBe(false);
 
-    // Incremental upgrade from legacy event-only scopes adds calendarlist.readonly while preserving Gmail & Calendar event scopes
+    // Incremental upgrade from legacy event-only scopes adds calendar.events & calendarlist.readonly while preserving Gmail & owned scopes
     const upgradeLegacyCalendar = buildRequestedScopes(
       [...GOOGLE_IDENTITY_SCOPES, GOOGLE_GMAIL_READ_SCOPE, GOOGLE_CALENDAR_READ_SCOPE, GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE],
       'calendar'
@@ -585,36 +586,40 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
     expect(upgradeLegacyCalendar).toContain(GOOGLE_GMAIL_READ_SCOPE);
     expect(upgradeLegacyCalendar).toContain(GOOGLE_CALENDAR_READ_SCOPE);
     expect(upgradeLegacyCalendar).toContain(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
+    expect(upgradeLegacyCalendar).toContain(GOOGLE_CALENDAR_EVENTS_SCOPE);
     expect(upgradeLegacyCalendar).toContain(GOOGLE_CALENDAR_LIST_READ_SCOPE);
+    expect(upgradeLegacyCalendar.some((s) => s.endsWith('/calendar'))).toBe(false);
 
-    // Adding Gmail later MUST preserve calendarlist.readonly & event scopes
+    // Adding Gmail later MUST preserve calendarlist.readonly & calendar.events scopes
     const addGmailAfterCalendar = buildRequestedScopes(
-      [...GOOGLE_IDENTITY_SCOPES, GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE, GOOGLE_CALENDAR_LIST_READ_SCOPE],
+      [...GOOGLE_IDENTITY_SCOPES, GOOGLE_CALENDAR_EVENTS_SCOPE, GOOGLE_CALENDAR_LIST_READ_SCOPE],
       'gmail'
     );
     expect(addGmailAfterCalendar).toContain(GOOGLE_GMAIL_READ_SCOPE);
-    expect(addGmailAfterCalendar).toContain(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
+    expect(addGmailAfterCalendar).toContain(GOOGLE_CALENDAR_EVENTS_SCOPE);
     expect(addGmailAfterCalendar).toContain(GOOGLE_CALENDAR_LIST_READ_SCOPE);
 
-    // Capability flags accurately detect missing vs granted calendarList read permission
+    // Capability flags distinguish owned-only vs full calendar.events vs missing calendarList read
     const missingListCaps = deriveCapabilityFlags([
       ...GOOGLE_IDENTITY_SCOPES,
       GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
     ]);
     expect(missingListCaps.calendarEnabled).toBe(true);
     expect(missingListCaps.calendarWriteEnabled).toBe(true);
+    expect(missingListCaps.calendarFullEventsEnabled).toBe(false);
     expect(missingListCaps.calendarListEnabled).toBe(false);
     expect(missingListCaps.calendarSyncEnabled).toBe(false);
 
-    const fullCalCaps = deriveCapabilityFlags([
+    const fullCalEventsCaps = deriveCapabilityFlags([
       ...GOOGLE_IDENTITY_SCOPES,
-      GOOGLE_CALENDAR_READ_SCOPE,
+      GOOGLE_CALENDAR_EVENTS_SCOPE,
       GOOGLE_CALENDAR_LIST_READ_SCOPE,
     ]);
-    expect(fullCalCaps.calendarEnabled).toBe(true);
-    expect(fullCalCaps.calendarListEnabled).toBe(true);
-    expect(fullCalCaps.calendarSyncEnabled).toBe(true);
-    expect(fullCalCaps.calendarWriteEnabled).toBe(false);
+    expect(fullCalEventsCaps.calendarEnabled).toBe(true);
+    expect(fullCalEventsCaps.calendarListEnabled).toBe(true);
+    expect(fullCalEventsCaps.calendarSyncEnabled).toBe(true);
+    expect(fullCalEventsCaps.calendarFullEventsEnabled).toBe(true);
+    expect(fullCalEventsCaps.calendarWriteEnabled).toBe(true);
 
     const existing: IntegrationConnection = {
       id: 'conn-1',
@@ -732,12 +737,39 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
     expect(grantedDto.connection.calendarListPermissionGranted).toBe(true);
     expect(grantedDto.connection.calendarReadPermissionGranted).toBe(true);
     expect(grantedDto.connection.calendarSyncPermissionGranted).toBe(true);
+    expect(grantedDto.connection.calendarFullEventsPermissionGranted).toBe(false);
     expect(grantedDto.connection.calendarWritePermissionGranted).toBe(true);
+
+    const upgradedDto = buildSafeGoogleStatusDto(runtime, {
+      id: 'conn-3',
+      user_id: 'u-1',
+      provider: 'google',
+      google_sub: 'sensitive-sub-identifier',
+      account_email: 'owner@gmail.com',
+      status: 'connected',
+      granted_scopes: [
+        'openid',
+        'email',
+        'profile',
+        GOOGLE_GMAIL_READ_SCOPE,
+        GOOGLE_CALENDAR_EVENTS_SCOPE,
+        GOOGLE_CALENDAR_LIST_READ_SCOPE,
+      ],
+      gmail_enabled: true,
+      calendar_enabled: true,
+      token_status: 'valid',
+      last_error_code: null,
+      last_checked_at: '2026-12-12T08:00:00Z',
+      created_at: '2026-12-12T08:00:00Z',
+      updated_at: '2026-12-12T08:00:00Z',
+    });
+    expect(upgradedDto.connection.calendarFullEventsPermissionGranted).toBe(true);
   });
 
   it('rejects open-redirect bypass vectors in returnTo while preserving approved internal paths', () => {
     // Legitimate internal routes preserved
     expect(sanitizeReturnToPath('/')).toBe('/');
+    expect(sanitizeReturnToPath('/calendar')).toBe('/calendar');
     expect(sanitizeReturnToPath('/settings')).toBe('/settings');
     expect(sanitizeReturnToPath('/business?tab=ventures')).toBe('/business');
     expect(sanitizeReturnToPath('/study')).toBe('/study');

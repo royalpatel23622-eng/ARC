@@ -14,6 +14,7 @@ import {
   createGoogleOAuthClient,
   deriveCapabilityFlags,
   GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+  GOOGLE_CALENDAR_EVENTS_SCOPE,
 } from '@/lib/integrations/google-oauth';
 import {
   getRefreshTokenSecret,
@@ -136,6 +137,7 @@ export const createCalendarEventInputSchema = z
     endTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/).optional(),
     durationMinutes: z.number().int().min(5).max(1440).optional(),
     timeZone: z.string().trim().min(1).max(80).optional(),
+    attendees: z.array(z.string().trim().email()).max(30).optional(),
     requestId: z.string().trim().min(8).max(120).optional(),
     sourceAttribution: z
       .enum(['arc_ui', 'arc_command', 'arc_chat'])
@@ -162,6 +164,7 @@ export const updateCalendarEventInputSchema = z.object({
   endTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/).optional(),
   durationMinutes: z.number().int().min(5).max(1440).optional(),
   timeZone: z.string().trim().min(1).max(80).optional(),
+  attendees: z.array(z.string().trim().email()).max(30).optional(),
   expectedEtag: z.string().optional(),
 });
 
@@ -587,9 +590,18 @@ async function runSyncCalendarsInternal(
   userId: string,
   options: SyncCalendarsOptions = {}
 ): Promise<SyncCalendarsSummary> {
-  const { accessToken, connection } = await getValidGoogleCalendarAccess(repo, userId, 'sync');
+  const { accessToken, connection, grantedScopes } = await getValidGoogleCalendarAccess(
+    repo,
+    userId,
+    'sync'
+  );
+  const caps = deriveCapabilityFlags(grantedScopes);
+  const canReadSubscribedCalendars =
+    caps.calendarFullEventsEnabled ||
+    grantedScopes.includes('https://www.googleapis.com/auth/calendar.events.readonly') ||
+    grantedScopes.includes('https://www.googleapis.com/auth/calendar.readonly');
 
-  // 1. Paginate Google calendarList and filter to owned (or primary) calendars
+  // 1. Paginate Google calendarList and include accessible calendars based on granted scopes
   const discoveredCalendars: Array<z.infer<typeof googleCalendarListItemSchema>> = [];
   let calPageToken: string | undefined;
   let calPages = 0;
@@ -605,7 +617,12 @@ async function runSyncCalendarsInternal(
     const parsed = googleCalendarListResponseSchema.parse(resp.data || {});
     for (const cal of parsed.items) {
       if (cal.deleted) continue;
-      if (cal.accessRole === 'owner' || cal.primary) {
+      if (
+        cal.accessRole === 'owner' ||
+        cal.primary ||
+        (canReadSubscribedCalendars &&
+          (cal.accessRole === 'writer' || cal.accessRole === 'reader'))
+      ) {
         discoveredCalendars.push(cal);
       }
     }
@@ -980,6 +997,13 @@ export async function createGoogleCalendarEvent(
     null;
 
   const targetGoogleCalendarId = targetCalRecord?.google_calendar_id || input.calendarId;
+  if (targetCalRecord && (targetCalRecord.access_role === 'reader' || targetCalRecord.access_role === 'freeBusyReader')) {
+    throw new GoogleCalendarError({
+      code: 'calendar_readonly',
+      message: `Calendar "${targetCalRecord.summary || targetGoogleCalendarId}" is read-only; select an editable calendar to create events.`,
+      status: 403,
+    });
+  }
 
   // Construct Google API event body
   const eventPayload: Record<string, unknown> = {
@@ -993,6 +1017,11 @@ export async function createGoogleCalendarEvent(
       },
     },
   };
+  if (input.attendees && input.attendees.length > 0) {
+    eventPayload.attendees = Array.from(
+      new Set(input.attendees.map((e) => e.trim().toLowerCase()).filter(Boolean))
+    ).map((email) => ({ email }));
+  }
 
   if (input.isAllDay) {
     const inclusiveEnd =
@@ -1119,6 +1148,11 @@ export async function updateGoogleCalendarEvent(
   if (patch.summary !== undefined) googlePatch.summary = patch.summary;
   if (patch.description !== undefined) googlePatch.description = patch.description;
   if (patch.location !== undefined) googlePatch.location = patch.location;
+  if (patch.attendees !== undefined) {
+    googlePatch.attendees = Array.from(
+      new Set(patch.attendees.map((e) => e.trim().toLowerCase()).filter(Boolean))
+    ).map((email) => ({ email }));
+  }
 
   const nextIsAllDay = patch.isAllDay ?? existing.is_all_day;
   const hasTimeChange =
@@ -1310,8 +1344,8 @@ export async function deleteGoogleCalendarEvent(
 
 export function isCalendarWriteScopeGranted(grantedScopes: string[]): boolean {
   return (
+    grantedScopes.includes(GOOGLE_CALENDAR_EVENTS_SCOPE) ||
     grantedScopes.includes(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE) ||
-    grantedScopes.includes('https://www.googleapis.com/auth/calendar.events') ||
     grantedScopes.includes('https://www.googleapis.com/auth/calendar')
   );
 }

@@ -11,6 +11,7 @@ import {
 } from '@/lib/integrations/calendar-time';
 import {
   GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
+  GOOGLE_CALENDAR_EVENTS_SCOPE,
   GOOGLE_CALENDAR_LIST_READ_SCOPE,
   GOOGLE_CALENDAR_READ_SCOPE,
   GOOGLE_IDENTITY_SCOPES,
@@ -673,5 +674,121 @@ describe('Phase 3.2 — Google Calendar Sync, Token Refresh, CRUD, Retries & Cro
     await expect(getValidGoogleCalendarAccess(repo, 'user-ro-list', 'write')).rejects.toBeInstanceOf(
       GoogleCalendarError
     );
+  });
+
+  it('syncs accessible writer/reader calendars with calendar.events, forwards attendees on CRUD, and blocks writes on reader calendars', async () => {
+    await seedConnectedUser('user-full-cal', [
+      ...GOOGLE_IDENTITY_SCOPES,
+      GOOGLE_CALENDAR_EVENTS_SCOPE,
+      GOOGLE_CALENDAR_LIST_READ_SCOPE,
+    ]);
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    fetchSpy.mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/calendarList')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'primary',
+                summary: 'Personal Primary',
+                timeZone: 'Asia/Kolkata',
+                accessRole: 'owner',
+                backgroundColor: '#3B82F6',
+                primary: true,
+                selected: true,
+              },
+              {
+                id: 'team-cal@group.calendar.google.com',
+                summary: 'LeadSense Shared',
+                timeZone: 'Asia/Kolkata',
+                accessRole: 'writer',
+                backgroundColor: '#3F9E6E',
+                primary: false,
+                selected: true,
+              },
+              {
+                id: 'holidays-in@group.v.calendar.google.com',
+                summary: 'Holidays in India',
+                timeZone: 'Asia/Kolkata',
+                accessRole: 'reader',
+                backgroundColor: '#D99B26',
+                primary: false,
+                selected: true,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/calendars/') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          JSON.stringify({ items: [], nextSyncToken: 'tok-multi' }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/calendars/') && init?.method === 'POST') {
+        const parsed = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+        capturedBodies.push(parsed);
+        return new Response(
+          JSON.stringify({
+            id: 'g-att-1',
+            etag: '"e-att-1"',
+            status: 'confirmed',
+            summary: parsed.summary,
+            attendees: parsed.attendees || [],
+            start: parsed.start,
+            end: parsed.end,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+
+    const syncRes = await syncGoogleCalendarsAndEvents(repo, 'user-full-cal');
+    expect(syncRes.calendarsSynced).toBe(3);
+
+    const calendars = await repo.list('google_calendars', 'user-full-cal');
+    expect(calendars.map((c) => c.google_calendar_id).sort()).toEqual([
+      'holidays-in@group.v.calendar.google.com',
+      'primary',
+      'team-cal@group.calendar.google.com',
+    ]);
+
+    // Creating an event on a read-only subscribed calendar fails cleanly before contacting Google
+    await expect(
+      createGoogleCalendarEvent(repo, 'user-full-cal', {
+        calendarId: 'holidays-in@group.v.calendar.google.com',
+        summary: 'Blocked Edit',
+        description: '',
+        location: '',
+        isAllDay: false,
+        startDate: '2026-12-18',
+        startTime: '11:00',
+        durationMinutes: 30,
+        timeZone: 'Asia/Kolkata',
+        sourceAttribution: 'arc_ui',
+      })
+    ).rejects.toMatchObject({ code: 'calendar_readonly', status: 403 });
+
+    // Creating an event with attendees on writer shared calendar forwards formatted attendees to Google
+    const created = await createGoogleCalendarEvent(repo, 'user-full-cal', {
+      calendarId: 'team-cal@group.calendar.google.com',
+      summary: 'Partner Sync with Vivek',
+      description: 'Quarterly roadmap',
+      location: 'Meet',
+      isAllDay: false,
+      startDate: '2026-12-18',
+      startTime: '16:00',
+      durationMinutes: 60,
+      timeZone: 'Asia/Kolkata',
+      attendees: ['vivek@leadsense.in', 'VIVEK@leadsense.in'],
+      requestId: 'req-att-multi-1',
+      sourceAttribution: 'arc_chat',
+    });
+    expect(created.event.attendees).toEqual([{ email: 'vivek@leadsense.in' }]);
+    expect(capturedBodies[0]?.attendees).toEqual([{ email: 'vivek@leadsense.in' }]);
   });
 });

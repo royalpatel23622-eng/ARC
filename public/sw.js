@@ -52,3 +52,84 @@ self.addEventListener('fetch', (event) => {
       })
   );
 });
+
+function sanitizeSwTargetUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '/briefings';
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return '/briefings';
+  }
+  return trimmed;
+}
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'ARC Briefing Ready',
+    body: 'Open ARC to review your latest briefing.',
+    targetUrl: '/briefings',
+    tag: 'arc-briefing',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = {
+          title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : payload.title,
+          body: typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body.trim() : payload.body,
+          targetUrl: sanitizeSwTargetUrl(parsed.targetUrl),
+          tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag.trim() : payload.tag,
+        };
+      }
+    } catch {
+      const text = event.data.text();
+      if (text && text.trim()) {
+        payload.body = text.trim().slice(0, 180);
+      }
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag: payload.tag,
+      renotify: true,
+      data: {
+        targetUrl: payload.targetUrl,
+      },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetPath = sanitizeSwTargetUrl(event.notification.data?.targetUrl);
+  const fullTargetUrl = new URL(targetPath, self.location.origin).href;
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then(async (windowClients) => {
+        for (const client of windowClients) {
+          if (client.url.startsWith(self.location.origin)) {
+            await client.focus();
+            if ('navigate' in client && typeof client.navigate === 'function') {
+              try {
+                await client.navigate(fullTargetUrl);
+                return;
+              } catch {
+                // Fallback to postMessage if navigate fails
+              }
+            }
+            client.postMessage({ type: 'ARC_NAVIGATE', targetUrl: targetPath });
+            return;
+          }
+        }
+        if (self.clients.openWindow) {
+          await self.clients.openWindow(fullTargetUrl);
+        }
+      })
+  );
+});

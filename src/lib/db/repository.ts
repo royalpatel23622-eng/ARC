@@ -2,6 +2,7 @@ import type {
   AiConversation,
   AiMemory,
   AiMessage,
+  BriefingReport,
   Chapter,
   Contact,
   ContentItem,
@@ -23,7 +24,9 @@ import type {
   MockTest,
   MockTestResult,
   Note,
+  NotificationDelivery,
   NotificationItem,
+  NotificationPreference,
   PracticeQuestion,
   Profile,
   Project,
@@ -77,6 +80,9 @@ export type TableMap = {
   google_calendars: GoogleCalendarRecord;
   google_calendar_events: GoogleCalendarEvent;
   google_calendar_audit_logs: GoogleCalendarAuditLog;
+  notification_preferences: NotificationPreference;
+  briefing_reports: BriefingReport;
+  notification_deliveries: NotificationDelivery;
 };
 
 export type UserTableName = Exclude<keyof TableMap, 'profiles'>;

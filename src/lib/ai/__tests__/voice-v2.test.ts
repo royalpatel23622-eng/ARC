@@ -11,6 +11,7 @@ import {
   canSubmitVoiceTranscript,
   CONTINUOUS_INACTIVITY_MS,
   extractSpeechTranscripts,
+  isVoiceShutdownCommand,
   VoiceInactivityController,
 } from '@/lib/ai/voice-workflow';
 import { LocalRepository } from '@/lib/db/local-repository';
@@ -363,5 +364,74 @@ describe('ARC Voice v2 — 40-Second Inactivity Timeout & Continuous State Machi
     vi.advanceTimersByTime(1);
     expect(onTimeout).toHaveBeenCalledTimes(2);
     expect(onTimeout).toHaveBeenLastCalledWith(tok2);
+  });
+});
+
+describe('ARC Voice Shutdown Detection & Cleanup', () => {
+  it('recognizes all standalone voice shutdown phrases and natural variants', () => {
+    const standalonePhrases = [
+      'Okay, thanks.',
+      "Thanks, that's all.",
+      "That's it.",
+      'Goodbye.',
+      'See you later.',
+      'Stop listening.',
+      'End conversation.',
+      'ARC, go offline.',
+      'Hey ARC, thank you very much, that is all.',
+      'ok bye',
+      'Bye bye ARC',
+      'Alright, exit voice mode please',
+      "I'm all done, thanks",
+      'Quit voice listening',
+    ];
+    for (const phrase of standalonePhrases) {
+      expect(isVoiceShutdownCommand(phrase), `Expected "${phrase}" to end voice session`).toBe(
+        true
+      );
+    }
+  });
+
+  it('never shuts down when goodbye/thanks phrases appear inside longer actionable requests or questions', () => {
+    const embeddedPhrases = [
+      'Okay thanks, now schedule a meeting tomorrow at 4 PM.',
+      'Remind me to say goodbye to Vivek tomorrow.',
+      'Thanks, what is on my calendar today?',
+      'Stop listening to podcasts and add a study task.',
+      "That's it for physics, now check my scheduling conflicts.",
+      'See you later note for Startup Diaries',
+      'Goodbye email draft to team',
+      'Is that all on my schedule today?',
+    ];
+    for (const phrase of embeddedPhrases) {
+      expect(
+        isVoiceShutdownCommand(phrase),
+        `Expected "${phrase}" NOT to trigger voice shutdown`
+      ).toBe(false);
+    }
+  });
+
+  it('disables continuous auto-restart and cancels pending inactivity timers upon shutdown while allowing a fresh session afterward', () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    const ctrl = new VoiceInactivityController({ onTimeout });
+
+    ctrl.startListening(Date.now());
+    ctrl.dispose();
+
+    expect(ctrl.getPhase()).toBe('idle');
+    expect(ctrl.shouldAutoRestartAfterTts({ continuousModeEnabled: false, mounted: true })).toBe(
+      false
+    );
+    vi.advanceTimersByTime(45_000);
+    expect(onTimeout).not.toHaveBeenCalled();
+
+    // User can cleanly start a brand new voice session afterward
+    const nextToken = ctrl.startListening(Date.now());
+    expect(nextToken).toBeGreaterThan(0);
+    expect(ctrl.getPhase()).toBe('active');
+    expect(ctrl.shouldAutoRestartAfterTts({ continuousModeEnabled: true, mounted: true })).toBe(
+      true
+    );
   });
 });

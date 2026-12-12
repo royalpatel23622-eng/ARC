@@ -51,6 +51,9 @@ const ALL_USER_TABLES: UserTableName[] = [
   'google_calendars',
   'google_calendar_events',
   'google_calendar_audit_logs',
+  'notification_preferences',
+  'briefing_reports',
+  'notification_deliveries',
 ];
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
@@ -256,7 +259,8 @@ export class SupabaseRepository implements ArcRepository {
         tbl === 'integration_connections' ||
         tbl === 'google_calendars' ||
         tbl === 'google_calendar_events' ||
-        tbl === 'google_calendar_audit_logs'
+        tbl === 'google_calendar_audit_logs' ||
+        tbl === 'notification_deliveries'
       ) {
         continue;
       }

@@ -6,6 +6,66 @@ export const DUPLICATE_VOICE_WINDOW_MS = 2_500;
 export const CONTINUOUS_INACTIVITY_MS = 40_000;
 export const MAX_SILENT_RESTARTS_WITHIN_WINDOW = 6;
 export const CONTINUOUS_INACTIVITY_MESSAGE = 'Voice paused after 40 seconds of inactivity.';
+export const VOICE_SESSION_ENDED_MESSAGE = 'Voice session ended.';
+
+const NON_STANDALONE_SIGNAL_PATTERN =
+  /\b(schedule|create|book|add|remind|task|tasks|meeting|meetings|calendar|event|events|email|emails|delete|cancel|remove|update|rename|reschedule|move|check|show|find|search|summarize|what|when|where|who|why|how|tell|give|note|notes|study|finance|project|goal|contact|priority|priorities|conflict|conflicts|free|available|slot|slots)\b|[?]/i;
+
+const CONTINUATION_CLAUSE_PATTERN =
+  /\b(now|next|also|then|after\s+that|except|wait|actually|because|about|regarding)\b/i;
+
+const EXPLICIT_SHUTDOWN_PATTERNS: RegExp[] = [
+  /^(?:(?:ok|okay|alright|please)\s+)?(?:stop\s+(?:the\s+)?listening|stop\s+(?:the\s+)?(?:voice|mic|microphone)(?:\s+(?:mode|session|capture))?|turn\s+off\s+(?:the\s+)?(?:voice|mic|microphone)|mute\s+(?:the\s+)?mic(?:rophone)?|close\s+(?:the\s+)?(?:voice|mic|microphone)(?:\s+(?:mode|session))?)$/i,
+  /^(?:(?:ok|okay|alright|please)\s+)?(?:end\s+(?:the\s+)?(?:conversation|voice(?:\s+(?:mode|session))?|session|chat)|close\s+(?:the\s+)?(?:conversation|session)|exit\s+(?:the\s+)?(?:voice(?:\s+(?:mode|session|listening))?|conversation)|quit\s+(?:voice(?:\s+(?:mode|session|listening))?|listening))$/i,
+  /^(?:(?:ok|okay|alright|please)\s+)?(?:go\s+offline|go\s+to\s+sleep|sleep\s+now|stand\s+down|shut\s+down\s+voice|power\s+down\s+voice|dismiss\s+voice)$/i,
+  /^(?:(?:ok|okay|alright|cool|great|fine)\s+)?(?:good\s*bye|bye(?:\s+bye)?|see\s+you(?:\s+later|\s+soon|\s+tomorrow)?|catch\s+you\s+later|talk\s+to\s+you\s+later|talk\s+later|take\s+care|good\s*night)(?:\s+(?:for\s+now|then))?$/i,
+  /^(?:(?:ok|okay|alright|cool|great|fine)\s+)?(?:(?:thank\s+you|thanks)(?:\s+(?:very\s+much|so\s+much|a\s+lot))?\s*)?(?:that'?s\s+(?:it|all)|that\s+is\s+(?:it|all)|that\s+will\s+be\s+all|all\s+done|i'?m\s+(?:all\s+)?done|we'?re\s+(?:all\s+)?done|we\s+are\s+done|nothing\s+else|no\s+more(?:\s+questions)?)(?:\s+(?:for\s+now|today|thanks|thank\s+you|bye|goodbye))*$/i,
+  /^(?:(?:ok|okay|alright|cool|great|fine|no)\s+)?(?:thank\s+you|thanks)(?:\s+(?:very\s+much|so\s+much|a\s+lot))?(?:\s+(?:for\s+now|that'?s\s+all|that'?s\s+it|bye|goodbye))?$/i,
+];
+
+/**
+ * Detects whether a finalized voice transcript is a standalone conversation-ending phrase
+ * (e.g. "Okay, thanks.", "Thanks, that's all.", "Goodbye.", "Stop listening.", "ARC, go offline.").
+ * Strictly returns `false` when embedded in a longer actionable request or question.
+ */
+export function isVoiceShutdownCommand(rawTranscript: string): boolean {
+  const trimmed = rawTranscript.trim();
+  if (!trimmed) return false;
+  if (trimmed.includes('?')) return false;
+
+  // Reject immediately if the utterance contains actionable task/calendar/question signals
+  if (NON_STANDALONE_SIGNAL_PATTERN.test(trimmed)) {
+    return false;
+  }
+
+  let normalized = trimmed
+    .toLowerCase()
+    .replace(/[.!,;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Strip optional leading wake word ("arc", "hey arc", "ok arc", "okay arc")
+  normalized = normalized
+    .replace(/^(?:hey|hi|ok|okay|alright)\s+arc\b\s*/i, '')
+    .replace(/^arc\b\s*/i, '')
+    .trim();
+
+  // Strip optional trailing wake word or politeness filler ("arc", "please")
+  normalized = normalized
+    .replace(/\s+\b(?:arc|please)\b$/i, '')
+    .trim();
+
+  if (!normalized) return false;
+
+  if (CONTINUATION_CLAUSE_PATTERN.test(normalized)) {
+    return false;
+  }
+
+  const words = normalized.split(' ');
+  if (words.length > 8) return false;
+
+  return EXPLICIT_SHUTDOWN_PATTERNS.some((pat) => pat.test(normalized));
+}
 
 export interface SpeechResultItemLike {
   isFinal?: boolean;

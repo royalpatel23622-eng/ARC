@@ -37,7 +37,9 @@ import {
   createBoundApprovalSession,
   evaluateSpokenApprovalAttempt,
   extractSpeechTranscripts,
+  isVoiceShutdownCommand,
   MAX_SILENT_RESTARTS_WITHIN_WINDOW,
+  VOICE_SESSION_ENDED_MESSAGE,
   VoiceInactivityController,
   type BoundApprovalSession,
   type SpeechResultItemLike,
@@ -298,6 +300,7 @@ export default function ArcAssistantPage() {
   const mountedRef = useRef(true);
   const continuousModeRef = useRef(false);
   const manuallyPausedRef = useRef(false);
+  const voiceShutdownLockRef = useRef(false);
   const speechCancelledManuallyRef = useRef(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const recSessionIdRef = useRef(0);
@@ -331,7 +334,11 @@ export default function ArcAssistantPage() {
       rec.onend = null;
       rec.onspeechstart = null;
       try {
-        rec.stop();
+        if (typeof rec.abort === 'function') {
+          rec.abort();
+        } else {
+          rec.stop();
+        }
       } catch {
         // ignore stop errors on teardown
       }
@@ -358,6 +365,24 @@ export default function ArcAssistantPage() {
     }
     setConsoleState((prev) => (prev === 'speaking' ? 'idle' : prev));
   }, []);
+
+  const shutdownVoiceSession = useCallback(
+    (notice = VOICE_SESSION_ENDED_MESSAGE) => {
+      voiceShutdownLockRef.current = true;
+      continuousModeRef.current = false;
+      manuallyPausedRef.current = false;
+      setContinuousMode(false);
+      stopListening();
+      stopSpeaking(true);
+      clearApprovalSession();
+      inactivityCtrlRef.current?.dispose();
+      setInterimCaption('');
+      setError('');
+      setActionNotice(notice);
+      setConsoleState('idle');
+    },
+    [clearApprovalSession, stopListening, stopSpeaking]
+  );
 
   const speakCleanText = useCallback(
     (
@@ -401,7 +426,7 @@ export default function ArcAssistantPage() {
       };
 
       const finish = () => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || voiceShutdownLockRef.current) return;
         const wasCancelled = speechCancelledManuallyRef.current;
         speechCancelledManuallyRef.current = false;
 
@@ -619,6 +644,11 @@ export default function ArcAssistantPage() {
           return;
         }
 
+        if (isVoiceShutdownCommand(finalText)) {
+          shutdownVoiceSession(VOICE_SESSION_ENDED_MESSAGE);
+          return;
+        }
+
         // Ambiguous speech -> keep pending action untouched, ask again cleanly
         setActionNotice('Heard an unclear reply. Say "Yes" to confirm or "No" to cancel.');
         speakCleanText(evaluation.promptSpeech, {
@@ -657,7 +687,7 @@ export default function ArcAssistantPage() {
       setConsoleState('error');
       setError('Could not auto-start voice confirmation. Tap Confirm or Reject below.');
     }
-  }, [clearApprovalSession, speakCleanText, stopListening]);
+  }, [clearApprovalSession, shutdownVoiceSession, speakCleanText, stopListening]);
 
   const sendMessage = useCallback(
     async (
@@ -861,6 +891,13 @@ export default function ArcAssistantPage() {
 
           if (!canSubmit) return;
 
+          if (isVoiceShutdownCommand(finalText)) {
+            submittedFinal = true;
+            lastVoiceSubmitRef.current = { text: finalText, atMs: Date.now() };
+            shutdownVoiceSession(VOICE_SESSION_ENDED_MESSAGE);
+            return;
+          }
+
           submittedFinal = true;
           lastVoiceSubmitRef.current = { text: finalText, atMs: Date.now() };
           setInterimCaption('');
@@ -870,7 +907,7 @@ export default function ArcAssistantPage() {
         };
 
         rec.onerror = (ev) => {
-          if (mySessionId !== recSessionIdRef.current) return;
+          if (mySessionId !== recSessionIdRef.current || voiceShutdownLockRef.current) return;
           setInterimCaption('');
           recognitionRef.current = null;
 
@@ -898,7 +935,7 @@ export default function ArcAssistantPage() {
         };
 
         rec.onend = () => {
-          if (mySessionId !== recSessionIdRef.current) return;
+          if (mySessionId !== recSessionIdRef.current || voiceShutdownLockRef.current) return;
           recognitionRef.current = null;
           if (submittedFinal) return;
 
@@ -930,7 +967,7 @@ export default function ArcAssistantPage() {
         setConsoleState('error');
       }
     },
-    [clearApprovalSession, stopListening, stopSpeaking]
+    [clearApprovalSession, shutdownVoiceSession, stopListening, stopSpeaking]
   );
 
   useEffect(() => {
@@ -961,30 +998,25 @@ export default function ArcAssistantPage() {
       return;
     }
 
+    voiceShutdownLockRef.current = false;
     manuallyPausedRef.current = false;
+    setActionNotice('');
     launchRecognitionSession({ continuousTurn: continuousModeRef.current });
   };
 
   const toggleContinuousVoiceMode = () => {
     if (continuousMode) {
-      // Exit Voice Mode completely
-      continuousModeRef.current = false;
-      manuallyPausedRef.current = false;
-      setContinuousMode(false);
-      stopListening();
-      stopSpeaking(true);
-      clearApprovalSession();
-      inactivityCtrlRef.current?.dispose();
-      setInterimCaption('');
-      setConsoleState('idle');
+      shutdownVoiceSession('');
       return;
     }
 
     // Enter Continuous Voice Mode explicitly
+    voiceShutdownLockRef.current = false;
     continuousModeRef.current = true;
     manuallyPausedRef.current = false;
     setContinuousMode(true);
     setVoiceSpeakEnabled(true);
+    setActionNotice('');
     launchRecognitionSession({ continuousTurn: true });
   };
 
@@ -998,6 +1030,7 @@ export default function ArcAssistantPage() {
   };
 
   const handleResumeContinuous = () => {
+    voiceShutdownLockRef.current = false;
     manuallyPausedRef.current = false;
     continuousModeRef.current = true;
     setContinuousMode(true);
