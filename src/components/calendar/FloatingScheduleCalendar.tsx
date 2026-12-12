@@ -15,19 +15,36 @@ import {
   Target,
 } from 'lucide-react';
 
-export type CalendarItemKind = 'task' | 'revision' | 'exam' | 'session';
+export type CalendarItemKind = 'task' | 'revision' | 'exam' | 'session' | 'google';
 
 export interface FloatingCalendarItem {
   id: string;
   kind: CalendarItemKind;
   title: string;
   date: string; // YYYY-MM-DD
-  hour: number; // 6..21 (24-hour slot)
+  hour: number; // 0..23 (or 8 for all-day)
   timeLabel: string;
   subtitle?: string;
   priority?: 'low' | 'medium' | 'high' | 'urgent';
   completed?: boolean;
-  tone?: 'yellow' | 'mint' | 'apricot' | 'sky' | 'ivory' | 'rose';
+  tone?: 'yellow' | 'mint' | 'apricot' | 'sky' | 'ivory' | 'rose' | 'indigo';
+  isAllDay?: boolean;
+  isRecurring?: boolean;
+  calendarName?: string;
+  location?: string;
+  eventRecordId?: string;
+}
+
+export interface CalendarSyncBannerState {
+  connected: boolean;
+  readGranted: boolean;
+  writeGranted: boolean;
+  syncing: boolean;
+  offline?: boolean;
+  lastSyncedAt: string | null;
+  error?: string | null;
+  onSync?: () => void;
+  onNewGoogleEvent?: (defaultDate: string) => void;
 }
 
 interface FloatingScheduleCalendarProps {
@@ -35,6 +52,8 @@ interface FloatingScheduleCalendarProps {
   onReschedule?: (item: FloatingCalendarItem, newDate: string) => Promise<void> | void;
   onSelectItem?: (item: FloatingCalendarItem) => void;
   onQuickAdd?: (defaultDate: string) => void;
+  syncState?: CalendarSyncBannerState;
+  loading?: boolean;
   defaultView?: 'day' | 'week' | 'month';
   title?: string;
   className?: string;
@@ -84,10 +103,17 @@ const TONE_MAP: Record<NonNullable<FloatingCalendarItem['tone']>, ToneStyles> = 
     text: 'text-[#331313]',
     mutedText: 'text-[#6B2626]',
   },
+  indigo: {
+    bg: 'bg-[#DCE8FF]',
+    border: 'border-[#7BA5F7]',
+    text: 'text-[#0E2042]',
+    mutedText: 'text-[#274880]',
+  },
 };
 
 function defaultToneFor(item: FloatingCalendarItem): NonNullable<FloatingCalendarItem['tone']> {
   if (item.tone) return item.tone;
+  if (item.kind === 'google') return 'indigo';
   if (item.kind === 'exam') return 'apricot';
   if (item.kind === 'revision') return 'yellow';
   if (item.kind === 'session') return 'mint';
@@ -97,6 +123,8 @@ function defaultToneFor(item: FloatingCalendarItem): NonNullable<FloatingCalenda
 
 function kindIcon(kind: CalendarItemKind) {
   switch (kind) {
+    case 'google':
+      return <CalendarIcon className="h-3.5 w-3.5 shrink-0" />;
     case 'revision':
       return <Bell className="h-3.5 w-3.5 shrink-0" />;
     case 'exam':
@@ -150,6 +178,8 @@ export function FloatingScheduleCalendar({
   onReschedule,
   onSelectItem,
   onQuickAdd,
+  syncState,
+  loading = false,
   defaultView = 'week',
   title = 'Schedule Grid',
   className = '',
@@ -256,7 +286,10 @@ export function FloatingScheduleCalendar({
     return (
       <div
         key={`${item.kind}-${item.id}`}
-        draggable={Boolean(onReschedule && (item.kind === 'task' || item.kind === 'revision'))}
+        draggable={Boolean(
+          onReschedule &&
+            (item.kind === 'task' || item.kind === 'revision' || item.kind === 'google')
+        )}
         onDragStart={(e) => handleDragStart(e, item)}
         onDragEnd={() => {
           setDraggingId(null);
@@ -288,6 +321,11 @@ export function FloatingScheduleCalendar({
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 opacity-85">
             {kindIcon(item.kind)}
+            {item.kind === 'google' && (
+              <span className="rounded bg-[#0E2042]/12 px-1 py-0.2 font-mono text-[9px] font-bold uppercase tracking-wider">
+                GCal
+              </span>
+            )}
             {item.completed && <CheckCircle2 className="h-3.5 w-3.5" />}
           </span>
           <MoreHorizontal className="h-3.5 w-3.5 opacity-50 group-hover:opacity-90" />
@@ -380,6 +418,25 @@ export function FloatingScheduleCalendar({
           >
             <ChevronRight className="h-4 w-4" />
           </button>
+          {syncState?.readGranted && syncState.onSync && (
+            <button
+              type="button"
+              disabled={syncState.syncing || syncState.offline}
+              onClick={syncState.onSync}
+              className="ml-1 inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-semibold text-foreground hover:border-accent disabled:opacity-50"
+            >
+              {syncState.syncing ? 'Syncing…' : 'Sync'}
+            </button>
+          )}
+          {syncState?.writeGranted && syncState.onNewGoogleEvent && (
+            <button
+              type="button"
+              onClick={() => syncState.onNewGoogleEvent?.(cursorDate)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#7BA5F7] bg-[#DCE8FF] px-3 text-xs font-semibold text-[#0E2042] hover:opacity-90"
+            >
+              <Plus className="h-3.5 w-3.5" /> G-Event
+            </button>
+          )}
           {onQuickAdd && (
             <button
               type="button"
@@ -391,6 +448,37 @@ export function FloatingScheduleCalendar({
           )}
         </div>
       </div>
+
+      {/* Sync / Offline / Error / Loading Bar */}
+      {(syncState || loading) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/60 px-4 py-2 text-[11px] text-muted sm:px-5">
+          <div className="flex flex-wrap items-center gap-2">
+            {loading ? (
+              <span className="font-medium text-foreground">Loading schedule…</span>
+            ) : syncState?.offline ? (
+              <span className="font-medium text-[var(--arc-warning)]">
+                Offline — showing cached ARC &amp; Google events
+              </span>
+            ) : syncState?.error ? (
+              <span className="font-medium text-[var(--arc-danger)]">{syncState.error}</span>
+            ) : syncState?.readGranted ? (
+              <span>
+                Google Calendar connected ·{' '}
+                {syncState.lastSyncedAt
+                  ? `Last synced ${new Date(syncState.lastSyncedAt).toLocaleString()}`
+                  : 'Ready to sync'}
+              </span>
+            ) : (
+              <span>Showing ARC schedule · Connect Google Calendar in Business / Settings to sync</span>
+            )}
+          </div>
+          {syncState?.readGranted && !syncState.writeGranted && (
+            <span className="font-mono text-[10px] text-[var(--arc-warning)]">
+              Read-only scope · Enable two-way access to edit Google events
+            </span>
+          )}
+        </div>
+      )}
 
       {/* BODY: Day or Week Timeline */}
       {(view === 'day' || view === 'week') && (
@@ -614,6 +702,10 @@ export function FloatingScheduleCalendar({
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-[#94E2B8] border border-[#222222]/20" />
             Focus Session
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#DCE8FF] border border-[#7BA5F7]" />
+            Google Calendar
           </span>
         </div>
         <span className="inline-flex items-center gap-1.5 text-[11px]">

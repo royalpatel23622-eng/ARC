@@ -110,6 +110,7 @@ export async function POST(request: Request) {
         sourceKind: 'command',
         sourceExcerpt: data.sourceExcerpt || data.proposedAction.summary,
         domain: data.domain,
+        timeZone: profile.timezone,
       });
       return NextResponse.json(
         {
@@ -138,8 +139,14 @@ export async function POST(request: Request) {
     useAiEnhancement: data.useAiEnhancement,
   });
 
+  const isExternalCalendarMutation =
+    interpretation.proposedAction?.type === 'create_google_calendar_event' ||
+    interpretation.proposedAction?.type === 'update_google_calendar_event' ||
+    interpretation.proposedAction?.type === 'delete_google_calendar_event';
+
   if (
     data.autoExecute &&
+    !isExternalCalendarMutation &&
     interpretation.outcome === 'auto_create' &&
     interpretation.proposedAction
   ) {

@@ -10,6 +10,9 @@ import type {
   FinanceBudget,
   Flashcard,
   Goal,
+  GoogleCalendarAuditLog,
+  GoogleCalendarEvent,
+  GoogleCalendarRecord,
   Habit,
   HabitLog,
   IntegrationConnection,
@@ -71,6 +74,9 @@ export type TableMap = {
   ai_memories: AiMemory;
   notifications: NotificationItem;
   integration_connections: IntegrationConnection;
+  google_calendars: GoogleCalendarRecord;
+  google_calendar_events: GoogleCalendarEvent;
+  google_calendar_audit_logs: GoogleCalendarAuditLog;
 };
 
 export type UserTableName = Exclude<keyof TableMap, 'profiles'>;

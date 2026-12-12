@@ -586,7 +586,10 @@ export type AiPendingActionType =
   | 'set_daily_priorities'
   | 'create_note'
   | 'create_revision'
-  | 'create_study_plan_tasks';
+  | 'create_study_plan_tasks'
+  | 'create_google_calendar_event'
+  | 'update_google_calendar_event'
+  | 'delete_google_calendar_event';
 
 export interface AiPendingAction {
   type: AiPendingActionType;
@@ -658,4 +661,85 @@ export interface IntegrationConnection {
   last_checked_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface GoogleCalendarRecord {
+  id: string;
+  user_id: string;
+  connection_id: string;
+  google_calendar_id: string;
+  summary: string;
+  description: string;
+  time_zone: string;
+  access_role: string;
+  background_color: string;
+  is_primary: boolean;
+  selected: boolean;
+  sync_token: string | null;
+  last_synced_at: string | null;
+  sync_status: 'idle' | 'syncing' | 'synced' | 'error';
+  sync_started_at: string | null;
+  last_error_code: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GoogleCalendarAttendee {
+  email: string;
+  displayName?: string;
+  responseStatus?: string;
+  organizer?: boolean;
+  self?: boolean;
+}
+
+export interface GoogleCalendarEvent {
+  id: string;
+  user_id: string;
+  calendar_record_id: string;
+  google_calendar_id: string;
+  google_event_id: string;
+  recurring_event_id: string | null;
+  original_start_at: string | null;
+  original_start_date: string | null;
+  ical_uid: string;
+  etag: string;
+  status: 'confirmed' | 'tentative' | 'cancelled';
+  summary: string;
+  description: string;
+  location: string;
+  html_link: string;
+  is_all_day: boolean;
+  start_at: string | null;
+  end_at: string | null;
+  start_date: string;
+  end_date: string;
+  event_time_zone: string;
+  recurrence: string[];
+  attendees: GoogleCalendarAttendee[];
+  organizer_email: string;
+  organizer_display_name: string;
+  source_attribution: 'google_calendar' | 'arc_ui' | 'arc_command' | 'arc_chat';
+  arc_request_id: string | null;
+  google_updated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GoogleCalendarAuditLog {
+  id: string;
+  user_id: string;
+  action:
+    | 'sync_full'
+    | 'sync_incremental'
+    | 'sync_resync'
+    | 'create_event'
+    | 'update_event'
+    | 'delete_event';
+  google_calendar_id: string;
+  google_event_id: string;
+  arc_request_id: string | null;
+  status: 'success' | 'failed' | 'conflict' | 'skipped';
+  error_code: string | null;
+  event_count: number;
+  created_at: string;
 }

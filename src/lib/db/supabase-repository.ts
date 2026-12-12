@@ -48,6 +48,9 @@ const ALL_USER_TABLES: UserTableName[] = [
   'ai_memories',
   'notifications',
   'integration_connections',
+  'google_calendars',
+  'google_calendar_events',
+  'google_calendar_audit_logs',
 ];
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
@@ -249,7 +252,14 @@ export class SupabaseRepository implements ArcRepository {
     const profile = await this.getOrCreateProfile(userId, email);
     const tables = {} as ArcExportSnapshot['tables'];
     for (const tbl of ALL_USER_TABLES) {
-      if (tbl === 'integration_connections') continue;
+      if (
+        tbl === 'integration_connections' ||
+        tbl === 'google_calendars' ||
+        tbl === 'google_calendar_events' ||
+        tbl === 'google_calendar_audit_logs'
+      ) {
+        continue;
+      }
       (tables as Record<string, unknown[]>)[tbl] = await this.list(tbl, userId);
     }
     return {

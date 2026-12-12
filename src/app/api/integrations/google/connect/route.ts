@@ -25,7 +25,9 @@ export async function GET(request: Request) {
   const format = searchParams.get('format') || 'redirect';
 
   const bundle: OAuthScopeBundle =
-    rawBundle === 'gmail' || rawBundle === 'calendar_read' ? rawBundle : 'identity';
+    rawBundle === 'gmail' || rawBundle === 'calendar_read' || rawBundle === 'calendar'
+      ? rawBundle
+      : 'identity';
   const mode: OAuthActionMode =
     rawMode === 'incremental' || rawMode === 'reconnect' ? rawMode : 'connect';
 

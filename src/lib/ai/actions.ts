@@ -1,6 +1,11 @@
 import { findFuzzyDuplicateTask } from '@/lib/ai/command-engine';
 import { stripReasoningMarkup } from '@/lib/ai/provider';
 import {
+  createGoogleCalendarEvent,
+  deleteGoogleCalendarEvent,
+  updateGoogleCalendarEvent,
+} from '@/lib/integrations/google-calendar';
+import {
   structuredPendingActionSchema,
   type CommandDomain,
   type TaskSourceAttribution,
@@ -51,6 +56,7 @@ export interface ExecuteActionOptions {
   domain?: CommandDomain;
   confidence?: TaskSourceAttribution['confidence'];
   matchedEntityLabel?: string | null;
+  timeZone?: string;
 }
 
 export interface ExecuteActionResult {
@@ -488,49 +494,129 @@ export async function executeConfirmedAiAction(
     };
   }
 
-  // create_revision
-  const rev = await repo.insert('revisions', userId, {
-    title: validAction.payload.title,
-    subject_id: validAction.payload.subject_id || null,
-    chapter_id: null,
-    topic_id: null,
-    interval_days: 1,
-    custom_intervals: [1, 3, 7, 14, 30],
-    due_date: validAction.payload.due_date,
-    status: 'pending',
-    confidence_before: 2,
-    confidence_after: null,
-    revision_count: 0,
-    last_revised_at: null,
-  });
-  createdIds.push(rev.id);
+  if (validAction.type === 'create_revision') {
+    const rev = await repo.insert('revisions', userId, {
+      title: validAction.payload.title,
+      subject_id: validAction.payload.subject_id || null,
+      chapter_id: null,
+      topic_id: null,
+      interval_days: 1,
+      custom_intervals: [1, 3, 7, 14, 30],
+      due_date: validAction.payload.due_date,
+      status: 'pending',
+      confidence_before: 2,
+      confidence_after: null,
+      revision_count: 0,
+      last_revised_at: null,
+    });
+    createdIds.push(rev.id);
 
-  const snapshot: TaskSourceAttribution = {
-    taskId: rev.id,
-    domain: 'Study',
-    sourceKind: options.sourceKind || 'ai_chat',
-    sourceExcerpt: options.sourceExcerpt || validAction.summary,
-    confidence: 'high',
-    undoSnapshot: {
-      operation: 'created',
-      table: 'revisions',
-      createdIds: [rev.id],
-    },
-    recordedAt: new Date().toISOString(),
-  };
+    const snapshot: TaskSourceAttribution = {
+      taskId: rev.id,
+      domain: 'Study',
+      sourceKind: options.sourceKind || 'ai_chat',
+      sourceExcerpt: options.sourceExcerpt || validAction.summary,
+      confidence: 'high',
+      undoSnapshot: {
+        operation: 'created',
+        table: 'revisions',
+        createdIds: [rev.id],
+      },
+      recordedAt: new Date().toISOString(),
+    };
 
-  const memory = await repo.insert('ai_memories', userId, {
-    category: 'task_attribution',
-    content: JSON.stringify(snapshot),
-    source_type: options.sourceKind || 'ai_chat',
-    source_id: rev.id,
-  });
+    const memory = await repo.insert('ai_memories', userId, {
+      category: 'task_attribution',
+      content: JSON.stringify(snapshot),
+      source_type: options.sourceKind || 'ai_chat',
+      source_id: rev.id,
+    });
 
+    return {
+      message: `Scheduled revision "${rev.title}" for ${validAction.payload.due_date}.`,
+      createdIds,
+      undoId: memory.id,
+      attribution: snapshot,
+    };
+  }
+
+  if (validAction.type === 'create_google_calendar_event') {
+    const p = validAction.payload;
+    const { event, deduplicated } = await createGoogleCalendarEvent(
+      repo,
+      userId,
+      {
+        calendarId: p.calendar_id,
+        summary: p.summary,
+        description: p.description,
+        location: p.location,
+        isAllDay: p.is_all_day,
+        startDate: p.start_date,
+        endDate: p.end_date,
+        startTime: p.start_time,
+        endTime: p.end_time,
+        durationMinutes: p.duration_minutes,
+        timeZone: options.timeZone || p.time_zone,
+        requestId: p.request_id,
+        sourceAttribution: options.sourceKind === 'command' ? 'arc_command' : 'arc_chat',
+      },
+      options.timeZone || p.time_zone
+    );
+
+    return {
+      message: deduplicated
+        ? `Google Calendar event "${event.summary}" (${event.start_date}) was already created for this request (duplicate prevented).`
+        : `Created Google Calendar event "${event.summary}" on ${event.start_date} (Google ID: ${event.google_event_id}).`,
+      createdIds: [event.id],
+      undoId: null,
+      attribution: null,
+    };
+  }
+
+  if (validAction.type === 'update_google_calendar_event') {
+    const p = validAction.payload;
+    const updated = await updateGoogleCalendarEvent(
+      repo,
+      userId,
+      p.event_record_id,
+      {
+        summary: p.summary,
+        description: p.description,
+        location: p.location,
+        isAllDay: p.is_all_day,
+        startDate: p.start_date,
+        endDate: p.end_date,
+        startTime: p.start_time,
+        endTime: p.end_time,
+        durationMinutes: p.duration_minutes,
+        timeZone: options.timeZone || p.time_zone,
+        expectedEtag: p.expected_etag,
+      },
+      options.timeZone || p.time_zone
+    );
+
+    return {
+      message: `Updated Google Calendar event "${updated.summary}" (${updated.start_date}).`,
+      createdIds: [updated.id],
+      undoId: null,
+      attribution: null,
+    };
+  }
+
+  // delete_google_calendar_event
+  const delPayload = validAction.payload;
+  const delResult = await deleteGoogleCalendarEvent(
+    repo,
+    userId,
+    delPayload.event_record_id
+  );
   return {
-    message: `Scheduled revision "${rev.title}" for ${validAction.payload.due_date}.`,
-    createdIds,
-    undoId: memory.id,
-    attribution: snapshot,
+    message: delResult.alreadyDeletedOnGoogle
+      ? `Event "${delResult.summary}" was already deleted on Google Calendar; removed from ARC cache.`
+      : `Deleted Google Calendar event "${delResult.summary}".`,
+    createdIds: [],
+    undoId: null,
+    attribution: null,
   };
 }
 

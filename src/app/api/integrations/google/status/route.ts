@@ -33,5 +33,22 @@ export async function GET() {
     }
   }
 
-  return NextResponse.json(buildSafeGoogleStatusDto(runtime, connection));
+  let lastCalendarSyncedAt: string | null = null;
+  let syncedCalendarsCount = 0;
+  if (connection && connection.status === 'connected') {
+    const calendars = await repo.list('google_calendars', auth.user.id).catch(() => []);
+    syncedCalendarsCount = calendars.length;
+    for (const cal of calendars) {
+      if (cal.last_synced_at && (!lastCalendarSyncedAt || cal.last_synced_at > lastCalendarSyncedAt)) {
+        lastCalendarSyncedAt = cal.last_synced_at;
+      }
+    }
+  }
+
+  return NextResponse.json(
+    buildSafeGoogleStatusDto(runtime, connection, {
+      lastCalendarSyncedAt,
+      syncedCalendarsCount,
+    })
+  );
 }

@@ -87,6 +87,54 @@ export const createRevisionPayloadSchema = z.object({
   source_excerpt: z.string().max(500).optional(),
 });
 
+export const createGoogleCalendarEventPayloadSchema = z.object({
+  calendar_id: z.string().trim().min(1).optional().default('primary'),
+  summary: z.string().trim().min(1).max(240),
+  description: z.string().max(4000).optional().default(''),
+  location: z.string().max(500).optional().default(''),
+  is_all_day: z.boolean().optional().default(false),
+  start_date: calendarDateSchema,
+  end_date: calendarDateSchema.optional(),
+  start_time: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/)
+    .optional(),
+  end_time: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/)
+    .optional(),
+  duration_minutes: z.number().int().min(5).max(1440).optional().default(60),
+  time_zone: z.string().trim().min(1).max(80).optional().default('Asia/Kolkata'),
+  request_id: z.string().trim().min(8).max(120),
+});
+
+export const updateGoogleCalendarEventPayloadSchema = z.object({
+  event_record_id: z.string().trim().min(1),
+  expected_etag: z.string().optional(),
+  summary: z.string().trim().min(1).max(240).optional(),
+  description: z.string().max(4000).optional(),
+  location: z.string().max(500).optional(),
+  is_all_day: z.boolean().optional(),
+  start_date: calendarDateSchema.optional(),
+  end_date: calendarDateSchema.optional(),
+  start_time: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/)
+    .optional(),
+  end_time: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/)
+    .optional(),
+  duration_minutes: z.number().int().min(5).max(1440).optional(),
+  time_zone: z.string().trim().min(1).max(80).optional(),
+});
+
+export const deleteGoogleCalendarEventPayloadSchema = z.object({
+  event_record_id: z.string().trim().min(1),
+  summary: z.string().trim().min(1).max(240),
+  start_date: calendarDateSchema.optional(),
+});
+
 export const structuredPendingActionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('create_task'),
@@ -122,6 +170,21 @@ export const structuredPendingActionSchema = z.discriminatedUnion('type', [
     type: z.literal('create_revision'),
     summary: z.string().trim().min(1).max(280),
     payload: createRevisionPayloadSchema,
+  }),
+  z.object({
+    type: z.literal('create_google_calendar_event'),
+    summary: z.string().trim().min(1).max(280),
+    payload: createGoogleCalendarEventPayloadSchema,
+  }),
+  z.object({
+    type: z.literal('update_google_calendar_event'),
+    summary: z.string().trim().min(1).max(280),
+    payload: updateGoogleCalendarEventPayloadSchema,
+  }),
+  z.object({
+    type: z.literal('delete_google_calendar_event'),
+    summary: z.string().trim().min(1).max(280),
+    payload: deleteGoogleCalendarEventPayloadSchema,
   }),
 ]);
 

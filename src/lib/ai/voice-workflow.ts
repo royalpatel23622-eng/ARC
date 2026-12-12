@@ -241,6 +241,13 @@ export function buildApprovalPromptSpeech(action: AiPendingAction): string {
   if (action.type === 'delete_tasks') {
     return `Please confirm deletion. Should I ${cleanSummary}? Say yes to confirm, or no to cancel.`;
   }
+  if (
+    action.type === 'create_google_calendar_event' ||
+    action.type === 'update_google_calendar_event' ||
+    action.type === 'delete_google_calendar_event'
+  ) {
+    return `Please confirm this Google Calendar action. Should I ${cleanSummary}? Say yes to confirm, or no to cancel.`;
+  }
   return `I understood. Should I apply: ${cleanSummary}? Please say yes to confirm, or no to cancel.`;
 }
 

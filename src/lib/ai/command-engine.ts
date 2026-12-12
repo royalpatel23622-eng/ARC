@@ -1,4 +1,5 @@
 import { isAiConfigured } from '@/lib/config';
+import { resolveCalendarCommandOrQuery } from '@/lib/ai/calendar-intelligence';
 import { getAiProvider } from '@/lib/ai/provider';
 import { extractTemporalInfo } from '@/lib/ai/date-parser';
 import {
@@ -27,7 +28,7 @@ export interface ClarificationOption {
 }
 
 export interface CommandInterpretation {
-  outcome: 'auto_create' | 'needs_approval' | 'clarify' | 'duplicate';
+  outcome: 'auto_create' | 'needs_approval' | 'clarify' | 'duplicate' | 'query_answer';
   engineUsed: 'groq-validated' | 'deterministic' | 'deterministic-fallback';
   domain: CommandDomain;
   confidence: 'high' | 'medium' | 'low';
@@ -432,6 +433,37 @@ export async function interpretNaturalCommand(params: {
 }): Promise<CommandInterpretation> {
   const rawCommand = params.rawCommand.trim();
   const todayStr = getTodayDateStr(params.profile.timezone);
+
+  // Check deterministic Google Calendar queries & event proposals FIRST (never sends private Calendar data to Groq)
+  const calRes = await resolveCalendarCommandOrQuery({
+    repo: params.repo,
+    userId: params.userId,
+    profile: params.profile,
+    rawText: rawCommand,
+  });
+  if (calRes.handled) {
+    return {
+      outcome: calRes.outcome,
+      engineUsed: 'deterministic',
+      domain: 'Personal',
+      confidence: calRes.outcome === 'clarify' ? 'low' : 'high',
+      reason: calRes.responseText,
+      matchedEntities: {
+        subjectId: null,
+        subjectName: null,
+        projectId: null,
+        projectName: null,
+        examId: null,
+        examName: null,
+        examDate: null,
+      },
+      proposedAction: calRes.outcome === 'needs_approval' ? calRes.proposedAction : null,
+      clarificationQuestion: calRes.outcome === 'clarify' ? calRes.clarificationQuestion : null,
+      clarificationOptions: calRes.outcome === 'clarify' ? calRes.clarificationOptions : [],
+      duplicateTask: null,
+      aiWarning: null,
+    };
+  }
 
   // Check task deletion intent deterministically first (NEVER auto-executes without explicit approval)
   if (isTaskDeletionIntent(rawCommand)) {

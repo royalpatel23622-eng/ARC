@@ -7,6 +7,10 @@ import { parseProposedActionFromText } from '@/lib/ai/actions';
 import { retrieveGroundedAiContext } from '@/lib/ai/context';
 import { getAiProvider } from '@/lib/ai/provider';
 import {
+  isCalendarIntent,
+  resolveCalendarCommandOrQuery,
+} from '@/lib/ai/calendar-intelligence';
+import {
   isTaskDeletionIntent,
   resolveTaskDeletionQuery,
 } from '@/lib/ai/task-deletion';
@@ -58,17 +62,6 @@ export async function POST(request: Request) {
   const auth = await requireApiAuth();
   if (auth.errorResponse) return auth.errorResponse;
 
-  if (!isAiConfigured()) {
-    return NextResponse.json(
-      {
-        configured: false,
-        error:
-          'ARC AI provider credentials are not configured. Set GROQ_API_KEY in .env.local (server-side) to enable ARC AI.',
-      },
-      { status: 503 }
-    );
-  }
-
   const body = await request.json().catch(() => null);
   const parsed = sendMessageSchema.safeParse(body);
   if (!parsed.success) {
@@ -98,18 +91,39 @@ export async function POST(request: Request) {
     sources: [],
   });
 
-  const history = await repo.list('ai_messages', auth.user.id, {
-    eq: { conversation_id: conversationId },
-    orderBy: 'created_at',
-    ascending: true,
-  });
+  // Deterministic Google Calendar intelligence (privacy boundary: NEVER forwarded to Groq)
+  if (isCalendarIntent(parsed.data.message)) {
+    const calRes = await resolveCalendarCommandOrQuery({
+      repo,
+      userId: auth.user.id,
+      profile,
+      rawText: parsed.data.message,
+    });
+    if (calRes.handled) {
+      const pendingAction: AiPendingAction | null =
+        calRes.outcome === 'needs_approval'
+          ? (calRes.proposedAction as unknown as AiPendingAction)
+          : null;
 
-  const grounded = await retrieveGroundedAiContext(
-    repo,
-    auth.user.id,
-    profile,
-    parsed.data.message
-  );
+      const assistantMsg = await repo.insert('ai_messages', auth.user.id, {
+        conversation_id: conversationId,
+        role: 'assistant',
+        content: calRes.responseText,
+        pending_action: pendingAction,
+        action_status: pendingAction ? 'pending' : null,
+        sources: calRes.sources,
+      });
+
+      await repo.update('ai_conversations', auth.user.id, conversationId, {});
+
+      return NextResponse.json({
+        conversationId,
+        userMessage: userMsg,
+        assistantMessage: assistantMsg,
+        clarificationOptions: calRes.outcome === 'clarify' ? calRes.clarificationOptions : [],
+      });
+    }
+  }
 
   // Deterministic grounded task-deletion resolution (always requires explicit confirmation)
   if (isTaskDeletionIntent(parsed.data.message)) {
@@ -148,6 +162,36 @@ export async function POST(request: Request) {
       assistantMessage: assistantMsg,
     });
   }
+
+  if (!isAiConfigured()) {
+    const offlineMsg = await repo.insert('ai_messages', auth.user.id, {
+      conversation_id: conversationId,
+      role: 'assistant',
+      content:
+        'General AI provider credentials (GROQ_API_KEY) are not configured. You can still ask ARC about your Google Calendar schedule, free slots, conflicts, or schedule/update/delete events deterministically.',
+      pending_action: null,
+      action_status: null,
+      sources: [],
+    });
+    return NextResponse.json({
+      conversationId,
+      userMessage: userMsg,
+      assistantMessage: offlineMsg,
+    });
+  }
+
+  const history = await repo.list('ai_messages', auth.user.id, {
+    eq: { conversation_id: conversationId },
+    orderBy: 'created_at',
+    ascending: true,
+  });
+
+  const grounded = await retrieveGroundedAiContext(
+    repo,
+    auth.user.id,
+    profile,
+    parsed.data.message
+  );
 
   const systemPrompt = `You are ARC, the user's private personal command assistant.
 STRICT GROUNDING RULES:

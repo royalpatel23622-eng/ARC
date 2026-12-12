@@ -38,8 +38,11 @@ export interface GoogleIntegrationStatusView {
     grantedScopes: string[];
     gmailPermissionGranted: boolean;
     calendarReadPermissionGranted: boolean;
+    calendarWritePermissionGranted?: boolean;
     gmailSyncImplemented: false;
-    calendarSyncImplemented: false;
+    calendarSyncImplemented: boolean;
+    lastCalendarSyncedAt?: string | null;
+    syncedCalendarsCount?: number;
     tokenStatus: 'none' | 'valid' | 'expired' | 'revoked' | 'error';
     lastErrorCode: string | null;
     updatedAt: string | null;
@@ -137,6 +140,7 @@ export function ConnectedAppsBoard({
   const { showToast } = useToast();
   const [googleStatus, setGoogleStatus] = useState<GoogleIntegrationStatusView | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [syncingCalendar, setSyncingCalendar] = useState(false);
 
   const loadGoogleStatus = useCallback(async () => {
     try {
@@ -185,7 +189,7 @@ export function ConnectedAppsBoard({
   const googleConnected = gConn?.status === 'connected';
 
   const startGoogleOAuth = async (
-    scope: 'identity' | 'gmail' | 'calendar_read',
+    scope: 'identity' | 'gmail' | 'calendar_read' | 'calendar',
     mode: 'connect' | 'incremental' | 'reconnect'
   ) => {
     const returnTo =
@@ -243,11 +247,49 @@ export function ConnectedAppsBoard({
     }
   };
 
+  const handleSyncCalendarNow = async () => {
+    if (syncingCalendar) return;
+    setSyncingCalendar(true);
+    try {
+      const res = await fetch('/api/integrations/google/calendar/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullResync: false }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        calendarsSynced?: number;
+        eventsUpserted?: number;
+        skipped?: boolean;
+      };
+      if (!res.ok) {
+        showToast({
+          title: 'Calendar sync failed',
+          description: json.error || 'Unable to sync Google Calendar.',
+          tone: 'red',
+        });
+        return;
+      }
+      await loadGoogleStatus();
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      showToast({
+        title: json.skipped ? 'Sync already running' : 'Google Calendar synced',
+        description: json.skipped
+          ? 'Another sync is currently completing.'
+          : `${json.calendarsSynced ?? 0} calendar(s) · ${json.eventsUpserted ?? 0} active event(s).`,
+        tone: 'green',
+      });
+    } finally {
+      setSyncingCalendar(false);
+    }
+  };
+
   const specs = useMemo<AppConnectorSpec[]>(() => {
     const supaActive = Boolean(runtime?.supabaseConfigured);
     const groqActive = Boolean(runtime?.aiConfigured);
     const gmailPerm = Boolean(googleConnected && gConn?.gmailPermissionGranted);
-    const calPerm = Boolean(googleConnected && gConn?.calendarReadPermissionGranted);
+    const calReadPerm = Boolean(googleConnected && gConn?.calendarReadPermissionGranted);
+    const calWritePerm = Boolean(googleConnected && gConn?.calendarWritePermissionGranted);
 
     return [
       {
@@ -309,24 +351,38 @@ export function ConnectedAppsBoard({
       {
         id: 'calendar',
         name: 'G-Calendar',
-        subtitle: calPerm
-          ? 'Read scope ready (Phase 3.2)'
-          : googleConnected
-            ? 'Identity linked · Not granted'
-            : 'Not connected',
+        subtitle: calWritePerm
+          ? `Two-way synced (${gConn?.syncedCalendarsCount ?? 0} cal)`
+          : calReadPerm
+            ? 'Read-only synced'
+            : googleConnected
+              ? 'Identity linked · Not granted'
+              : 'Not connected',
         cableColor: '#FBBF24',
         glowColor: 'rgba(251, 191, 36, 0.35)',
-        configured: false,
-        connectedByDefault: false,
-        detailText: calPerm
-          ? `calendar.events.owned.readonly granted for ${gConn?.accountEmail || 'your account'} — calendar sync arrives in Phase 3.2.`
-          : 'Phase 3.1 establishes Google identity without Calendar writes; owned-calendar read arrives in Phase 3.2.',
-        hubActionLabel: calPerm ? 'Scope Ready' : 'Phase 3 OAuth',
-        honestNote: calPerm
-          ? 'Owned-calendar read-only permission is granted safely (no Calendar write permissions requested yet). Event sync activates in Phase 3.2.'
-          : googleConnected
-            ? 'Your Google identity is connected, but Calendar read permission has not been requested yet.'
-            : 'Your interactive Study & Task calendar currently persists directly in ARC. Connect Google below to link your account.',
+        configured: calReadPerm,
+        connectedByDefault: calReadPerm,
+        detailText: calWritePerm
+          ? `calendar.events.owned active for ${gConn?.accountEmail || 'your account'}${
+              gConn?.lastCalendarSyncedAt
+                ? ` · Last sync ${new Date(gConn.lastCalendarSyncedAt).toLocaleString()}`
+                : ''
+            }.`
+          : calReadPerm
+            ? `Read-only Calendar scope active for ${gConn?.accountEmail || 'your account'}. Enable two-way access to create or modify events.`
+            : 'Grant Google Calendar (`calendar.events.owned`) to sync schedules and approve ARC events.',
+        hubActionLabel: calWritePerm
+          ? 'Two-Way Active'
+          : calReadPerm
+            ? 'Read Sync Active'
+            : 'Grant Calendar',
+        honestNote: calWritePerm
+          ? 'Two-way owned-calendar permission (`calendar.events.owned`) is active. Synced events appear in Plan & Study calendars, and edits/creates require explicit preview approval.'
+          : calReadPerm
+            ? 'Read-only owned-calendar permission is active. Upgrade incrementally to `calendar.events.owned` whenever you want ARC to create, update, or delete events after approval.'
+            : googleConnected
+              ? 'Your Google identity is connected, but Calendar permission has not been granted yet.'
+              : 'Connect your Google account below, then enable Google Calendar access incrementally.',
       },
     ];
   }, [runtime, googleConnected, gConn]);
@@ -645,15 +701,28 @@ export function ConnectedAppsBoard({
                         Add Gmail Read
                       </Button>
                     )}
-                    {!gConn?.calendarReadPermissionGranted && (
+                    {!gConn?.calendarWritePermissionGranted && (
                       <Button
                         type="button"
                         size="sm"
                         variant="secondary"
                         disabled={!googleConfigured || !googleVaultReady}
-                        onClick={() => startGoogleOAuth('calendar_read', 'incremental')}
+                        onClick={() => startGoogleOAuth('calendar', 'incremental')}
                       >
-                        Add Calendar Read
+                        {gConn?.calendarReadPermissionGranted
+                          ? 'Enable Two-Way Calendar'
+                          : 'Enable Google Calendar'}
+                      </Button>
+                    )}
+                    {gConn?.calendarReadPermissionGranted && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        loading={syncingCalendar}
+                        onClick={() => void handleSyncCalendarNow()}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" /> Sync Calendar
                       </Button>
                     )}
                     <Button
@@ -717,7 +786,13 @@ export function ConnectedAppsBoard({
 
             {googleConnected && (
               <p className="text-[11px] text-[#8C877E]">
-                Phase 3.1 OAuth vault active. Gmail fetching and Calendar event sync are not active yet (scheduled for Phases 3.2 &amp; 3.4).
+                {gConn?.calendarReadPermissionGranted
+                  ? `Google Calendar sync is active (${gConn.syncedCalendarsCount ?? 0} calendar(s)${
+                      gConn.lastCalendarSyncedAt
+                        ? `, last synced ${new Date(gConn.lastCalendarSyncedAt).toLocaleString()}`
+                        : ''
+                    }). Gmail email triage activates in Phase 3.4.`
+                  : 'Google OAuth vault active. Enable Google Calendar above for two-way sync; Gmail email triage arrives in Phase 3.4.'}
               </p>
             )}
           </div>
@@ -809,13 +884,13 @@ export function ConnectedAppsBoard({
                         >
                           Add Gmail Read Permission
                         </Button>
-                      ) : inspectApp.id === 'calendar' && !gConn?.calendarReadPermissionGranted ? (
+                      ) : inspectApp.id === 'calendar' && !gConn?.calendarWritePermissionGranted ? (
                         <Button
                           type="button"
                           size="sm"
-                          onClick={() => startGoogleOAuth('calendar_read', 'incremental')}
+                          onClick={() => startGoogleOAuth('calendar', 'incremental')}
                         >
-                          Add Calendar Read Permission
+                          Enable Two-Way Calendar Access
                         </Button>
                       ) : (
                         <Button

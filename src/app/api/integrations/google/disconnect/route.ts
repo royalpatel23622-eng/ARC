@@ -48,6 +48,22 @@ export async function POST() {
     connectionId: connection.id,
   });
 
+  // Clean up cached Google Calendar records belonging to the disconnected connection
+  try {
+    const [calEvents, cals] = await Promise.all([
+      repo.list('google_calendar_events', auth.user.id).catch(() => []),
+      repo.list('google_calendars', auth.user.id).catch(() => []),
+    ]);
+    for (const ev of calEvents) {
+      await repo.remove('google_calendar_events', auth.user.id, ev.id).catch(() => false);
+    }
+    for (const cal of cals) {
+      await repo.remove('google_calendars', auth.user.id, cal.id).catch(() => false);
+    }
+  } catch {
+    // Ignore cleanup failures if Phase 3.2 migration is not yet applied
+  }
+
   const updated = await repo.update('integration_connections', auth.user.id, connection.id, {
     google_sub: '',
     account_email: '',

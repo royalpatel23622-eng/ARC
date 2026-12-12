@@ -11,11 +11,13 @@ export const GOOGLE_IDENTITY_SCOPES = ['openid', 'email', 'profile'] as const;
 export const GOOGLE_GMAIL_READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 export const GOOGLE_CALENDAR_READ_SCOPE =
   'https://www.googleapis.com/auth/calendar.events.owned.readonly';
+export const GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE =
+  'https://www.googleapis.com/auth/calendar.events.owned';
 
 export const GOOGLE_OAUTH_STATE_COOKIE = 'arc_google_oauth_state';
 export const OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
 
-export type OAuthScopeBundle = 'identity' | 'gmail' | 'calendar_read';
+export type OAuthScopeBundle = 'identity' | 'gmail' | 'calendar_read' | 'calendar';
 export type OAuthActionMode = 'connect' | 'incremental' | 'reconnect';
 
 const VALID_GOOGLE_ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
@@ -50,6 +52,7 @@ export function buildRequestedScopes(
     if (
       s === GOOGLE_GMAIL_READ_SCOPE ||
       s === GOOGLE_CALENDAR_READ_SCOPE ||
+      s === GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE ||
       GOOGLE_IDENTITY_SCOPES.includes(s as (typeof GOOGLE_IDENTITY_SCOPES)[number])
     ) {
       scopeSet.add(s);
@@ -59,6 +62,8 @@ export function buildRequestedScopes(
     scopeSet.add(GOOGLE_GMAIL_READ_SCOPE);
   } else if (bundle === 'calendar_read') {
     scopeSet.add(GOOGLE_CALENDAR_READ_SCOPE);
+  } else if (bundle === 'calendar') {
+    scopeSet.add(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
   }
   return Array.from(scopeSet);
 }
@@ -66,14 +71,20 @@ export function buildRequestedScopes(
 export function deriveCapabilityFlags(scopes: string[]): {
   gmailEnabled: boolean;
   calendarEnabled: boolean;
+  calendarWriteEnabled: boolean;
 } {
   const set = new Set(scopes);
+  const calendarWriteEnabled =
+    set.has(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE) ||
+    set.has('https://www.googleapis.com/auth/calendar.events') ||
+    set.has('https://www.googleapis.com/auth/calendar');
   return {
     gmailEnabled: set.has(GOOGLE_GMAIL_READ_SCOPE),
     calendarEnabled:
       set.has(GOOGLE_CALENDAR_READ_SCOPE) ||
       set.has('https://www.googleapis.com/auth/calendar.readonly') ||
-      set.has('https://www.googleapis.com/auth/calendar.events.owned'),
+      calendarWriteEnabled,
+    calendarWriteEnabled,
   };
 }
 
@@ -497,8 +508,11 @@ export interface SafeGoogleIntegrationStatusDto {
     grantedScopes: string[];
     gmailPermissionGranted: boolean;
     calendarReadPermissionGranted: boolean;
+    calendarWritePermissionGranted: boolean;
     gmailSyncImplemented: false;
-    calendarSyncImplemented: false;
+    calendarSyncImplemented: true;
+    lastCalendarSyncedAt: string | null;
+    syncedCalendarsCount: number;
     tokenStatus: IntegrationConnection['token_status'];
     lastErrorCode: string | null;
     updatedAt: string | null;
@@ -507,7 +521,8 @@ export interface SafeGoogleIntegrationStatusDto {
 
 export function buildSafeGoogleStatusDto(
   runtime: RuntimeStatus,
-  connection: IntegrationConnection | null
+  connection: IntegrationConnection | null,
+  calendarMeta?: { lastCalendarSyncedAt?: string | null; syncedCalendarsCount?: number }
 ): SafeGoogleIntegrationStatusDto {
   const scopes = connection?.granted_scopes || [];
   const caps = deriveCapabilityFlags(scopes);
@@ -522,8 +537,11 @@ export function buildSafeGoogleStatusDto(
       grantedScopes: scopes,
       gmailPermissionGranted: caps.gmailEnabled,
       calendarReadPermissionGranted: caps.calendarEnabled,
+      calendarWritePermissionGranted: caps.calendarWriteEnabled,
       gmailSyncImplemented: false,
-      calendarSyncImplemented: false,
+      calendarSyncImplemented: true,
+      lastCalendarSyncedAt: calendarMeta?.lastCalendarSyncedAt ?? null,
+      syncedCalendarsCount: calendarMeta?.syncedCalendarsCount ?? 0,
       tokenStatus: connection?.token_status || 'none',
       lastErrorCode: connection?.last_error_code || null,
       updatedAt: connection?.updated_at || null,

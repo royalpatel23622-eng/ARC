@@ -33,6 +33,8 @@ import {
   FloatingScheduleCalendar,
   type FloatingCalendarItem,
 } from '@/components/calendar/FloatingScheduleCalendar';
+import { GoogleCalendarModals } from '@/components/calendar/GoogleCalendarModals';
+import { useGoogleCalendarData } from '@/components/calendar/useGoogleCalendarData';
 import { FocusRingProgress, ReadinessGauge } from '@/components/motion/MotionPrimitives';
 import { StudyTodoList } from '@/components/study/StudyTodoList';
 import {
@@ -244,6 +246,7 @@ function StudyCenterInner() {
   const [fcBack, setFcBack] = useState('');
   const [fcFormula, setFcFormula] = useState('');
   const [flippedIds, setFlippedIds] = useState<Record<string, boolean>>({});
+  const gcal = useGoogleCalendarData();
 
   const saveTimerCache = useCallback((userId: string, next: FocusTimerState) => {
     if (typeof window === 'undefined') return;
@@ -788,13 +791,17 @@ function StudyCenterInner() {
       });
     });
 
-    return items;
-  }, [data, studyTasks]);
+    return [...gcal.googleFloatingItems, ...items];
+  }, [data, gcal.googleFloatingItems, studyTasks]);
 
   const handleCalendarReschedule = async (
     item: FloatingCalendarItem,
     newDate: string
   ) => {
+    if (item.kind === 'google') {
+      gcal.requestGoogleReschedule(item, newDate);
+      return;
+    }
     if (item.kind === 'revision') {
       await postAction({
         action: 'postpone_revision',
@@ -844,6 +851,10 @@ function StudyCenterInner() {
   };
 
   const handleCalendarSelect = (item: FloatingCalendarItem) => {
+    if (item.kind === 'google') {
+      gcal.selectGoogleItem(item);
+      return;
+    }
     if (item.kind === 'revision') {
       setTab('revisions');
       showToast({
@@ -991,6 +1002,8 @@ function StudyCenterInner() {
           items={studyCalendarItems}
           title="Focus & Revision Schedule"
           defaultView="week"
+          syncState={gcal.syncState}
+          loading={gcal.calLoading}
           onReschedule={handleCalendarReschedule}
           onSelectItem={handleCalendarSelect}
           onQuickAdd={(date) => {
@@ -1354,6 +1367,8 @@ function StudyCenterInner() {
           items={studyCalendarItems}
           title="Weekly Focus & Study Timeline"
           defaultView="week"
+          syncState={gcal.syncState}
+          loading={gcal.calLoading}
           onReschedule={handleCalendarReschedule}
           onSelectItem={handleCalendarSelect}
           onQuickAdd={(date) => {
@@ -2334,6 +2349,21 @@ function StudyCenterInner() {
           </div>
         </form>
       </Modal>
+
+      <GoogleCalendarModals
+        selectedEvent={gcal.selectedGoogleEvent}
+        onCloseDetail={() => gcal.setSelectedGoogleEvent(null)}
+        draft={gcal.googleDraft}
+        onUpdateDraft={gcal.setGoogleDraft}
+        deleteTarget={gcal.deleteGoogleTarget}
+        onRequestDelete={(ev) => gcal.setDeleteGoogleTarget(ev)}
+        onCloseDelete={() => gcal.setDeleteGoogleTarget(null)}
+        calendars={gcal.calendars}
+        writeGranted={gcal.writeGranted}
+        timeZone={gcal.timeZone}
+        onSuccess={gcal.loadGoogleCalendar}
+        onError={(msg) => setError(msg)}
+      />
     </div>
   );
 }

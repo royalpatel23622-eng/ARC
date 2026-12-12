@@ -20,6 +20,8 @@ import {
   FloatingScheduleCalendar,
   type FloatingCalendarItem,
 } from '@/components/calendar/FloatingScheduleCalendar';
+import { GoogleCalendarModals } from '@/components/calendar/GoogleCalendarModals';
+import { useGoogleCalendarData } from '@/components/calendar/useGoogleCalendarData';
 import {
   Badge,
   Button,
@@ -128,6 +130,7 @@ function PlanPageInner() {
 
   const [todayStr, setTodayStr] = useState('');
   const planTrackerRef = useRef(new TaskMutationTracker());
+  const gcal = useGoogleCalendarData();
   const weekBounds = useMemo(
     () => (todayStr ? getWeekBounds(todayStr) : { start: '', end: '' }),
     [todayStr]
@@ -215,7 +218,7 @@ function PlanPageInner() {
 
   const calendarItems = useMemo<FloatingCalendarItem[]>(() => {
     const slotHours = [9, 11, 14, 16, 18];
-    return filteredTasks
+    const taskItems: FloatingCalendarItem[] = filteredTasks
       .filter((t) => Boolean(t.due_date || todayStr))
       .map((t, idx) => {
         const h = slotHours[idx % slotHours.length];
@@ -239,7 +242,8 @@ function PlanPageInner() {
                   : 'ivory',
         };
       });
-  }, [filteredTasks, todayStr]);
+    return [...gcal.googleFloatingItems, ...taskItems];
+  }, [filteredTasks, gcal.googleFloatingItems, todayStr]);
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -567,26 +571,25 @@ function PlanPageInner() {
             </Select>
           </div>
 
-          {filteredTasks.length === 0 ? (
-            <EmptyState
-              icon={<CheckCircle2 className="h-5 w-5" />}
-              title="No matching tasks"
-              description="Create a task with due dates, subtasks, and project or study links."
-              action={
-                <Button size="sm" onClick={() => setTaskModalOpen(true)}>
-                  Add Task
-                </Button>
-              }
-            />
-          ) : taskFilter === 'calendar' ? (
+          {taskFilter === 'calendar' ? (
             <FloatingScheduleCalendar
               items={calendarItems}
-              title="Task Execution Schedule"
+              title="Task & Google Calendar Schedule"
               defaultView="week"
+              syncState={gcal.syncState}
+              loading={gcal.calLoading}
               onReschedule={async (item, newDate) => {
+                if (item.kind === 'google') {
+                  gcal.requestGoogleReschedule(item, newDate);
+                  return;
+                }
                 await patchTask(item.id, { due_date: newDate });
               }}
               onSelectItem={(item) => {
+                if (item.kind === 'google') {
+                  gcal.selectGoogleItem(item);
+                  return;
+                }
                 const match = tasks.find((t) => t.id === item.id);
                 if (match) {
                   void patchTask(match.id, {
@@ -598,6 +601,17 @@ function PlanPageInner() {
                 setNewTaskDue(date);
                 setTaskModalOpen(true);
               }}
+            />
+          ) : filteredTasks.length === 0 ? (
+            <EmptyState
+              icon={<CheckCircle2 className="h-5 w-5" />}
+              title="No matching tasks"
+              description="Create a task with due dates, subtasks, and project or study links."
+              action={
+                <Button size="sm" onClick={() => setTaskModalOpen(true)}>
+                  Add Task
+                </Button>
+              }
             />
           ) : (
             <div className="space-y-3">
@@ -1449,6 +1463,21 @@ function PlanPageInner() {
           </div>
         </form>
       </Modal>
+
+      <GoogleCalendarModals
+        selectedEvent={gcal.selectedGoogleEvent}
+        onCloseDetail={() => gcal.setSelectedGoogleEvent(null)}
+        draft={gcal.googleDraft}
+        onUpdateDraft={gcal.setGoogleDraft}
+        deleteTarget={gcal.deleteGoogleTarget}
+        onRequestDelete={(ev) => gcal.setDeleteGoogleTarget(ev)}
+        onCloseDelete={() => gcal.setDeleteGoogleTarget(null)}
+        calendars={gcal.calendars}
+        writeGranted={gcal.writeGranted}
+        timeZone={gcal.timeZone}
+        onSuccess={gcal.loadGoogleCalendar}
+        onError={(msg) => setError(msg)}
+      />
     </div>
   );
 }

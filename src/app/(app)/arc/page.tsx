@@ -78,11 +78,12 @@ interface BrowserSpeechRecognition {
 }
 
 const SUGGESTED_PROMPTS = [
+  "What's on my schedule today?",
   'What are my top priorities today?',
+  'Check my scheduling conflicts.',
+  'Suggest free 1-hour slots tomorrow.',
+  'Schedule a LeadSense meeting tomorrow at 4 PM for 1 hour.',
   'Which JEE chapters need revision?',
-  'Delete all completed tasks.',
-  'Analyse my last five mock tests.',
-  'Which founders need a follow-up?',
 ];
 
 function ArcVoiceRing({
@@ -288,6 +289,9 @@ export default function ArcAssistantPage() {
   const [continuousMode, setContinuousMode] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [undoIdsByMsg, setUndoIdsByMsg] = useState<Record<string, string>>({});
+  const [clarifyOptionsByMsg, setClarifyOptionsByMsg] = useState<
+    Record<string, Array<{ label: string; resolvedCommand: string }>>
+  >({});
   const [activeApprovalSession, setActiveApprovalSession] =
     useState<BoundApprovalSession | null>(null);
 
@@ -689,6 +693,7 @@ export default function ArcAssistantPage() {
           error?: string;
           conversationId?: string;
           assistantMessage?: AiMessage;
+          clarificationOptions?: Array<{ label: string; resolvedCommand: string }>;
         };
         if (!res.ok) {
           const msg = json.error || 'Unable to contact ARC AI.';
@@ -701,6 +706,12 @@ export default function ArcAssistantPage() {
         await loadChat(json.conversationId || state?.activeConversationId);
 
         const assistantMsg = json.assistantMessage;
+        if (assistantMsg && Array.isArray(json.clarificationOptions) && json.clarificationOptions.length > 0) {
+          setClarifyOptionsByMsg((prev) => ({
+            ...prev,
+            [assistantMsg.id]: json.clarificationOptions!,
+          }));
+        }
         const shouldSpeak = origin === 'voice' || continuousModeRef.current || voiceSpeakEnabled;
 
         if (assistantMsg?.pending_action && assistantMsg.action_status === 'pending') {
@@ -1129,7 +1140,7 @@ export default function ArcAssistantPage() {
                 {speechSupported && (
                   <button
                     type="button"
-                    disabled={!state.configured}
+                    disabled={sending}
                     onClick={toggleContinuousVoiceMode}
                     aria-pressed={continuousMode}
                     className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-40 ${
@@ -1221,7 +1232,7 @@ export default function ArcAssistantPage() {
                     <button
                       key={sp}
                       type="button"
-                      disabled={!state.configured || sending}
+                      disabled={sending}
                       onClick={() => void sendMessage(sp, true, 'text')}
                       className="rounded-full border border-[#32323A] bg-[#1A1A1F] px-3.5 py-2 text-xs text-[#F5E7C6] hover:border-[#FF6D1F] disabled:opacity-45 cursor-pointer transition-colors"
                     >
@@ -1257,6 +1268,22 @@ export default function ArcAssistantPage() {
                         >
                           {s.type}: {s.title}
                         </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {clarifyOptionsByMsg[m.id] && clarifyOptionsByMsg[m.id].length > 0 && (
+                    <div className="flex flex-wrap gap-2 pl-1">
+                      {clarifyOptionsByMsg[m.id].map((opt) => (
+                        <button
+                          key={`${m.id}-${opt.label}`}
+                          type="button"
+                          disabled={sending}
+                          onClick={() => void sendMessage(opt.resolvedCommand, false, 'text')}
+                          className="rounded-full border border-[#FF6D1F]/45 bg-[#1C1C22] px-3 py-1.5 text-xs font-medium text-[#FAF3E1] hover:border-[#FF6D1F] cursor-pointer"
+                        >
+                          {opt.label}
+                        </button>
                       ))}
                     </div>
                   )}
@@ -1378,9 +1405,9 @@ export default function ArcAssistantPage() {
                   placeholder={
                     state.configured
                       ? 'Ask anything or tap mic...'
-                      : 'Configure GROQ_API_KEY in .env.local to enable ARC'
+                      : 'Ask Calendar / schedule commands, or configure GROQ_API_KEY for general AI...'
                   }
-                  disabled={!state.configured || sending}
+                  disabled={sending}
                   className="min-h-[42px] border-0 bg-transparent px-0 text-sm text-[#FAF3E1] placeholder:text-[#8E8A82] focus:ring-0"
                 />
               </div>
@@ -1388,7 +1415,7 @@ export default function ArcAssistantPage() {
               <button
                 type="button"
                 onClick={toggleSingleMic}
-                disabled={!state.configured || sending}
+                disabled={sending}
                 aria-label={
                   consoleState === 'listening' || consoleState === 'awaiting_approval'
                     ? 'Stop listening'
@@ -1443,7 +1470,7 @@ export default function ArcAssistantPage() {
               {prompt.trim() && (
                 <button
                   type="submit"
-                  disabled={!state.configured || sending}
+                  disabled={sending}
                   aria-label="Send prompt"
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#FF6D1F] text-[#FAF3E1] hover:opacity-90 disabled:opacity-40 cursor-pointer transition-opacity"
                 >

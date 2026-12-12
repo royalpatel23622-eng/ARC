@@ -78,9 +78,11 @@ export async function POST(request: Request) {
   }
 
   try {
+    const profile = await repo.getOrCreateProfile(auth.user.id, auth.user.email);
     const execResult = await executeConfirmedAiAction(repo, auth.user.id, msg.pending_action, {
       sourceKind: 'ai_chat',
       sourceExcerpt: msg.pending_action.summary,
+      timeZone: profile.timezone,
     });
     const updated = await repo.update('ai_messages', auth.user.id, msg.id, {
       action_status: 'confirmed',

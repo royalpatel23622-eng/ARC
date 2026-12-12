@@ -49,6 +49,9 @@ const ALL_USER_TABLES: UserTableName[] = [
   'ai_memories',
   'notifications',
   'integration_connections',
+  'google_calendars',
+  'google_calendar_events',
+  'google_calendar_audit_logs',
 ];
 
 interface LocalStoreData {
@@ -353,6 +356,10 @@ export class LocalRepository implements ArcRepository {
         store.tables.ai_messages = store.tables.ai_messages.filter(
           (m) => !(m.conversation_id === id && m.user_id === userId)
         );
+      } else if (table === 'google_calendars') {
+        store.tables.google_calendar_events = store.tables.google_calendar_events.filter(
+          (ev) => !(ev.calendar_record_id === id && ev.user_id === userId)
+        );
       }
 
       await writeStore(store, this.storeFile);
@@ -364,7 +371,14 @@ export class LocalRepository implements ArcRepository {
     const profile = await this.getOrCreateProfile(userId, email);
     const tables = {} as ArcExportSnapshot['tables'];
     for (const tbl of ALL_USER_TABLES) {
-      if (tbl === 'integration_connections') continue;
+      if (
+        tbl === 'integration_connections' ||
+        tbl === 'google_calendars' ||
+        tbl === 'google_calendar_events' ||
+        tbl === 'google_calendar_audit_logs'
+      ) {
+        continue;
+      }
       (tables as Record<string, unknown[]>)[tbl] = await this.list(tbl, userId);
     }
     return {

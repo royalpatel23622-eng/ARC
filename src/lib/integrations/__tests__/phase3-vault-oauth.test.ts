@@ -12,6 +12,7 @@ import {
   buildSafeGoogleStatusDto,
   computePkceS256Challenge,
   createSignedOAuthState,
+  GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE,
   GOOGLE_CALENDAR_READ_SCOPE,
   GOOGLE_GMAIL_READ_SCOPE,
   GOOGLE_IDENTITY_SCOPES,
@@ -567,6 +568,11 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
     expect(addCalendar.some((s) => s.endsWith('/calendar.events'))).toBe(false);
     expect(addCalendar.some((s) => s.endsWith('/calendar.events.owned'))).toBe(false);
 
+    const addCalendarOwned = buildRequestedScopes(addGmail, 'calendar');
+    expect(addCalendarOwned).toContain(GOOGLE_GMAIL_READ_SCOPE);
+    expect(addCalendarOwned).toContain(GOOGLE_CALENDAR_EVENTS_OWNED_SCOPE);
+    expect(addCalendarOwned.some((s) => s.endsWith('/calendar'))).toBe(false);
+
     const existing: IntegrationConnection = {
       id: 'conn-1',
       user_id: 'u-1',
@@ -651,7 +657,8 @@ describe('Phase 3.1 — OAuth PKCE, State/Nonce, ID Token & Incremental Lifecycl
     expect(serialized).not.toContain('sensitive-sub-identifier');
     expect(serialized).not.toContain('refresh_token');
     expect(dto.connection.gmailSyncImplemented).toBe(false);
-    expect(dto.connection.calendarSyncImplemented).toBe(false);
+    expect(dto.connection.calendarSyncImplemented).toBe(true);
+    expect(dto.connection.calendarWritePermissionGranted).toBe(false);
   });
 
   it('rejects open-redirect bypass vectors in returnTo while preserving approved internal paths', () => {
