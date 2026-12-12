@@ -12,12 +12,13 @@ const PUBLIC_PATHS = [
 ];
 
 function isPublicPath(pathname: string): boolean {
-  if (PUBLIC_PATHS.includes(pathname)) return true;
-  if (pathname.startsWith('/icons/')) return true;
-  if (pathname.startsWith('/_next/')) return true;
-  if (pathname.startsWith('/api/health')) return true;
-  if (pathname.startsWith('/api/auth/')) return true;
-  if (pathname === '/api/cron/briefings') return true;
+  const normalized = pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  if (PUBLIC_PATHS.includes(normalized)) return true;
+  if (normalized.startsWith('/icons/')) return true;
+  if (normalized.startsWith('/_next/')) return true;
+  if (normalized.startsWith('/api/health')) return true;
+  if (normalized.startsWith('/api/auth/')) return true;
+  if (normalized === '/api/cron/briefings' || normalized.startsWith('/api/cron/')) return true;
   return false;
 }
 
@@ -115,6 +116,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!api/cron(?:/|$)|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 };
