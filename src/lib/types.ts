@@ -633,3 +633,29 @@ export interface NotificationItem {
   due_at: string | null;
   created_at: string;
 }
+
+export type IntegrationConnectionStatus =
+  | 'disconnected'
+  | 'connected'
+  | 'expired'
+  | 'revoked'
+  | 'error';
+
+export type IntegrationTokenStatus = 'none' | 'valid' | 'expired' | 'revoked' | 'error';
+
+export interface IntegrationConnection {
+  id: string;
+  user_id: string;
+  provider: 'google';
+  google_sub: string;
+  account_email: string;
+  status: IntegrationConnectionStatus;
+  granted_scopes: string[];
+  gmail_enabled: boolean;
+  calendar_enabled: boolean;
+  token_status: IntegrationTokenStatus;
+  last_error_code: string | null;
+  last_checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+}

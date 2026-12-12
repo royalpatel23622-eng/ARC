@@ -48,6 +48,7 @@ const ALL_USER_TABLES: UserTableName[] = [
   'ai_messages',
   'ai_memories',
   'notifications',
+  'integration_connections',
 ];
 
 interface LocalStoreData {
@@ -363,6 +364,7 @@ export class LocalRepository implements ArcRepository {
     const profile = await this.getOrCreateProfile(userId, email);
     const tables = {} as ArcExportSnapshot['tables'];
     for (const tbl of ALL_USER_TABLES) {
+      if (tbl === 'integration_connections') continue;
       (tables as Record<string, unknown[]>)[tbl] = await this.list(tbl, userId);
     }
     return {

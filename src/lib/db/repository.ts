@@ -12,6 +12,7 @@ import type {
   Goal,
   Habit,
   HabitLog,
+  IntegrationConnection,
   Interaction,
   JournalEntry,
   Milestone,
@@ -69,6 +70,7 @@ export type TableMap = {
   ai_messages: AiMessage;
   ai_memories: AiMemory;
   notifications: NotificationItem;
+  integration_connections: IntegrationConnection;
 };
 
 export type UserTableName = Exclude<keyof TableMap, 'profiles'>;

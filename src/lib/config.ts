@@ -15,6 +15,19 @@ export interface RuntimeStatus {
   aiModel: string;
   allowlistedEmailConfigured: boolean;
   mode: 'supabase' | 'local';
+  googleOAuthConfigured: boolean;
+  googleOAuthPartial: boolean;
+  googleOAuthError: string | null;
+  integrationVaultReady: boolean;
+}
+
+export interface GoogleOAuthConfig {
+  configured: boolean;
+  partial: boolean;
+  error: string | null;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
 }
 
 export function getSupabasePublicConfig(): SupabasePublicConfig {
@@ -115,10 +128,101 @@ export function getAiEndpointConfig() {
   };
 }
 
+export function getGoogleOAuthConfig(): GoogleOAuthConfig {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+  const explicitRedirect = process.env.GOOGLE_REDIRECT_URI?.trim() || '';
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() || '';
+
+  let redirectUri = '';
+  if (explicitRedirect) {
+    redirectUri = explicitRedirect;
+  } else if (appUrl) {
+    redirectUri = `${appUrl.replace(/\/$/, '')}/api/integrations/google/callback`;
+  }
+
+  if (!clientId && !clientSecret && !explicitRedirect) {
+    return {
+      configured: false,
+      partial: false,
+      error: null,
+      clientId: '',
+      clientSecret: '',
+      redirectUri,
+    };
+  }
+
+  if (!clientId || !clientSecret) {
+    return {
+      configured: false,
+      partial: true,
+      error:
+        'Google OAuth is partially configured. Both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set server-side.',
+      clientId,
+      clientSecret,
+      redirectUri,
+    };
+  }
+
+  if (!redirectUri) {
+    return {
+      configured: false,
+      partial: true,
+      error:
+        'Google OAuth requires GOOGLE_REDIRECT_URI or NEXT_PUBLIC_APP_URL to enforce an exact registered callback URL.',
+      clientId,
+      clientSecret,
+      redirectUri: '',
+    };
+  }
+
+  try {
+    const parsed = new URL(redirectUri);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return {
+        configured: false,
+        partial: true,
+        error: 'Google OAuth redirect URI must use https:// or http://.',
+        clientId,
+        clientSecret,
+        redirectUri: '',
+      };
+    }
+  } catch {
+    return {
+      configured: false,
+      partial: true,
+      error: 'Google OAuth redirect URI is not a valid URL.',
+      clientId,
+      clientSecret,
+      redirectUri: '',
+    };
+  }
+
+  return {
+    configured: true,
+    partial: false,
+    error: null,
+    clientId,
+    clientSecret,
+    redirectUri,
+  };
+}
+
+export function isIntegrationVaultConfigured(): boolean {
+  const rawKey = process.env.ARC_INTEGRATION_ENCRYPTION_KEY?.trim() || '';
+  if (!rawKey) return false;
+  if (isSupabaseConfigured() && !process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
+    return false;
+  }
+  return true;
+}
+
 export function getRuntimeStatus(): RuntimeStatus {
   const sb = getSupabasePublicConfig();
   const aiConfigured = isAiConfigured();
   const aiConfig = getAiEndpointConfig();
+  const google = getGoogleOAuthConfig();
   return {
     supabaseConfigured: sb.configured,
     supabasePartial: sb.partial,
@@ -128,5 +232,9 @@ export function getRuntimeStatus(): RuntimeStatus {
     aiModel: aiConfig.defaultModel,
     allowlistedEmailConfigured: Boolean(getAllowedEmail()),
     mode: sb.configured ? 'supabase' : 'local',
+    googleOAuthConfigured: google.configured,
+    googleOAuthPartial: google.partial,
+    googleOAuthError: google.error,
+    integrationVaultReady: isIntegrationVaultConfigured(),
   };
 }

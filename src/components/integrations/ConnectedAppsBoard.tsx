@@ -1,8 +1,18 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { Check, ExternalLink, Info, PlugZap, Unplug } from 'lucide-react';
-import { Modal } from '@/components/ui/Primitives';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  ExternalLink,
+  Info,
+  KeyRound,
+  PlugZap,
+  RefreshCw,
+  ShieldCheck,
+  Unplug,
+} from 'lucide-react';
+import { Button, Modal } from '@/components/ui/Primitives';
+import { useToast } from '@/components/ui/ToastProvider';
 
 export interface RuntimeConnectionInfo {
   mode: 'supabase' | 'local';
@@ -11,6 +21,29 @@ export interface RuntimeConnectionInfo {
   allowlistedEmailConfigured?: boolean;
   aiProvider?: string;
   aiModel?: string;
+  googleOAuthConfigured?: boolean;
+  googleOAuthPartial?: boolean;
+  googleOAuthError?: string | null;
+  integrationVaultReady?: boolean;
+}
+
+export interface GoogleIntegrationStatusView {
+  configured: boolean;
+  partial: boolean;
+  vaultReady: boolean;
+  configError: string | null;
+  connection: {
+    status: 'disconnected' | 'connected' | 'expired' | 'revoked' | 'error';
+    accountEmail: string;
+    grantedScopes: string[];
+    gmailPermissionGranted: boolean;
+    calendarReadPermissionGranted: boolean;
+    gmailSyncImplemented: false;
+    calendarSyncImplemented: false;
+    tokenStatus: 'none' | 'valid' | 'expired' | 'revoked' | 'error';
+    lastErrorCode: string | null;
+    updatedAt: string | null;
+  };
 }
 
 interface AppConnectorSpec {
@@ -101,9 +134,121 @@ export function ConnectedAppsBoard({
   hubSummary?: string;
   className?: string;
 }) {
+  const { showToast } = useToast();
+  const [googleStatus, setGoogleStatus] = useState<GoogleIntegrationStatusView | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
+
+  const loadGoogleStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/integrations/google/status');
+      if (res.ok) {
+        const json = (await res.json()) as GoogleIntegrationStatusView;
+        setGoogleStatus(json);
+      }
+    } catch {
+      // Keep UI functional when status endpoint is temporarily unreachable
+    }
+  }, []);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => void loadGoogleStatus(), 0);
+    return () => window.clearTimeout(t);
+  }, [loadGoogleStatus]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const ok = params.get('google');
+    const err = params.get('google_error');
+    if (ok === 'connected') {
+      showToast({
+        title: 'Google account linked',
+        description: 'Encrypted offline credentials saved in ARC server vault.',
+        tone: 'green',
+      });
+    } else if (err) {
+      showToast({
+        title: 'Google connection not completed',
+        description: `OAuth status: ${err.replace(/_/g, ' ')}`,
+        tone: 'red',
+      });
+    }
+  }, [showToast]);
+
+  const gConn = googleStatus?.connection;
+  const googleConfigured = Boolean(
+    googleStatus?.configured ?? runtime?.googleOAuthConfigured
+  );
+  const googleVaultReady = Boolean(
+    googleStatus?.vaultReady ?? runtime?.integrationVaultReady
+  );
+  const googleConnected = gConn?.status === 'connected';
+
+  const startGoogleOAuth = async (
+    scope: 'identity' | 'gmail' | 'calendar_read',
+    mode: 'connect' | 'incremental' | 'reconnect'
+  ) => {
+    const returnTo =
+      typeof window !== 'undefined' ? window.location.pathname : '/business';
+    const target = `/api/integrations/google/connect?scope=${encodeURIComponent(
+      scope
+    )}&mode=${encodeURIComponent(mode)}&returnTo=${encodeURIComponent(returnTo)}&format=json`;
+    try {
+      const res = await fetch(target);
+      const json = (await res.json().catch(() => ({}))) as { authUrl?: string; error?: string };
+      if (!res.ok || !json.authUrl) {
+        showToast({
+          title: 'Cannot start Google OAuth',
+          description: json.error || 'OAuth endpoint rejected the request.',
+          tone: 'red',
+        });
+        return;
+      }
+      window.location.assign(json.authUrl);
+    } catch {
+      showToast({
+        title: 'Network error',
+        description: 'Could not reach Google OAuth start endpoint.',
+        tone: 'red',
+      });
+    }
+  };
+
+  const handleDisconnectGoogle = async () => {
+    if (disconnecting) return;
+    setDisconnecting(true);
+    try {
+      const res = await fetch('/api/integrations/google/disconnect', {
+        method: 'POST',
+      });
+      const json = (await res.json().catch(() => ({}))) as GoogleIntegrationStatusView & {
+        error?: string;
+      };
+      if (!res.ok) {
+        showToast({
+          title: 'Disconnect failed',
+          description: json.error || 'Could not disconnect Google account.',
+          tone: 'red',
+        });
+        return;
+      }
+      setGoogleStatus(json);
+      showToast({
+        title: 'Google account disconnected',
+        description: 'Refresh token revoked and purged from server vault.',
+        tone: 'green',
+      });
+    } finally {
+      setDisconnecting(false);
+    }
+  };
+
   const specs = useMemo<AppConnectorSpec[]>(() => {
     const supaActive = Boolean(runtime?.supabaseConfigured);
     const groqActive = Boolean(runtime?.aiConfigured);
+    const gmailPerm = Boolean(googleConnected && gConn?.gmailPermissionGranted);
+    const calPerm = Boolean(googleConnected && gConn?.calendarReadPermissionGranted);
+
     return [
       {
         id: 'supabase',
@@ -119,7 +264,7 @@ export function ConnectedAppsBoard({
         hubActionLabel: supaActive ? 'Synced' : 'Local Active',
         honestNote: supaActive
           ? 'Supabase URL, publishable key, and authenticated user session are active. Toggle plug to inspect routing status.'
-          : 'ARC is currently persisting all records cleanly into your encrypted local private JSON store.',
+          : 'ARC is currently persisting all records cleanly into your local private JSON store.',
       },
       {
         id: 'groq',
@@ -142,31 +287,49 @@ export function ConnectedAppsBoard({
       {
         id: 'gmail',
         name: 'Gmail',
-        subtitle: 'Not connected',
+        subtitle: gmailPerm
+          ? 'Read scope ready (Phase 3.4)'
+          : googleConnected
+            ? 'Identity linked · Not granted'
+            : 'Not connected',
         cableColor: '#3B82F6',
         glowColor: 'rgba(59, 130, 246, 0.35)',
         configured: false,
         connectedByDefault: false,
-        detailText: 'Phase 3 Google OAuth bridge (read-only triage)',
-        hubActionLabel: 'Phase 3 OAuth',
-        honestNote:
-          'Gmail OAuth credentials are not configured yet. Automatic email task extraction is planned for Phase 3 with explicit user approval before any external action.',
+        detailText: gmailPerm
+          ? `gmail.readonly granted for ${gConn?.accountEmail || 'your account'} — email sync arrives in Phase 3.4.`
+          : 'Phase 3.1 establishes Google OAuth identity first; grant gmail.readonly incrementally when ready.',
+        hubActionLabel: gmailPerm ? 'Scope Ready' : 'Phase 3 OAuth',
+        honestNote: gmailPerm
+          ? 'Read-only Gmail permission is stored cleanly via your unified Google connection. Active email triage & sync will roll out in Phase 3.4.'
+          : googleConnected
+            ? 'Your Google identity is connected, but Gmail access has not been requested yet. Add read-only permission incrementally whenever ready.'
+            : 'Connect your Google account below first (identity-only), then add Gmail Read-Only incrementally.',
       },
       {
         id: 'calendar',
         name: 'G-Calendar',
-        subtitle: 'Not connected',
+        subtitle: calPerm
+          ? 'Read scope ready (Phase 3.2)'
+          : googleConnected
+            ? 'Identity linked · Not granted'
+            : 'Not connected',
         cableColor: '#FBBF24',
         glowColor: 'rgba(251, 191, 36, 0.35)',
         configured: false,
         connectedByDefault: false,
-        detailText: 'Phase 3 Calendar two-way event sync',
-        hubActionLabel: 'Phase 3 OAuth',
-        honestNote:
-          'Google Calendar OAuth is not connected yet. Your interactive Study & Task calendar currently persists directly in ARC without external sync.',
+        detailText: calPerm
+          ? `calendar.events.owned.readonly granted for ${gConn?.accountEmail || 'your account'} — calendar sync arrives in Phase 3.2.`
+          : 'Phase 3.1 establishes Google identity without Calendar writes; owned-calendar read arrives in Phase 3.2.',
+        hubActionLabel: calPerm ? 'Scope Ready' : 'Phase 3 OAuth',
+        honestNote: calPerm
+          ? 'Owned-calendar read-only permission is granted safely (no Calendar write permissions requested yet). Event sync activates in Phase 3.2.'
+          : googleConnected
+            ? 'Your Google identity is connected, but Calendar read permission has not been requested yet.'
+            : 'Your interactive Study & Task calendar currently persists directly in ARC. Connect Google below to link your account.',
       },
     ];
-  }, [runtime]);
+  }, [runtime, googleConnected, gConn]);
 
   const [pluggedOverrides, setPluggedOverrides] = useState<
     Partial<Record<AppConnectorSpec['id'], boolean>>
@@ -416,6 +579,148 @@ export function ConnectedAppsBoard({
               Click any tile for live connection details
             </span>
           </div>
+
+          {/* Unified Google Account OAuth Panel (Phase 3.1) */}
+          <div
+            data-testid="google-oauth-panel"
+            className="mt-4 rounded-xl border border-[#2C2C34] bg-[#141416] p-3.5 sm:p-4 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-[#FF6D1F]" />
+                  <span className="text-sm font-semibold text-[#FAF3E1]">
+                    Unified Google Account
+                  </span>
+                  <span
+                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                      gConn?.status === 'connected'
+                        ? 'bg-[#3F9E6E]/20 text-[#3F9E6E]'
+                        : gConn?.status === 'expired' || gConn?.status === 'error'
+                          ? 'bg-[#D99B26]/20 text-[#D99B26]'
+                          : 'bg-[#26262C] text-[#A39E93]'
+                    }`}
+                  >
+                    {gConn?.status ? gConn.status.toUpperCase() : 'DISCONNECTED'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[#A39E93] break-words">
+                  {gConn?.accountEmail ? (
+                    <>
+                      Linked account:{' '}
+                      <span className="font-mono text-[#FAF3E1]">{gConn.accountEmail}</span>
+                      {' · '}Token status: {gConn.tokenStatus}
+                    </>
+                  ) : !googleConfigured || !googleVaultReady ? (
+                    googleStatus?.configError ||
+                    'Google OAuth & AES-256-GCM vault env vars not configured yet on this server.'
+                  ) : (
+                    'Link your Google identity first; Gmail & Calendar scopes are granted incrementally later.'
+                  )}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(!googleConnected || gConn?.status === 'revoked' || gConn?.status === 'disconnected') && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!googleConfigured || !googleVaultReady}
+                    onClick={() => startGoogleOAuth('identity', 'connect')}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" /> Connect Google
+                  </Button>
+                )}
+
+                {googleConnected && (
+                  <>
+                    {!gConn?.gmailPermissionGranted && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={!googleConfigured || !googleVaultReady}
+                        onClick={() => startGoogleOAuth('gmail', 'incremental')}
+                      >
+                        Add Gmail Read
+                      </Button>
+                    )}
+                    {!gConn?.calendarReadPermissionGranted && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={!googleConfigured || !googleVaultReady}
+                        onClick={() => startGoogleOAuth('calendar_read', 'incremental')}
+                      >
+                        Add Calendar Read
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={!googleConfigured || !googleVaultReady}
+                      onClick={() => startGoogleOAuth('identity', 'reconnect')}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Reconnect
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="danger"
+                      loading={disconnecting}
+                      onClick={() => void handleDisconnectGoogle()}
+                    >
+                      <Unplug className="h-3.5 w-3.5" /> Disconnect
+                    </Button>
+                  </>
+                )}
+
+                {(gConn?.status === 'expired' || gConn?.status === 'error') && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!googleConfigured || !googleVaultReady}
+                      onClick={() => startGoogleOAuth('identity', 'reconnect')}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Reconnect Google
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="danger"
+                      loading={disconnecting}
+                      onClick={() => void handleDisconnectGoogle()}
+                    >
+                      Disconnect
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {gConn && gConn.grantedScopes.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#242429]">
+                <span className="text-[11px] text-[#8C877E] mr-1">Granted scopes:</span>
+                {gConn.grantedScopes.map((scope) => (
+                  <span
+                    key={scope}
+                    className="rounded border border-[#2C2C34] bg-[#1C1C20] px-2 py-0.5 font-mono text-[10px] text-[#F5E7C6]"
+                  >
+                    {scope.replace('https://www.googleapis.com/auth/', '')}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {googleConnected && (
+              <p className="text-[11px] text-[#8C877E]">
+                Phase 3.1 OAuth vault active. Gmail fetching and Calendar event sync are not active yet (scheduled for Phases 3.2 &amp; 3.4).
+              </p>
+            )}
+          </div>
         </div>
       </section>
 
@@ -475,9 +780,55 @@ export function ConnectedAppsBoard({
                 </button>
               </div>
             ) : (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface p-3 text-xs text-muted">
-                <span>Credentials are managed strictly via server environment variables.</span>
-                <ExternalLink className="h-4 w-4 shrink-0 text-accent" />
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface p-3 text-xs text-muted">
+                  <span>
+                    {googleConfigured && googleVaultReady
+                      ? 'Google OAuth & encrypted server vault are ready.'
+                      : 'Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET & ARC_INTEGRATION_ENCRYPTION_KEY on the server.'}
+                  </span>
+                  <ExternalLink className="h-4 w-4 shrink-0 text-accent" />
+                </div>
+                {(inspectApp.id === 'gmail' || inspectApp.id === 'calendar') &&
+                  googleConfigured &&
+                  googleVaultReady && (
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {!googleConnected ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => startGoogleOAuth('identity', 'connect')}
+                        >
+                          Connect Google Identity
+                        </Button>
+                      ) : inspectApp.id === 'gmail' && !gConn?.gmailPermissionGranted ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => startGoogleOAuth('gmail', 'incremental')}
+                        >
+                          Add Gmail Read Permission
+                        </Button>
+                      ) : inspectApp.id === 'calendar' && !gConn?.calendarReadPermissionGranted ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => startGoogleOAuth('calendar_read', 'incremental')}
+                        >
+                          Add Calendar Read Permission
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => startGoogleOAuth('identity', 'reconnect')}
+                        >
+                          Reconnect Google
+                        </Button>
+                      )}
+                    </div>
+                  )}
               </div>
             )}
           </div>
