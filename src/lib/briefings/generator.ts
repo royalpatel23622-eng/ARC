@@ -2,6 +2,11 @@ import { findFreeTimeSlots, findSchedulingConflicts } from '@/lib/ai/calendar-in
 import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
 import type { BriefingStoreAdapter } from '@/lib/briefings/cron-store';
 import {
+  extractSafeBriefingErrorInfo,
+  logBriefingDiagnostic,
+  wrapBriefingStageError,
+} from '@/lib/briefings/diagnostics';
+import {
   fetchGmailUnreadHighlights,
   type GmailFetcherFn,
   type GmailHighlightsResult,
@@ -139,7 +144,9 @@ export async function generateAndSaveBriefingReport(
     params.store.list('google_calendars', params.userId),
     params.store.list('google_calendar_events', params.userId),
     params.store.list('integration_connections', params.userId),
-  ]);
+  ]).catch((err) => {
+    throw wrapBriefingStageError('load_user_data', err);
+  });
 
   const googleConnection: IntegrationConnection | null =
     connections.find((c) => c.provider === 'google') || null;
@@ -164,13 +171,66 @@ export async function generateAndSaveBriefingReport(
     calendarNameMap[cal.google_calendar_id] = cal.summary || 'Google Calendar';
   }
 
-  const expandedTwoDays = expandCalendarEventsForRange(
-    calendarEvents,
-    reportDate,
-    tomorrowDate,
-    tz,
-    calendarNameMap
-  ).filter((o) => o.status !== 'cancelled');
+  let expandedTwoDays: ExpandedCalendarOccurrence[] = [];
+  let conflicts: string[] = [];
+  let freeSlots: string[] = [];
+  try {
+    try {
+      expandedTwoDays = expandCalendarEventsForRange(
+        calendarEvents,
+        reportDate,
+        tomorrowDate,
+        tz,
+        calendarNameMap
+      ).filter((o) => o.status !== 'cancelled');
+    } catch (bulkExpandErr) {
+      // Fall back to per-event expansion so a single malformed legacy calendar row does not crash the entire briefing
+      const bulkInfo = extractSafeBriefingErrorInfo(bulkExpandErr, 'calendar_expansion');
+      logBriefingDiagnostic('warn', 'calendar_bulk_expansion_fallback', {
+        stage: 'calendar_expansion',
+        errorName: bulkInfo.errorName,
+        message: bulkInfo.message,
+      });
+      const recovered: ExpandedCalendarOccurrence[] = [];
+      for (const ev of calendarEvents) {
+        try {
+          const single = expandCalendarEventsForRange(
+            [ev],
+            reportDate,
+            tomorrowDate,
+            tz,
+            calendarNameMap
+          ).filter((o) => o.status !== 'cancelled');
+          recovered.push(...single);
+        } catch (rowErr) {
+          const rowInfo = extractSafeBriefingErrorInfo(rowErr, 'calendar_expansion');
+          logBriefingDiagnostic('warn', 'calendar_row_skipped', {
+            stage: 'calendar_expansion',
+            eventRecordId: ev.id,
+            errorName: rowInfo.errorName,
+            message: rowInfo.message,
+          });
+        }
+      }
+      expandedTwoDays = recovered;
+    }
+
+    const todayEventsPreview = expandedTwoDays.filter(
+      (o) => o.startDate <= reportDate && o.endDate >= reportDate
+    );
+    conflicts = findSchedulingConflicts(todayEventsPreview).map(
+      (c) =>
+        `${c.a.summary} (${formatOccurrenceTimeLabel(c.a)}) overlaps ${c.b.summary} (${formatOccurrenceTimeLabel(c.b)})`
+    );
+    freeSlots = findFreeTimeSlots({
+      occurrences: todayEventsPreview,
+      targetDate: reportDate,
+      timeZone: tz,
+      durationMinutes: 45,
+    }).map((s) => s.label);
+  } catch (calErr) {
+    throw wrapBriefingStageError('calendar_expansion', calErr, 'google_calendar_events');
+  }
 
   const todayEvents = expandedTwoDays.filter(
     (o) => o.startDate <= reportDate && o.endDate >= reportDate
@@ -178,17 +238,6 @@ export async function generateAndSaveBriefingReport(
   const tomorrowEvents = expandedTwoDays.filter(
     (o) => o.startDate <= tomorrowDate && o.endDate >= tomorrowDate
   );
-
-  const conflicts = findSchedulingConflicts(todayEvents).map(
-    (c) =>
-      `${c.a.summary} (${formatOccurrenceTimeLabel(c.a)}) overlaps ${c.b.summary} (${formatOccurrenceTimeLabel(c.b)})`
-  );
-  const freeSlots = findFreeTimeSlots({
-    occurrences: todayEvents,
-    targetDate: reportDate,
-    timeZone: tz,
-    durationMinutes: 45,
-  }).map((s) => s.label);
 
   const calendarConnected =
     Boolean(googleConnection && googleConnection.status === 'connected' && googleCaps?.calendarEnabled);
@@ -555,21 +604,30 @@ export async function generateAndSaveBriefingReport(
     attentionAreas,
   };
 
-  return params.store.upsertBriefingReport(params.userId, params.reportType, reportDate, {
-    timezone: tz,
-    title,
-    summary_text: summaryText,
-    recommended_first_priority: recommendedFirstPriority,
-    sections,
-    speech_text: speechText,
-    source_metadata: {
-      generatedAt: new Date().toISOString(),
-      calendarConnected,
-      gmailConnected: gmailHighlights.connected,
-      taskCountEvaluated: tasks.length,
-      calendarEventsTodayCount: todayEvents.length,
-      completedTodayEvidenceCount: completedTodayTasks.length,
-    },
-    generated_by: params.generatedBy || 'manual',
-  });
+  try {
+    return await params.store.upsertBriefingReport(
+      params.userId,
+      params.reportType,
+      reportDate,
+      {
+        timezone: tz,
+        title,
+        summary_text: summaryText,
+        recommended_first_priority: recommendedFirstPriority,
+        sections,
+        speech_text: speechText,
+        source_metadata: {
+          generatedAt: new Date().toISOString(),
+          calendarConnected,
+          gmailConnected: gmailHighlights.connected,
+          taskCountEvaluated: tasks.length,
+          calendarEventsTodayCount: todayEvents.length,
+          completedTodayEvidenceCount: completedTodayTasks.length,
+        },
+        generated_by: params.generatedBy || 'manual',
+      }
+    );
+  } catch (err) {
+    throw wrapBriefingStageError('briefing_upsert', err, 'briefing_reports');
+  }
 }

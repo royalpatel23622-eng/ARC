@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getActiveCronBriefingStore } from '@/lib/briefings/cron-store';
+import {
+  extractSafeBriefingErrorInfo,
+  logBriefingDiagnostic,
+} from '@/lib/briefings/diagnostics';
 import { runScheduledBriefingsForUser } from '@/lib/briefings/scheduler';
 import { getCronSecret } from '@/lib/config';
 
@@ -36,19 +40,26 @@ function isAuthorizedCronRequest(req: NextRequest): {
 }
 
 async function handleCronInvocation(req: NextRequest) {
+  const correlationId = crypto.randomUUID();
   const authCheck = isAuthorizedCronRequest(req);
   if (!authCheck.ok) {
     return NextResponse.json(
       { error: authCheck.error },
-      { status: authCheck.status }
+      {
+        status: authCheck.status,
+        headers: { 'x-arc-correlation-id': correlationId },
+      }
     );
   }
 
+  let currentStage = 'cron_client_init';
   try {
     const store = getActiveCronBriefingStore();
+    currentStage = 'cron_preferences_read';
     const users = await store.listTargetCronUsers();
     const now = new Date();
 
+    currentStage = 'user_schedule_execution';
     const results = [];
     for (const user of users) {
       const outcome = await runScheduledBriefingsForUser({
@@ -71,17 +82,51 @@ async function handleCronInvocation(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({
-      ok: true,
-      ranAt: now.toISOString(),
+    logBriefingDiagnostic('info', 'completed', {
+      correlationId,
       usersEvaluated: users.length,
-      results,
     });
-  } catch (err) {
-    console.error('[ARC Cron Briefings] execution failed:', err instanceof Error ? err.name : 'unknown_error');
+
     return NextResponse.json(
-      { error: 'Scheduled briefing run encountered an internal error.' },
-      { status: 500 }
+      {
+        ok: true,
+        correlationId,
+        ranAt: now.toISOString(),
+        usersEvaluated: users.length,
+        results,
+      },
+      { headers: { 'x-arc-correlation-id': correlationId } }
+    );
+  } catch (err) {
+    const fallbackStage =
+      currentStage === 'cron_client_init'
+        ? 'cron_client_init'
+        : currentStage === 'cron_preferences_read'
+          ? 'cron_preferences_read'
+          : 'cron_handler';
+    const info = extractSafeBriefingErrorInfo(err, fallbackStage);
+
+    logBriefingDiagnostic('error', 'execution failed', {
+      correlationId,
+      stage: info.stage,
+      table: info.table,
+      errorName: info.errorName,
+      errorCode: info.errorCode,
+      status: info.status,
+      message: info.message,
+      hint: info.hint,
+      causeMessage: info.causeMessage,
+    });
+
+    return NextResponse.json(
+      {
+        error: 'Scheduled briefing run encountered an internal error.',
+        correlationId,
+      },
+      {
+        status: 500,
+        headers: { 'x-arc-correlation-id': correlationId },
+      }
     );
   }
 }

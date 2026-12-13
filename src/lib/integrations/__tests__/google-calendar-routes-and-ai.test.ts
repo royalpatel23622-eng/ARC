@@ -74,6 +74,9 @@ describe('Phase 3.2 — Calendar API Auth, Approval Gates & Private Deterministi
   let repo: LocalRepository;
 
   beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    // Saturday 2026-12-12 09:30:00 Asia/Kolkata (prevents UTC/IST midnight drift against Dec 12-16 fixtures)
+    vi.setSystemTime(new Date('2026-12-12T04:00:00.000Z'));
     vi.clearAllMocks();
     resetRateLimitBuckets();
     process.env.GROQ_API_KEY = 'gsk-test-should-not-receive-calendar-data';
@@ -175,6 +178,7 @@ describe('Phase 3.2 — Calendar API Auth, Approval Gates & Private Deterministi
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     process.env = { ...ORIGINAL_ENV };
     if (tmpDir) {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});

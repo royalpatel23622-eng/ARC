@@ -5,6 +5,12 @@ import {
 } from '@/lib/config';
 import { getRepository } from '@/lib/db';
 import type { ArcRepository, TableMap, UserTableName } from '@/lib/db/repository';
+import {
+  BriefingExecutionError,
+  extractSafeBriefingErrorInfo,
+  logBriefingDiagnostic,
+  toSupabaseStageError,
+} from '@/lib/briefings/diagnostics';
 import { buildServiceRoleClientOptions } from '@/lib/integrations/token-vault';
 import {
   listUserPushSubscriptions,
@@ -151,7 +157,17 @@ export function createRepositoryBriefingStore(
           });
         }
         return results;
-      } catch {
+      } catch (err) {
+        const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : null;
+        if (code !== 'ENOENT') {
+          const info = extractSafeBriefingErrorInfo(err, 'cron_preferences_read');
+          logBriefingDiagnostic('warn', 'local_cron_store_read_failed', {
+            stage: info.stage,
+            errorName: info.errorName,
+            errorCode: info.errorCode,
+            message: info.message,
+          });
+        }
         return [];
       }
     },
@@ -162,7 +178,11 @@ function createCronServiceRoleClient(): SupabaseClient {
   const sb = getSupabasePublicConfig();
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
   if (!sb.configured || !serviceKey) {
-    throw new Error('Supabase cron runner requires SUPABASE_SERVICE_ROLE_KEY.');
+    throw new BriefingExecutionError({
+      stage: 'cron_client_init',
+      code: 'MISSING_SERVICE_ROLE_KEY',
+      message: 'Supabase cron runner requires SUPABASE_SERVICE_ROLE_KEY.',
+    });
   }
   return createClient(sb.url, serviceKey, buildServiceRoleClientOptions(serviceKey));
 }
@@ -176,7 +196,14 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
         .from(table)
         .select('*')
         .eq('user_id', userId);
-      if (error) throw new Error(`Cron store read error (${table}).`);
+      if (error) {
+        throw toSupabaseStageError({
+          stage: 'load_user_data',
+          table,
+          operation: 'Cron select',
+          supabaseError: error,
+        });
+      }
       return (data || []) as TableMap[K][];
     },
     async getProfile(userId) {
@@ -185,7 +212,14 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
         .select('*')
         .eq('id', userId)
         .maybeSingle();
-      if (error) throw new Error('Cron profile read error.');
+      if (error) {
+        throw toSupabaseStageError({
+          stage: 'cron_profiles_read',
+          table: 'profiles',
+          operation: 'Cron profile read',
+          supabaseError: error,
+        });
+      }
       return (data as Profile | null) || null;
     },
     async upsertBriefingReport(userId, reportType, reportDate, payload) {
@@ -202,7 +236,14 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
         )
         .select('*')
         .single();
-      if (error) throw new Error('Cron briefing upsert error.');
+      if (error) {
+        throw toSupabaseStageError({
+          stage: 'briefing_upsert',
+          table: 'briefing_reports',
+          operation: 'Cron briefing upsert',
+          supabaseError: error,
+        });
+      }
       return data as BriefingReport;
     },
     async getDeliveryByKey(userId, deliveryKey, channel = 'web_push') {
@@ -213,7 +254,14 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
         .eq('delivery_key', deliveryKey)
         .eq('channel', channel)
         .maybeSingle();
-      if (error) throw new Error('Cron delivery read error.');
+      if (error) {
+        throw toSupabaseStageError({
+          stage: 'delivery_lookup',
+          table: 'notification_deliveries',
+          operation: 'Cron delivery read',
+          supabaseError: error,
+        });
+      }
       return (data as NotificationDelivery | null) || null;
     },
     async upsertNotificationDelivery(userId, deliveryKey, channel, payload) {
@@ -230,7 +278,14 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
         )
         .select('*')
         .single();
-      if (error) throw new Error('Cron delivery upsert error.');
+      if (error) {
+        throw toSupabaseStageError({
+          stage: 'delivery_upsert',
+          table: 'notification_deliveries',
+          operation: 'Cron delivery upsert',
+          supabaseError: error,
+        });
+      }
       return data as NotificationDelivery;
     },
     async listPushSubscriptions(userId) {
@@ -243,7 +298,14 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
       const { data: prefs, error: prefErr } = await client
         .from('notification_preferences')
         .select('*');
-      if (prefErr) throw new Error('Cron preferences query error.');
+      if (prefErr) {
+        throw toSupabaseStageError({
+          stage: 'cron_preferences_read',
+          table: 'notification_preferences',
+          operation: 'Cron preferences query',
+          supabaseError: prefErr,
+        });
+      }
 
       const prefList = (prefs || []) as NotificationPreference[];
       if (prefList.length === 0) return [];
@@ -255,7 +317,14 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
           'id',
           prefList.map((p) => p.user_id)
         );
-      if (profErr) throw new Error('Cron profiles query error.');
+      if (profErr) {
+        throw toSupabaseStageError({
+          stage: 'cron_profiles_read',
+          table: 'profiles',
+          operation: 'Cron profiles query',
+          supabaseError: profErr,
+        });
+      }
 
       const profMap = new Map<string, Profile>();
       for (const prof of (profiles || []) as Profile[]) {

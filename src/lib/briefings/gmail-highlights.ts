@@ -1,3 +1,7 @@
+import {
+  extractSafeBriefingErrorInfo,
+  logBriefingDiagnostic,
+} from '@/lib/briefings/diagnostics';
 import { deriveCapabilityFlags, createGoogleOAuthClient } from '@/lib/integrations/google-oauth';
 import { getRefreshTokenSecret } from '@/lib/integrations/token-vault';
 import type { IntegrationConnection } from '@/lib/types';
@@ -65,10 +69,22 @@ export async function fetchGmailUnreadHighlights(
     };
   }
 
-  const secret = await getRefreshTokenSecret({
-    userId,
-    connectionId: connection.id,
-  }).catch(() => null);
+  let secret: Awaited<ReturnType<typeof getRefreshTokenSecret>> = null;
+  try {
+    secret = await getRefreshTokenSecret({
+      userId,
+      connectionId: connection.id,
+    });
+  } catch (err) {
+    const info = extractSafeBriefingErrorInfo(err, 'gmail_highlights');
+    logBriefingDiagnostic('warn', 'gmail_vault_secret_unavailable', {
+      stage: info.stage,
+      errorName: info.errorName,
+      errorCode: info.errorCode,
+      message: info.message,
+    });
+    secret = null;
+  }
 
   if (!secret?.refreshToken) {
     return {
@@ -157,7 +173,14 @@ export async function fetchGmailUnreadHighlights(
           : 'No unread inbox messages could be retrieved.',
       messages,
     };
-  } catch {
+  } catch (err) {
+    const info = extractSafeBriefingErrorInfo(err, 'gmail_highlights');
+    logBriefingDiagnostic('warn', 'gmail_highlights_fetch_failed', {
+      stage: info.stage,
+      errorName: info.errorName,
+      errorCode: info.errorCode,
+      message: info.message,
+    });
     return {
       connected: true,
       statusNote: 'Gmail metadata fetch failed temporarily; briefing generated without inbox items.',

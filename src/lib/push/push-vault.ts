@@ -5,6 +5,10 @@ import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabasePublicConfig, isSupabaseConfigured } from '@/lib/config';
 import { getRepository } from '@/lib/db';
+import {
+  BriefingExecutionError,
+  toSupabaseStageError,
+} from '@/lib/briefings/diagnostics';
 import { buildServiceRoleClientOptions } from '@/lib/integrations/token-vault';
 import type {
   NotificationDelivery,
@@ -64,9 +68,12 @@ function createServiceRolePushClient() {
   const sb = getSupabasePublicConfig();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
   if (!sb.configured || !serviceRoleKey) {
-    throw new Error(
-      'SUPABASE_SERVICE_ROLE_KEY is required on the server for Web Push subscription storage in Supabase Mode.'
-    );
+    throw new BriefingExecutionError({
+      stage: 'cron_client_init',
+      code: 'MISSING_SERVICE_ROLE_KEY',
+      message:
+        'SUPABASE_SERVICE_ROLE_KEY is required on the server for Web Push subscription storage in Supabase Mode.',
+    });
   }
   return createClient(sb.url, serviceRoleKey, buildServiceRoleClientOptions(serviceRoleKey));
 }
@@ -144,7 +151,12 @@ export async function listUserPushSubscriptions(
       .eq('user_id', uid)
       .order('updated_at', { ascending: false });
     if (error) {
-      throw new Error('Failed to load push subscriptions.');
+      throw toSupabaseStageError({
+        stage: 'push_subscriptions_read',
+        table: 'push_subscriptions',
+        operation: 'Push subscriptions select',
+        supabaseError: error,
+      });
     }
     return (data || []) as PushSubscriptionRecord[];
   }
@@ -174,7 +186,12 @@ export async function getUserPushSubscriptionById(
       .eq('id', id)
       .maybeSingle();
     if (error) {
-      throw new Error('Failed to inspect push subscription.');
+      throw toSupabaseStageError({
+        stage: 'push_subscriptions_read',
+        table: 'push_subscriptions',
+        operation: 'Push subscription lookup',
+        supabaseError: error,
+      });
     }
     return (data as PushSubscriptionRecord | null) || null;
   }
@@ -206,7 +223,12 @@ export async function upsertUserPushSubscription(
       .select('*')
       .eq('user_id', uid);
     if (listErr) {
-      throw new Error('Failed to inspect existing push subscriptions.');
+      throw toSupabaseStageError({
+        stage: 'push_subscriptions_read',
+        table: 'push_subscriptions',
+        operation: 'Push subscriptions inspect',
+        supabaseError: listErr,
+      });
     }
 
     const existing = ((existingList || []) as PushSubscriptionRecord[]).find(
@@ -236,7 +258,12 @@ export async function upsertUserPushSubscription(
         .select('*')
         .single();
       if (updErr || !updated) {
-        throw new Error('Failed to update push subscription.');
+        throw toSupabaseStageError({
+          stage: 'push_subscription_update',
+          table: 'push_subscriptions',
+          operation: 'Push subscription update',
+          supabaseError: updErr || { message: 'Updated row not returned' },
+        });
       }
       return updated as PushSubscriptionRecord;
     }
@@ -258,7 +285,12 @@ export async function upsertUserPushSubscription(
       .select('*')
       .single();
     if (insErr || !inserted) {
-      throw new Error('Failed to save push subscription.');
+      throw toSupabaseStageError({
+        stage: 'push_subscription_update',
+        table: 'push_subscriptions',
+        operation: 'Push subscription insert',
+        supabaseError: insErr || { message: 'Inserted row not returned' },
+      });
     }
     return inserted as PushSubscriptionRecord;
   }
@@ -349,7 +381,12 @@ export async function updateUserPushSubscription(
       .select('*')
       .maybeSingle();
     if (error) {
-      throw new Error('Failed to update push subscription.');
+      throw toSupabaseStageError({
+        stage: 'push_subscription_update',
+        table: 'push_subscriptions',
+        operation: 'Push subscription patch',
+        supabaseError: error,
+      });
     }
     return (data as PushSubscriptionRecord | null) || null;
   }
@@ -391,7 +428,12 @@ export async function deleteUserPushSubscription(
       .eq('id', id)
       .select('id');
     if (error) {
-      throw new Error('Failed to remove push subscription.');
+      throw toSupabaseStageError({
+        stage: 'push_subscription_update',
+        table: 'push_subscriptions',
+        operation: 'Push subscription delete',
+        supabaseError: error,
+      });
     }
     return Array.isArray(data) && data.length > 0;
   }
@@ -427,7 +469,12 @@ export async function recordServerNotificationDelivery(
       .select('*')
       .single();
     if (error || !data) {
-      throw new Error('Failed to record push notification delivery.');
+      throw toSupabaseStageError({
+        stage: 'delivery_upsert',
+        table: 'notification_deliveries',
+        operation: 'Notification delivery insert',
+        supabaseError: error || { message: 'Inserted delivery row not returned' },
+      });
     }
     return data as NotificationDelivery;
   }

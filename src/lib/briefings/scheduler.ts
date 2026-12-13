@@ -1,4 +1,5 @@
 import type { BriefingStoreAdapter } from '@/lib/briefings/cron-store';
+import { wrapBriefingStageError } from '@/lib/briefings/diagnostics';
 import { generateAndSaveBriefingReport } from '@/lib/briefings/generator';
 import type { GmailFetcherFn } from '@/lib/briefings/gmail-highlights';
 import { formatLocalDate } from '@/lib/domain/calculations';
@@ -127,9 +128,16 @@ export async function runScheduledBriefingsForUser(params: {
       continue;
     }
 
-    const scheduledIso = zonedDateTimeToIso(reportDate, slot.timeHHMM, tz);
-    const scheduledMs = Date.parse(scheduledIso);
-    const diffMinutes = (now.getTime() - scheduledMs) / 60_000;
+    let scheduledIso = '';
+    let scheduledMs = 0;
+    let diffMinutes = 0;
+    try {
+      scheduledIso = zonedDateTimeToIso(reportDate, slot.timeHHMM, tz);
+      scheduledMs = Date.parse(scheduledIso);
+      diffMinutes = (now.getTime() - scheduledMs) / 60_000;
+    } catch (err) {
+      throw wrapBriefingStageError('schedule_window', err, 'notification_preferences');
+    }
 
     if (diffMinutes < -EARLY_TOLERANCE_MINUTES) {
       slotResults.push({
@@ -142,11 +150,11 @@ export async function runScheduledBriefingsForUser(params: {
       continue;
     }
 
-    const existingDelivery = await params.store.getDeliveryByKey(
-      params.userId,
-      deliveryKey,
-      'web_push'
-    );
+    const existingDelivery = await params.store
+      .getDeliveryByKey(params.userId, deliveryKey, 'web_push')
+      .catch((err) => {
+        throw wrapBriefingStageError('delivery_lookup', err, 'notification_deliveries');
+      });
 
     if (existingDelivery) {
       const terminalStatuses = new Set([
@@ -282,7 +290,11 @@ export async function runScheduledBriefingsForUser(params: {
       continue;
     }
 
-    const subscriptions = await params.store.listPushSubscriptions(params.userId);
+    const subscriptions = await params.store
+      .listPushSubscriptions(params.userId)
+      .catch((err) => {
+        throw wrapBriefingStageError('push_subscriptions_read', err, 'push_subscriptions');
+      });
     const activeSubs = subscriptions.filter((s) => s.is_active);
     if (activeSubs.length === 0) {
       const skipped = await params.store.upsertNotificationDelivery(
@@ -328,8 +340,14 @@ export async function runScheduledBriefingsForUser(params: {
       transport: params.pushTransport,
       retryDelayMs: params.retryDelayMs,
       onSubscriptionResult: async (sub, patch) => {
-        await params.store.updatePushSubscription(params.userId, sub.id, patch);
+        try {
+          await params.store.updatePushSubscription(params.userId, sub.id, patch);
+        } catch (err) {
+          throw wrapBriefingStageError('push_subscription_update', err, 'push_subscriptions');
+        }
       },
+    }).catch((err) => {
+      throw wrapBriefingStageError('web_push_dispatch', err);
     });
 
     const nextAttemptCount = (existingDelivery?.attempt_count || 0) + 1;
@@ -340,25 +358,29 @@ export async function runScheduledBriefingsForUser(params: {
           ? 'sent'
           : 'partial_failure';
 
-    const delivery = await params.store.upsertNotificationDelivery(
-      params.userId,
-      deliveryKey,
-      'web_push',
-      {
-        report_id: report.id,
-        notification_type: slot.notificationType,
-        title: announcement.title,
-        body: announcement.body,
-        target_url: announcement.targetUrl,
-        status,
-        attempt_count: nextAttemptCount,
-        devices_attempted: dispatchResult.attempted,
-        devices_succeeded: dispatchResult.succeeded,
-        last_error_code: dispatchResult.lastErrorCode,
-        scheduled_for: scheduledIso,
-        delivered_at: dispatchResult.succeeded > 0 ? now.toISOString() : null,
-      }
-    );
+    const delivery = await params.store
+      .upsertNotificationDelivery(
+        params.userId,
+        deliveryKey,
+        'web_push',
+        {
+          report_id: report.id,
+          notification_type: slot.notificationType,
+          title: announcement.title,
+          body: announcement.body,
+          target_url: announcement.targetUrl,
+          status,
+          attempt_count: nextAttemptCount,
+          devices_attempted: dispatchResult.attempted,
+          devices_succeeded: dispatchResult.succeeded,
+          last_error_code: dispatchResult.lastErrorCode,
+          scheduled_for: scheduledIso,
+          delivered_at: dispatchResult.succeeded > 0 ? now.toISOString() : null,
+        }
+      )
+      .catch((err) => {
+        throw wrapBriefingStageError('delivery_upsert', err, 'notification_deliveries');
+      });
 
     slotResults.push({
       reportType: slot.reportType,
