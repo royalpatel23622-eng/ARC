@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ARC Presence Orb</title>
+    <link rel="stylesheet" href="./orb.css" />
+  </head>
+  <body>
+    <main class="shell" id="shell" data-state="waking">
+      <div class="header-bar">
+        <span class="state-pill" id="state-label">Listening</span>
+        <div class="header-actions">
+          <button id="expand-btn" title="Expand task panel">Panel</button>
+          <button id="stop-btn" class="danger" title="Emergency stop">Stop</button>
+          <button id="close-btn" title="Dismiss (Esc)">×</button>
+        </div>
+      </div>
+
+      <div class="orb-stage">
+        <div class="orb-glow" id="orb-glow"></div>
+        <svg class="orb-svg" viewBox="0 0 220 220" role="img" aria-label="ARC Presence Orb">
+          <defs>
+            <linearGradient id="orbLeft" x1="15" y1="30" x2="110" y2="200" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FF6D1F" />
+              <stop offset="55%" stop-color="#F59E0B" />
+              <stop offset="100%" stop-color="#FF8A2B" stop-opacity="0.2" />
+            </linearGradient>
+            <linearGradient id="orbRight" x1="205" y1="30" x2="110" y2="200" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#22D3EE" />
+              <stop offset="60%" stop-color="#38BDF8" />
+              <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.2" />
+            </linearGradient>
+            <filter id="orbBlur">
+              <feGaussianBlur stdDeviation="3.5" result="b" />
+              <feMerge>
+                <feMergeNode in="b" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+          <circle cx="110" cy="110" r="82" fill="#060709" />
+          <g class="ring-spin" filter="url(#orbBlur)">
+            <path d="M 110 26 A 84 84 0 0 0 110 194" fill="none" stroke="url(#orbLeft)" stroke-width="5.5" stroke-linecap="round" />
+            <path d="M 110 26 A 84 84 0 0 1 110 194" fill="none" stroke="url(#orbRight)" stroke-width="5.5" stroke-linecap="round" />
+          </g>
+        </svg>
+      </div>
+
+      <p class="greeting" id="greeting">I'm awake. What should I do?</p>
+      <p class="detail" id="detail">Speak naturally or type below.</p>
+
+      <form class="cmd-form" id="cmd-form">
+        <input id="cmd-input" type="text" placeholder="Ask ARC or type command..." autocomplete="off" />
+        <button type="submit">Send</button>
+      </form>
+    </main>
+    <script src="./orb.js"></script>
+  </body>
+</html>

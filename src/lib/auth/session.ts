@@ -59,7 +59,7 @@ async function getLocalSessionSecret(): Promise<string> {
   if (envSecret && envSecret.length >= 16) return envSecret;
   const record = await readLocalAuthRecord();
   if (record?.sessionSecret) return record.sessionSecret;
-  return crypto.createHash('sha256').update(process.cwd() + ':arc-local-dev').digest('hex');
+  throw new Error('Configure ARC_SESSION_SECRET with at least 16 characters before using environment-based local login.');
 }
 
 export async function isLocalAuthInitialized(): Promise<boolean> {

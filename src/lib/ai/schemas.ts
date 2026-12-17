@@ -137,6 +137,10 @@ export const deleteGoogleCalendarEventPayloadSchema = z.object({
   start_date: calendarDateSchema.optional(),
 });
 
+export const executeComputerCommandPayloadSchema = z.object({
+  command: z.string().trim().min(1).max(1000),
+});
+
 export const structuredPendingActionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('create_task'),
@@ -187,6 +191,11 @@ export const structuredPendingActionSchema = z.discriminatedUnion('type', [
     type: z.literal('delete_google_calendar_event'),
     summary: z.string().trim().min(1).max(280),
     payload: deleteGoogleCalendarEventPayloadSchema,
+  }),
+  z.object({
+    type: z.literal('execute_computer_command'),
+    summary: z.string().trim().min(1).max(280),
+    payload: executeComputerCommandPayloadSchema,
   }),
 ]);
 

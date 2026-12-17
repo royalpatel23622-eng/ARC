@@ -1,0 +1,22 @@
+{
+  "name": "arc-local-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ARC Windows Local Agent & Electron Floating Orb Desktop Companion",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "npm run build && node dist/index.js",
+    "start:dev": "node dist/index.js",
+    "companion": "electron companion/main.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {},
+  "optionalDependencies": {
+    "electron": "^35.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  }
+}

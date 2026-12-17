@@ -1,7 +1,16 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import {
+  buildCapabilitiesSummary,
+  isCapabilityQuery,
+  isComputerCommandIntent,
+  isStopCommandIntent,
+  isDesktopObservationIntent,
+} from '@/core/command-intent';
+import { getAgentPreferencesSafe } from '@/guard/guard-engine';
+import { LocalAgentBridge } from '@/integrations/local-agent/local-agent-bridge';
 import { requireApiAuth } from '@/lib/auth/session';
-import { getAiEndpointConfig, isAiConfigured, resolveAiModel } from '@/lib/config';
+import { getAiEndpointConfig, resolveAiModel } from '@/lib/config';
 import { getRepository } from '@/lib/db';
 import { parseProposedActionFromText } from '@/lib/ai/actions';
 import { retrieveGroundedAiContext } from '@/lib/ai/context';
@@ -12,6 +21,10 @@ import {
   resolveTaskDeletionQuery,
 } from '@/lib/ai/task-deletion';
 import type { AiPendingAction } from '@/lib/types';
+import { isProviderConfigured } from '@/models/registry';
+import { listProviderHealthStatuses, routeAndCompleteModel } from '@/models/router';
+import type { ModelProviderId } from '@/models/types';
+import { createBuiltInSkillRegistry } from '@/skills/core-skills';
 
 export async function GET(request: Request) {
   const auth = await requireApiAuth();
@@ -37,10 +50,13 @@ export async function GET(request: Request) {
     : [];
 
   const endpointCfg = getAiEndpointConfig();
+  const prefState = await getAgentPreferencesSafe(repo, auth.user.id);
+  const preferredProvider = (prefState.preferences.default_provider || 'groq') as ModelProviderId;
+  const anyModelConfigured = isProviderConfigured(preferredProvider) || isProviderConfigured('groq');
 
   return NextResponse.json({
-    configured: isAiConfigured(),
-    provider: profile.ai_provider || 'groq',
+    configured: anyModelConfigured,
+    provider: preferredProvider || profile.ai_provider || 'groq',
     model: resolveAiModel(profile.ai_model || endpointCfg.defaultModel),
     allowedCategories: profile.ai_allowed_categories,
     conversations,
@@ -158,22 +174,105 @@ export async function POST(request: Request) {
     });
   }
 
-  if (!isAiConfigured()) {
-    const offlineMsg = await repo.insert('ai_messages', auth.user.id, {
+  if (isCapabilityQuery(parsed.data.message)) {
+    const registry = createBuiltInSkillRegistry(repo);
+    const [localAgent, providers] = await Promise.all([
+      new LocalAgentBridge().getStatus(),
+      listProviderHealthStatuses(),
+    ]);
+    const content = buildCapabilitiesSummary({
+      skills: registry.listSummaries(),
+      localAgent,
+      providers,
+    });
+    const assistantMsg = await repo.insert('ai_messages', auth.user.id, {
       conversation_id: conversationId,
       role: 'assistant',
-      content:
-        'General AI provider credentials (GROQ_API_KEY) are not configured. You can still ask ARC about your Google Calendar schedule, free slots, conflicts, or schedule/update/delete events deterministically.',
+      content,
       pending_action: null,
       action_status: null,
-      sources: [],
+      sources: [{ type: 'skill_registry', id: 'arc-skills', title: '8 Registered ARC Skills' }],
     });
+    await repo.update('ai_conversations', auth.user.id, conversationId, {});
     return NextResponse.json({
       conversationId,
       userMessage: userMsg,
-      assistantMessage: offlineMsg,
+      assistantMessage: assistantMsg,
     });
   }
+
+  const stop = isStopCommandIntent(parsed.data.message);
+  if (stop || isDesktopObservationIntent(parsed.data.message)) {
+    const bridge = new LocalAgentBridge();
+    let content: string;
+    if (stop) {
+      const result = await bridge.stopDesktopTask('Stopped from ARC chat.');
+      content = result.ok && !result.stillRunning ? 'Desktop stop confirmed.' : result.error || 'Stop could not be verified.';
+    } else {
+      const prefs = await getAgentPreferencesSafe(repo, auth.user.id);
+      if (prefs.preferences.emergency_stop) content = 'Emergency Stop is active.';
+      else {
+        const result = await bridge.describeDesktop();
+        content = result.ok && result.description ? result.description : result.error || 'No desktop description available.';
+      }
+    }
+    // Keep private screen observations out of persistent history and subsequent cloud prompts.
+    const assistantMessage = await repo.insert('ai_messages', auth.user.id, {
+      conversation_id: conversationId, role: 'assistant',
+      content: stop ? content : 'Private desktop observation requested. Results are session-only.',
+      pending_action: null, action_status: null, sources: [],
+    });
+    return NextResponse.json({ conversationId, userMessage: userMsg, assistantMessage: { ...assistantMessage, content } });
+  }
+  if (isComputerCommandIntent(parsed.data.message)) {
+    const agentStatus = await new LocalAgentBridge().getStatus();
+    if (!agentStatus.reachable || !agentStatus.paired || !agentStatus.freefallInstalled) {
+      const reason = !agentStatus.reachable
+        ? 'Windows Local Agent is offline on 127.0.0.1. Start `local-agent` first before running desktop actions.'
+        : !agentStatus.paired
+          ? agentStatus.lastError || 'ARC_LOCAL_AGENT_TOKEN mismatch between ARC and local-agent.'
+          : 'Freefall desktop runtime (`freefall`) is not installed or detected on Windows Local Agent.';
+      const errMsg = await repo.insert('ai_messages', auth.user.id, {
+        conversation_id: conversationId,
+        role: 'assistant',
+        content: `Desktop action unavailable: ${reason}`,
+        pending_action: null,
+        action_status: null,
+        sources: [{ type: 'local_agent', id: 'local-agent', title: 'Windows Local Agent Check' }],
+      });
+      await repo.update('ai_conversations', auth.user.id, conversationId, {});
+      return NextResponse.json({
+        conversationId,
+        userMessage: userMsg,
+        assistantMessage: errMsg,
+      });
+    }
+
+    const pendingComputer: AiPendingAction = {
+      type: 'execute_computer_command',
+      summary: `Desktop Command (L3 Approval): ${parsed.data.message.trim().slice(0, 180)}`,
+      payload: { command: parsed.data.message.trim() },
+    };
+    const approvalMsg = await repo.insert('ai_messages', auth.user.id, {
+      conversation_id: conversationId,
+      role: 'assistant',
+      content: `Confirm desktop control for "${parsed.data.message.trim()}". Approved app launches can bring a Windows application to the foreground even when MCP is in dry-run.`,
+      pending_action: pendingComputer,
+      action_status: 'pending',
+      sources: [{ type: 'local_agent', id: 'freefall-mcp', title: 'Freefall Computer Control' }],
+    });
+    await repo.update('ai_conversations', auth.user.id, conversationId, {});
+    return NextResponse.json({
+      conversationId,
+      userMessage: userMsg,
+      assistantMessage: approvalMsg,
+    });
+  }
+
+  const prefState = await getAgentPreferencesSafe(repo, auth.user.id);
+  const preferredProvider = (prefState.preferences.default_provider || 'groq') as ModelProviderId;
+  const privacyMode = prefState.preferences.privacy_mode || 'hybrid';
+  const strictProvider = preferredProvider !== 'groq' || privacyMode === 'local_only';
 
   const history = await repo.list('ai_messages', auth.user.id, {
     eq: { conversation_id: conversationId },
@@ -187,6 +286,11 @@ export async function POST(request: Request) {
     profile,
     parsed.data.message
   );
+
+  const skillSummary = createBuiltInSkillRegistry(repo)
+    .listSummaries()
+    .map((s) => `- ${s.name} (${s.id}, ${s.defaultRiskLevel}): ${s.description}`)
+    .join('\n');
 
   const systemPrompt = `You are ARC, the user's private personal command assistant.
 STRICT GROUNDING RULES:
@@ -204,28 +308,54 @@ Supported arc-action schemas:
 - {"type":"create_revision","summary":"Schedule revision: ...","payload":{"title":"...","due_date":"YYYY-MM-DD"}}
 5. NEVER invent dates if unknown; if details or dates are missing, ask a clear clarification question without emitting an arc-action block.
 
+REGISTERED ARC SKILLS:
+${skillSummary}
+
 SAVED USER RECORDS:
 ${grounded.contextSummaryText}`;
 
   try {
-    const provider = getAiProvider();
-    const completion = await provider.complete({
-      model: resolveAiModel(profile.ai_model),
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...history.slice(-10).map((m) => ({
-          role: m.role as 'user' | 'assistant' | 'system',
-          content: m.content,
-        })),
-      ],
-    });
+    const messages = [
+      { role: 'system' as const, content: systemPrompt },
+      ...history.slice(-10).map((m) => ({
+        role: m.role as 'user' | 'assistant' | 'system',
+        content: m.content,
+      })),
+    ];
 
-    const { cleanText, pendingAction } = parseProposedActionFromText(completion.content);
+    let rawContent = '';
+    if (preferredProvider === 'groq' && privacyMode !== 'local_only') {
+      const provider = getAiProvider();
+      const completion = await provider.complete({
+        model: resolveAiModel(profile.ai_model),
+        messages,
+      });
+      rawContent = completion.content;
+    } else {
+      const routed = await routeAndCompleteModel({
+        messages,
+        complexity: 'balanced',
+        privacyMode,
+        preferredProvider,
+        preferredModel: preferredProvider === 'groq' ? resolveAiModel(profile.ai_model) : undefined,
+        strictProvider,
+        requireJson: false,
+        temperature: 0.25,
+        maxTokens: 2048,
+        timeoutMs: 25000,
+      });
+      rawContent = routed.content;
+    }
+
+    const { cleanText, pendingAction: suggested } = parseProposedActionFromText(rawContent);
+    const pendingAction = suggested?.type === 'execute_computer_command' ? null : suggested;
 
     const assistantMsg = await repo.insert('ai_messages', auth.user.id, {
       conversation_id: conversationId,
       role: 'assistant',
-      content: cleanText || completion.content,
+      content: suggested?.type === 'execute_computer_command'
+        ? 'No desktop action was run. Please specify the application and command directly.'
+        : cleanText || rawContent,
       pending_action: pendingAction,
       action_status: pendingAction ? 'pending' : null,
       sources: grounded.sources,

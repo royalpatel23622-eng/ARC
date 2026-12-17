@@ -3,6 +3,11 @@ import {
   logAuthDiagnostic,
 } from '@/lib/auth/diagnostics';
 import { RETIRED_GROQ_MODELS, resolveAiModel } from '@/lib/config';
+import {
+  isMissingMigrationTableError,
+  MIGRATION_0008_MESSAGE,
+  MIGRATION_0008_TABLES,
+} from '@/lib/db/migration-status';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import {
   DEFAULT_DASHBOARD_WIDGETS,
@@ -54,9 +59,33 @@ const ALL_USER_TABLES: UserTableName[] = [
   'notification_preferences',
   'briefing_reports',
   'notification_deliveries',
+  'agent_tasks',
+  'agent_events',
+  'agent_approvals',
+  'agent_devices',
+  'agent_preferences',
+  'arc_memories',
+  'arc_skill_registry',
+  'messaging_accounts',
+  'contact_aliases',
+  'messaging_history',
+  'automation_rules',
 ];
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
+
+function throwSupabaseRepoError(
+  table: string,
+  error: { message: string; code?: string }
+): never {
+  if (MIGRATION_0008_TABLES.has(table) && isMissingMigrationTableError(error)) {
+    throw Object.assign(new Error(MIGRATION_0008_MESSAGE), {
+      code: 'MIGRATION_0008_REQUIRED',
+      originalMessage: error.message,
+    });
+  }
+  throw Object.assign(new Error(error.message), { code: error.code });
+}
 
 export class SupabaseRepository implements ArcRepository {
   async getOrCreateProfile(
@@ -167,7 +196,7 @@ export class SupabaseRepository implements ArcRepository {
     }
 
     const { data, error } = await query;
-    if (error) throw new Error(error.message);
+    if (error) throwSupabaseRepoError(table, error);
     return (data || []) as TableMap[K][];
   }
 
@@ -184,7 +213,7 @@ export class SupabaseRepository implements ArcRepository {
       .eq('id', id)
       .maybeSingle();
 
-    if (error) throw new Error(error.message);
+    if (error) throwSupabaseRepoError(table, error);
     return (data as TableMap[K]) || null;
   }
 
@@ -196,7 +225,7 @@ export class SupabaseRepository implements ArcRepository {
     const supabase = await createSupabaseServerClient();
     const payload = { ...record, user_id: userId };
     const { data, error } = await supabase.from(table).insert(payload).select('*').single();
-    if (error) throw new Error(error.message);
+    if (error) throwSupabaseRepoError(table, error);
     return data as TableMap[K];
   }
 
@@ -209,7 +238,7 @@ export class SupabaseRepository implements ArcRepository {
     const supabase = await createSupabaseServerClient();
     const payload = records.map((r) => ({ ...r, user_id: userId }));
     const { data, error } = await supabase.from(table).insert(payload).select('*');
-    if (error) throw new Error(error.message);
+    if (error) throwSupabaseRepoError(table, error);
     return (data || []) as TableMap[K][];
   }
 
@@ -231,7 +260,38 @@ export class SupabaseRepository implements ArcRepository {
       .select('*')
       .maybeSingle();
 
-    if (error) throw new Error(error.message);
+    if (error) throwSupabaseRepoError(table, error);
+    return (data as TableMap[K]) || null;
+  }
+
+  async updateWhere<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string,
+    expectedEq: Partial<Record<string, unknown>>,
+    patch: Partial<TableMap[K]>
+  ): Promise<TableMap[K] | null> {
+    const supabase = await createSupabaseServerClient();
+    const safePatch = { ...patch } as Record<string, unknown>;
+    delete safePatch.id;
+    delete safePatch.user_id;
+
+    let query = supabase
+      .from(table)
+      .update(safePatch)
+      .eq('user_id', userId)
+      .eq('id', id);
+
+    for (const [key, val] of Object.entries(expectedEq)) {
+      if (val === null) {
+        query = query.is(key, null);
+      } else {
+        query = query.eq(key, val);
+      }
+    }
+
+    const { data, error } = await query.select('*').maybeSingle();
+    if (error) throwSupabaseRepoError(table, error);
     return (data as TableMap[K]) || null;
   }
 
@@ -247,7 +307,7 @@ export class SupabaseRepository implements ArcRepository {
       .eq('user_id', userId)
       .eq('id', id);
 
-    if (error) throw new Error(error.message);
+    if (error) throwSupabaseRepoError(table, error);
     return (count ?? 0) > 0;
   }
 
@@ -260,11 +320,21 @@ export class SupabaseRepository implements ArcRepository {
         tbl === 'google_calendars' ||
         tbl === 'google_calendar_events' ||
         tbl === 'google_calendar_audit_logs' ||
-        tbl === 'notification_deliveries'
+        tbl === 'notification_deliveries' ||
+        tbl === 'agent_devices' ||
+        tbl === 'messaging_accounts'
       ) {
         continue;
       }
-      (tables as Record<string, unknown[]>)[tbl] = await this.list(tbl, userId);
+      try {
+        (tables as Record<string, unknown[]>)[tbl] = await this.list(tbl, userId);
+      } catch (err) {
+        if (MIGRATION_0008_TABLES.has(tbl) && isMissingMigrationTableError(err)) {
+          (tables as Record<string, unknown[]>)[tbl] = [];
+        } else {
+          throw err;
+        }
+      }
     }
     return {
       version: 1,

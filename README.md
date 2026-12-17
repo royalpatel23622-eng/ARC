@@ -87,6 +87,20 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
+## Windows Local Agent & Freefall Desktop Vision
+
+For local Windows desktop observation and guarded automation (`/agent` Desktop Agent Control Panel):
+
+1. Ensure [Ollama](https://ollama.com) is running locally on `127.0.0.1:11434` with `qwen3.5:4b` pulled (`ollama pull qwen3.5:4b`). Keep `GROQ_API_KEY` for ARC's conversational/text intelligence; screenshots are never routed to cloud models.
+2. Set `ARC_LOCAL_AGENT_TOKEN` in `.env.local` (shared by both Next.js and `local-agent`), plus optional Freefall overrides from `.env.example` (`ARC_FREEFALL_DEFAULT_MODE=dry-run`, `ARC_OLLAMA_VISION_TIMEOUT_MS=150000`).
+3. Build and run the Windows Local Agent inside your interactive desktop session:
+   ```powershell
+   cd local-agent
+   npm.cmd run build
+   node dist/index.js
+   ```
+4. Open `/agent` and use **Desktop Agent Control Panel** (`Connect`, `Test Connection`, `Describe My Screen`, or `Stop Active Task`). See `FREEFALL_INTEGRATION.md` and `WINDOWS_LOCAL_AGENT.md` for architecture, safety gates, and Windows session requirements.
+
 ## Verification Commands
 
 ```bash

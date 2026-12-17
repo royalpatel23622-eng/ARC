@@ -1,10 +1,19 @@
 import type {
+  AgentApprovalRecord,
+  AgentDeviceRecord,
+  AgentEventRecord,
+  AgentPreferenceRecord,
+  AgentTaskRecord,
   AiConversation,
   AiMemory,
   AiMessage,
+  ArcMemoryRecord,
+  ArcSkillRegistryRecord,
+  AutomationRuleRecord,
   BriefingReport,
   Chapter,
   Contact,
+  ContactAliasRecord,
   ContentItem,
   DashboardWidgetConfig,
   Exam,
@@ -19,6 +28,8 @@ import type {
   IntegrationConnection,
   Interaction,
   JournalEntry,
+  MessagingAccountRecord,
+  MessagingHistoryRecord,
   Milestone,
   Mistake,
   MockTest,
@@ -83,6 +94,17 @@ export type TableMap = {
   notification_preferences: NotificationPreference;
   briefing_reports: BriefingReport;
   notification_deliveries: NotificationDelivery;
+  agent_tasks: AgentTaskRecord;
+  agent_events: AgentEventRecord;
+  agent_approvals: AgentApprovalRecord;
+  agent_devices: AgentDeviceRecord;
+  agent_preferences: AgentPreferenceRecord;
+  arc_memories: ArcMemoryRecord;
+  arc_skill_registry: ArcSkillRegistryRecord;
+  messaging_accounts: MessagingAccountRecord;
+  contact_aliases: ContactAliasRecord;
+  messaging_history: MessagingHistoryRecord;
+  automation_rules: AutomationRuleRecord;
 };
 
 export type UserTableName = Exclude<keyof TableMap, 'profiles'>;
@@ -141,6 +163,13 @@ export interface ArcRepository {
     table: K,
     userId: string,
     id: string,
+    patch: Partial<TableMap[K]>
+  ): Promise<TableMap[K] | null>;
+  updateWhere?<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string,
+    expectedEq: Partial<Record<string, unknown>>,
     patch: Partial<TableMap[K]>
   ): Promise<TableMap[K] | null>;
   remove<K extends UserTableName>(

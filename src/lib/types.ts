@@ -589,7 +589,8 @@ export type AiPendingActionType =
   | 'create_study_plan_tasks'
   | 'create_google_calendar_event'
   | 'update_google_calendar_event'
-  | 'delete_google_calendar_event';
+  | 'delete_google_calendar_event'
+  | 'execute_computer_command';
 
 export interface AiPendingAction {
   type: AiPendingActionType;
@@ -880,6 +881,271 @@ export interface NotificationDelivery {
   last_error_code: string | null;
   scheduled_for: string | null;
   delivered_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ============================================================================
+// ARC Personal AI OS Types (Workstreams 2-10 + Wake/Presence + Messaging)
+// ============================================================================
+
+export type ArcOsTaskStatus =
+  | 'created'
+  | 'planning'
+  | 'awaiting_approval'
+  | 'approved'
+  | 'executing'
+  | 'verifying'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted';
+
+export type ArcRiskLevel = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5';
+
+export interface AgentTaskRecord {
+  id: string;
+  user_id: string;
+  title: string;
+  raw_command: string;
+  status: ArcOsTaskStatus;
+  risk_level: ArcRiskLevel;
+  domain: string;
+  skill_id: string | null;
+  selected_provider: string | null;
+  selected_model: string | null;
+  plan_steps: Array<{
+    id: string;
+    title: string;
+    toolName?: string;
+    riskLevel: ArcRiskLevel;
+    status: 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
+    note?: string;
+  }>;
+  execution_context: Record<string, unknown>;
+  verification_result: Record<string, unknown> | null;
+  error_message: string | null;
+  idempotency_key: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentEventRecord {
+  id: string;
+  user_id: string;
+  task_id: string;
+  event_type: string;
+  from_status: string | null;
+  to_status: string | null;
+  message: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export type AgentApprovalCategory =
+  | 'tool_execution'
+  | 'desktop_action'
+  | 'messaging_send'
+  | 'email_send'
+  | 'file_write'
+  | 'deletion'
+  | 'automation';
+
+export type AgentApprovalStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'expired'
+  | 'executed'
+  | 'cancelled';
+
+export interface AgentApprovalRecord {
+  id: string;
+  user_id: string;
+  task_id: string | null;
+  category: AgentApprovalCategory;
+  risk_level: ArcRiskLevel;
+  title: string;
+  summary: string;
+  action_type: string;
+  payload: Record<string, unknown>;
+  payload_hash: string;
+  scope_summary: string;
+  status: AgentApprovalStatus;
+  expires_at: string;
+  decided_at: string | null;
+  executed_at: string | null;
+  decision_channel: 'ui' | 'voice' | 'orb' | 'api';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentDeviceRecord {
+  id: string;
+  user_id: string;
+  device_name: string;
+  platform: string;
+  agent_version: string;
+  loopback_port: number;
+  pairing_fingerprint: string;
+  status: 'online' | 'offline' | 'degraded' | 'paused';
+  freefall_available: boolean;
+  wake_engine: 'openwakeword' | 'porcupine' | 'hotkey' | 'disabled';
+  last_seen_at: string | null;
+  capabilities: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentPreferenceRecord {
+  id: string;
+  user_id: string;
+  default_provider: string;
+  model_routing: Record<string, string>;
+  privacy_mode: 'hybrid' | 'local_only' | 'cloud_preferred';
+  emergency_stop: boolean;
+  allowed_directories: string[];
+  max_actions_per_task: number;
+  task_timeout_seconds: number;
+  wake_enabled: boolean;
+  wake_phrases: string[];
+  wake_engine: 'openwakeword' | 'porcupine' | 'hotkey' | 'disabled';
+  wake_sensitivity: number;
+  wake_hotkey: string;
+  microphone_device_id: string;
+  voice_language: string;
+  standby_timeout_seconds: number;
+  launch_on_startup: boolean;
+  orb_preferences: {
+    position: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'custom';
+    monitorIndex: number;
+    alwaysOnTop: boolean;
+    scale: number;
+    x?: number;
+    y?: number;
+  };
+  leadsense_base_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ArcMemoryCategory =
+  | 'profile'
+  | 'preferences'
+  | 'project'
+  | 'episodic'
+  | 'knowledge';
+
+export type ArcMemoryRetentionPolicy = 'permanent' | '90d' | '30d' | 'session';
+
+export interface ArcMemoryRecord {
+  id: string;
+  user_id: string;
+  category: ArcMemoryCategory;
+  title: string;
+  content: string;
+  tags: string[];
+  provenance_type: 'manual' | 'conversation' | 'task' | 'integration' | 'system';
+  provenance_id: string | null;
+  confidence: number;
+  retention_policy: ArcMemoryRetentionPolicy;
+  expires_at: string | null;
+  pinned: boolean;
+  last_accessed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ArcSkillRegistryRecord {
+  id: string;
+  user_id: string;
+  skill_id: string;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export type MessagingPlatform = 'whatsapp' | 'instagram';
+
+export interface MessagingAccountRecord {
+  id: string;
+  user_id: string;
+  platform: MessagingPlatform;
+  mode: 'official_cloud_api' | 'official_graph_api' | 'desktop_controlled' | 'unconfigured';
+  account_label: string;
+  external_account_id: string;
+  status: 'connected' | 'disconnected' | 'pending_verification' | 'error';
+  capabilities: Record<string, unknown>;
+  last_verified_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ContactAliasRecord {
+  id: string;
+  user_id: string;
+  contact_id: string | null;
+  alias_name: string;
+  display_name: string;
+  whatsapp_phone: string;
+  instagram_handle: string;
+  instagram_user_id: string;
+  verified: boolean;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type MessagingDeliveryStatus =
+  | 'drafted'
+  | 'awaiting_approval'
+  | 'sending'
+  | 'sent'
+  | 'delivered'
+  | 'read'
+  | 'failed'
+  | 'cancelled'
+  | 'unknown';
+
+export interface MessagingHistoryRecord {
+  id: string;
+  user_id: string;
+  approval_id: string | null;
+  platform: MessagingPlatform;
+  recipient_name: string;
+  recipient_handle: string;
+  content_preview: string;
+  status: MessagingDeliveryStatus;
+  delivery_mode: string;
+  idempotency_key: string;
+  external_message_id: string | null;
+  error_message: string | null;
+  metadata: Record<string, unknown>;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutomationRuleRecord {
+  id: string;
+  user_id: string;
+  name: string;
+  trigger_type: 'schedule' | 'conditional';
+  cron_expression: string;
+  condition_summary: string;
+  command_template: string;
+  execution_scope: Record<string, unknown>;
+  require_approval: boolean;
+  enabled: boolean;
+  max_retries: number;
+  expires_at: string | null;
+  last_run_at: string | null;
+  last_status: string | null;
   created_at: string;
   updated_at: string;
 }

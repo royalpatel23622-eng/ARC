@@ -55,6 +55,17 @@ const ALL_USER_TABLES: UserTableName[] = [
   'notification_preferences',
   'briefing_reports',
   'notification_deliveries',
+  'agent_tasks',
+  'agent_events',
+  'agent_approvals',
+  'agent_devices',
+  'agent_preferences',
+  'arc_memories',
+  'arc_skill_registry',
+  'messaging_accounts',
+  'contact_aliases',
+  'messaging_history',
+  'automation_rules',
 ];
 
 interface LocalStoreData {
@@ -307,6 +318,39 @@ export class LocalRepository implements ArcRepository {
     });
   }
 
+  async updateWhere<K extends UserTableName>(
+    table: K,
+    userId: string,
+    id: string,
+    expectedEq: Partial<Record<string, unknown>>,
+    patch: Partial<TableMap[K]>
+  ): Promise<TableMap[K] | null> {
+    return withWriteLock(async () => {
+      const store = await readStore(this.storeFile);
+      const rows = store.tables[table] as Array<TableMap[K] & Record<string, unknown>>;
+      const idx = rows.findIndex((r) => r.id === id && r.user_id === userId);
+      if (idx === -1) return null;
+
+      const current = rows[idx];
+      for (const [key, expected] of Object.entries(expectedEq)) {
+        if (current[key] !== expected) {
+          return null;
+        }
+      }
+
+      const updated = {
+        ...current,
+        ...patch,
+        id,
+        user_id: userId,
+        updated_at: new Date().toISOString(),
+      } as TableMap[K] & Record<string, unknown>;
+      rows[idx] = updated;
+      await writeStore(store, this.storeFile);
+      return updated as TableMap[K];
+    });
+  }
+
   async remove<K extends UserTableName>(
     table: K,
     userId: string,
@@ -379,7 +423,9 @@ export class LocalRepository implements ArcRepository {
         tbl === 'google_calendars' ||
         tbl === 'google_calendar_events' ||
         tbl === 'google_calendar_audit_logs' ||
-        tbl === 'notification_deliveries'
+        tbl === 'notification_deliveries' ||
+        tbl === 'agent_devices' ||
+        tbl === 'messaging_accounts'
       ) {
         continue;
       }

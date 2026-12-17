@@ -284,10 +284,22 @@ export default function ArcAssistantPage() {
   const [prompt, setPrompt] = useState('');
   const [interimCaption, setInterimCaption] = useState('');
   const [sending, setSending] = useState(false);
+  const [wakeOwner, setWakeOwner] = useState('');
+  const [wakeLabel, setWakeLabel] = useState('Starting');
   const [error, setError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
   const [consoleState, setConsoleState] = useState<ConsoleState>('idle');
   const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(true);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [voiceURI, setVoiceURI] = useState('');
+  const [speed, setSpeed] = useState(1);
+  useEffect(() => {
+    if (!window.speechSynthesis) return;
+    const refresh = () => setVoices(window.speechSynthesis.getVoices().filter(v => v.localService));
+    queueMicrotask(refresh);
+    window.speechSynthesis.addEventListener('voiceschanged', refresh);
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', refresh);
+  }, []);
   const [continuousMode, setContinuousMode] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [undoIdsByMsg, setUndoIdsByMsg] = useState<Record<string, string>>({});
@@ -420,7 +432,17 @@ export default function ArcAssistantPage() {
       window.speechSynthesis.cancel();
 
       const utterance = new SpeechSynthesisUtterance(spoken);
-      utterance.rate = 1.02;
+      const voice = voices.find(v => v.voiceURI === voiceURI)
+        || voices.find(v => /natural|neural/i.test(v.name) && v.lang.startsWith('en'))
+        || voices.find(v => v.lang.startsWith('en')) || voices[0];
+      if (!voice) {
+        setConsoleState('idle');
+        setError('No local voice available. Install a speech voice in Windows language settings.');
+        return;
+      }
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+      utterance.rate = speed;
       utterance.onstart = () => {
         if (mountedRef.current) setConsoleState('speaking');
       };
@@ -464,7 +486,7 @@ export default function ArcAssistantPage() {
       utterance.onerror = finish;
       window.speechSynthesis.speak(utterance);
     },
-    [stopListening, voiceSpeakEnabled]
+    [stopListening, voiceSpeakEnabled, speed, voices, voiceURI]
   );
 
   const loadChat = useCallback(async (convId?: string | null) => {
@@ -544,6 +566,7 @@ export default function ArcAssistantPage() {
       };
       if (!res.ok) {
         const errMsg = json.error || 'Failed to process action.';
+        if (targetMsg?.pending_action?.type === 'execute_computer_command') await loadChat(state?.activeConversationId);
         setError(errMsg);
         setConsoleState('error');
         return;
@@ -561,6 +584,10 @@ export default function ArcAssistantPage() {
       window.dispatchEvent(new CustomEvent('arc:data-updated'));
       await loadChat(state?.activeConversationId);
 
+      if (targetMsg?.pending_action?.type === 'execute_computer_command') {
+        speakCleanText(msg);
+        return;
+      }
       // Resume continuous listening after spoken/manual confirmation if Continuous Mode remains enabled
       if (
         inactivityCtrlRef.current?.shouldAutoRestartAfterTts({
@@ -736,16 +763,19 @@ export default function ArcAssistantPage() {
         await loadChat(json.conversationId || state?.activeConversationId);
 
         const assistantMsg = json.assistantMessage;
+        if (assistantMsg && !assistantMsg.pending_action) {
+          setState(prev => prev && ({ ...prev, messages: prev.messages.map(m => m.id === assistantMsg.id ? assistantMsg : m) }));
+        }
         if (assistantMsg && Array.isArray(json.clarificationOptions) && json.clarificationOptions.length > 0) {
           setClarifyOptionsByMsg((prev) => ({
             ...prev,
             [assistantMsg.id]: json.clarificationOptions!,
           }));
         }
-        const shouldSpeak = origin === 'voice' || continuousModeRef.current || voiceSpeakEnabled;
+        const shouldSpeak = voiceSpeakEnabled;
 
         if (assistantMsg?.pending_action && assistantMsg.action_status === 'pending') {
-          if (shouldSpeak && speechSupported) {
+          if (shouldSpeak && speechSupported && !wakeOwner && assistantMsg.pending_action.type !== 'execute_computer_command') {
             const session = createBoundApprovalSession(
               assistantMsg.id,
               assistantMsg.pending_action.summary
@@ -809,6 +839,7 @@ export default function ArcAssistantPage() {
       stopListening,
       stopSpeaking,
       voiceSpeakEnabled,
+      wakeOwner,
     ]
   );
 
@@ -842,6 +873,8 @@ export default function ArcAssistantPage() {
         rec.lang = 'en-IN';
 
         let submittedFinal = false;
+        let lastInterim = '';
+        let hadRecognitionError = false;
 
         if (options?.continuousTurn) {
           if (!options.keepInactivityDeadline) {
@@ -877,6 +910,7 @@ export default function ArcAssistantPage() {
           }
 
           if (interimText) {
+            lastInterim = interimText;
             setInterimCaption(interimText);
           }
           if (!hasFinal) return;
@@ -907,6 +941,7 @@ export default function ArcAssistantPage() {
         };
 
         rec.onerror = (ev) => {
+          hadRecognitionError = true;
           if (mySessionId !== recSessionIdRef.current || voiceShutdownLockRef.current) return;
           setInterimCaption('');
           recognitionRef.current = null;
@@ -938,6 +973,31 @@ export default function ArcAssistantPage() {
           if (mySessionId !== recSessionIdRef.current || voiceShutdownLockRef.current) return;
           recognitionRef.current = null;
           if (submittedFinal) return;
+
+          if (!hadRecognitionError && lastInterim.trim()) {
+            const fallbackText = lastInterim.trim();
+            const canSubmit = canSubmitVoiceTranscript({
+              transcript: fallbackText,
+              isFinal: true,
+              inFlight: sendingRef.current,
+              lastSubmittedText: lastVoiceSubmitRef.current.text,
+              lastSubmittedAtMs: lastVoiceSubmitRef.current.atMs,
+            });
+            if (canSubmit) {
+              if (isVoiceShutdownCommand(fallbackText)) {
+                submittedFinal = true;
+                lastVoiceSubmitRef.current = { text: fallbackText, atMs: Date.now() };
+                shutdownVoiceSession(VOICE_SESSION_ENDED_MESSAGE);
+                return;
+              }
+              submittedFinal = true;
+              lastVoiceSubmitRef.current = { text: fallbackText, atMs: Date.now() };
+              setInterimCaption('');
+              inactivityCtrlRef.current?.enterNonListeningPhase();
+              void sendMessageRef.current(fallbackText, false, 'voice');
+              return;
+            }
+          }
 
           setInterimCaption('');
           if (continuousModeRef.current && !manuallyPausedRef.current && !sendingRef.current) {
@@ -981,6 +1041,77 @@ export default function ArcAssistantPage() {
     sendMessageRef.current = sendMessage;
     handleActionDecisionRef.current = handleActionDecision;
   }, [startApprovalListening, launchRecognitionSession, sendMessage, handleActionDecision]);
+
+  useEffect(() => {
+    if (!wakeOwner) return;
+    let closed = false;
+    let timer: number;
+    const request = (action: string) => fetch('/api/wake/speech', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({action, owner: wakeOwner}), keepalive: action === 'stop',
+    });
+    const stop = () => {
+      closed = true;
+      window.clearTimeout(timer);
+      void request('stop').catch(() => undefined);
+    };
+    const poll = async (action: string) => {
+      try {
+        const response = await request(action);
+        const data = await response.json();
+        if (closed) return;
+        if (!response.ok) throw new Error(data.error || 'Windows voice unavailable.');
+        for (const event of data.events) {
+          if (event.kind === 'listening' || event.kind === 'stop') stopSpeaking(true);
+          setWakeLabel(event.kind === 'listening' ? 'Listening' : event.kind === 'missed' ? 'Try again' : 'Wake on');
+          if (event.kind === 'command' && !sendingRef.current) {
+            void sendMessageRef.current(event.value, false, 'voice');
+          }
+        }
+        timer = window.setTimeout(() => void poll('poll'), 650);
+      } catch (error) {
+        if (!closed) {
+          setError(error instanceof Error ? error.message : 'Voice connection lost.');
+          setWakeOwner('');
+        }
+      }
+    };
+    void poll('start');
+    window.addEventListener('pagehide', stop);
+    return () => { window.removeEventListener('pagehide', stop); stop(); };
+  }, [wakeOwner, stopSpeaking]);
+
+  const pendingReview = state?.messages.at(-1)?.action_status === 'pending';
+  useEffect(() => {
+    if (!wakeOwner) return;
+    const status = consoleState === 'speaking' ? 'speaking' : sending ? 'thinking' :
+      pendingReview ? 'awaiting_approval' : consoleState === 'error' ? 'error' : 'sleeping';
+    void fetch('/api/wake/speech', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ action: 'state', owner: wakeOwner, state: status }),
+    }).catch(() => undefined);
+  }, [consoleState, pendingReview, sending, wakeOwner]);
+
+  useEffect(() => {
+    const owner = crypto.randomUUID();
+    let pending = false;
+    let closed = false;
+    const timer = window.setInterval(async () => {
+      if (pending || sendingRef.current || document.hidden) return;
+      pending = true;
+      try {
+        const response = await fetch('/api/wake/speech', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({action: 'take', owner}),
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!closed && data.command) await sendMessageRef.current(data.command, false, 'text');
+      } catch { /* Local agent is optional for chat. */ }
+      finally { pending = false; }
+    }, 2500);
+    return () => { closed = true; window.clearInterval(timer); };
+  }, []);
 
   const toggleSingleMic = () => {
     if (consoleState === 'listening' || consoleState === 'awaiting_approval') {
@@ -1170,10 +1301,21 @@ export default function ArcAssistantPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" aria-pressed={!!wakeOwner}
+                  disabled={continuousMode}
+                  title="Windows listens locally for ARC arise. Recognized commands enter normal chat and may use your AI provider."
+                  className="rounded-full border border-current px-3 py-2 text-xs aria-pressed:text-[#FF6D1F]"
+                  onClick={() => {
+                    stopListening();
+                    setWakeLabel('Starting');
+                    setWakeOwner(wakeOwner ? '' : crypto.randomUUID());
+                  }}>
+                  {wakeOwner ? wakeLabel + ' · Stop mic' : 'Enable ARC arise'}
+                </button>
                 {speechSupported && (
                   <button
                     type="button"
-                    disabled={sending}
+                    disabled={sending || !!wakeOwner}
                     onClick={toggleContinuousVoiceMode}
                     aria-pressed={continuousMode}
                     className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-40 ${
@@ -1233,6 +1375,18 @@ export default function ArcAssistantPage() {
                   )}
                 </button>
 
+                {voiceSpeakEnabled && voices.length > 0 && (
+                  <details className="relative text-xs">
+                    <summary className="cursor-pointer">Voice · {speed}×</summary>
+                    <div className="absolute right-0 z-20 mt-2 w-56 space-y-3 rounded-xl border border-[#36363D] bg-[#19191D] p-3">
+                      <select aria-label="Local voice" className="w-full bg-[#19191D]" value={voiceURI} onChange={e => setVoiceURI(e.target.value)}>
+                        <option value="">Automatic local voice</option>
+                        {voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
+                      </select>
+                      <input aria-label="Speech rate" type="range" min="0.7" max="1.5" step="0.1" value={speed} onChange={e => setSpeed(Number(e.target.value))} />
+                    </div>
+                  </details>
+                )}
                 {consoleState === 'speaking' && (
                   <button
                     type="button"
@@ -1364,7 +1518,7 @@ export default function ArcAssistantPage() {
                             tone={m.action_status === 'confirmed' ? 'green' : 'neutral'}
                           >
                             {m.action_status === 'confirmed'
-                              ? 'Confirmed & executed'
+                              ? m.pending_action?.type === 'execute_computer_command' ? 'Approved' : 'Confirmed & executed'
                               : 'Rejected'}
                           </Badge>
                           {m.action_status === 'confirmed' && undoIdsByMsg[m.id] && (

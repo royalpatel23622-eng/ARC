@@ -1,4 +1,7 @@
+import { extractDesktopOpenTarget } from '@/core/command-intent';
 import { findFuzzyDuplicateTask } from '@/lib/ai/command-engine';
+import { LocalAgentBridge } from '@/integrations/local-agent/local-agent-bridge';
+import { getAgentPreferencesSafe } from '@/guard/guard-engine';
 import { stripReasoningMarkup } from '@/lib/ai/provider';
 import {
   createGoogleCalendarEvent,
@@ -51,6 +54,7 @@ export function parseProposedActionFromText(rawResponse: string): {
 }
 
 export interface ExecuteActionOptions {
+  approvalMessageId?: string;
   sourceKind?: TaskSourceAttribution['sourceKind'];
   sourceExcerpt?: string;
   domain?: CommandDomain;
@@ -600,6 +604,60 @@ export async function executeConfirmedAiAction(
     return {
       message: `Updated Google Calendar event "${updated.summary}" (${updated.start_date}).`,
       createdIds: [updated.id],
+      undoId: null,
+      attribution: null,
+    };
+  }
+
+  if (validAction.type === 'execute_computer_command') {
+    const cmd = validAction.payload.command;
+    const prefState = await getAgentPreferencesSafe(repo, userId);
+    if (prefState.preferences.emergency_stop) {
+      throw new Error('ARC Guard Emergency Stop is active. Clear Emergency Stop before desktop execution.');
+    }
+
+    const bridge = new LocalAgentBridge();
+    const agentStatus = await bridge.getStatus();
+    if (!agentStatus.reachable) {
+      throw new Error('Windows Local Agent is offline on 127.0.0.1.');
+    }
+    if (!agentStatus.paired) {
+      throw new Error(
+        agentStatus.lastError ||
+          'ARC_LOCAL_AGENT_TOKEN is missing or does not match the running local-agent process.'
+      );
+    }
+    if (!agentStatus.freefallInstalled) {
+      throw new Error('Freefall desktop runtime is not installed on Windows Local Agent.');
+    }
+
+    if (!options.approvalMessageId) throw new Error('Confirm this desktop action in the original ARC chat.');
+    const approvalKey = `arc-chat-${options.approvalMessageId}`;
+    const expectedTarget = extractDesktopOpenTarget(cmd);
+    const res = await bridge.executeFreefallCommand({
+      actionType: 'freefall.run_task',
+      approvalId: approvalKey,
+      payload: {
+        command: cmd,
+        mode: 'background',
+        ...(expectedTarget ? { expectedTarget } : {}),
+      },
+    });
+    const outObj =
+      res.output && typeof res.output === 'object'
+        ? (res.output as { verified?: boolean; summary?: string; observed?: string; error?: string })
+        : null;
+    if (!res.ok || outObj?.verified !== true) {
+      throw new Error(
+        res.error ||
+          outObj?.error ||
+          outObj?.summary ||
+          'Freefall computer execution could not be verified on screen.'
+      );
+    }
+    return {
+      message: outObj.summary || `Executed and verified "${cmd}" via Windows Local Agent (Freefall MCP).`,
+      createdIds: [],
       undoId: null,
       attribution: null,
     };

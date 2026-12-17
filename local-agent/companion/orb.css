@@ -1,0 +1,215 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #FAF3E1;
+  overflow: hidden;
+}
+
+.shell {
+  width: 100%;
+  height: 100%;
+  border-radius: 22px;
+  background: rgba(10, 10, 12, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  -webkit-app-region: drag;
+}
+
+.header-bar, .cmd-form {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  -webkit-app-region: no-drag;
+}
+
+.state-pill {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #F5E7C6;
+  opacity: 0.85;
+}
+
+.header-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.header-actions button, .cmd-form button {
+  background: rgba(255, 255, 255, 0.08);
+  color: #FAF3E1;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.header-actions button.danger {
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #FCA5A5;
+}
+
+.orb-stage {
+  position: relative;
+  width: 126px;
+  height: 126px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.orb-glow {
+  position: absolute;
+  inset: 8px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 30% 50%, rgba(255, 109, 31, 0.36), transparent 55%),
+              radial-gradient(circle at 70% 50%, rgba(34, 211, 238, 0.36), transparent 55%);
+  filter: blur(10px);
+  transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+.orb-svg {
+  width: 120px;
+  height: 120px;
+}
+
+.ring-spin {
+  transform-origin: 110px 110px;
+  animation: arcOrbSpin 7s linear infinite;
+}
+
+.shell[data-state="sleeping"] .orb-glow {
+  opacity: 0.25;
+  transform: scale(0.85);
+}
+
+.shell[data-state="sleeping"] .ring-spin {
+  animation-duration: 14s;
+  opacity: 0.35;
+}
+
+.shell[data-state="waking"] .orb-glow {
+  background: radial-gradient(circle at 30% 50%, rgba(255, 109, 31, 0.52), transparent 55%),
+              radial-gradient(circle at 70% 50%, rgba(34, 211, 238, 0.45), transparent 55%);
+  animation: arcOrbPulse 1.1s ease-in-out infinite;
+}
+
+.shell[data-state="waking"] .ring-spin {
+  animation-duration: 3.4s;
+}
+
+.shell[data-state="listening"] .orb-glow {
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.55), transparent 64%);
+  animation: arcOrbPulse 1.6s ease-in-out infinite;
+}
+
+.shell[data-state="listening"] .ring-spin {
+  animation-duration: 4.5s;
+}
+
+.shell[data-state="thinking"] .orb-glow {
+  background: radial-gradient(circle at 30% 45%, rgba(255, 109, 31, 0.45), transparent 58%),
+              radial-gradient(circle at 70% 55%, rgba(245, 158, 11, 0.45), transparent 58%);
+}
+
+.shell[data-state="executing"] .orb-glow {
+  background: radial-gradient(circle, rgba(255, 109, 31, 0.58), transparent 64%);
+  animation: arcOrbPulse 1s ease-in-out infinite;
+}
+
+.shell[data-state="thinking"] .ring-spin,
+.shell[data-state="executing"] .ring-spin {
+  animation-duration: 2.2s;
+}
+
+.shell[data-state="awaiting_approval"] .orb-glow {
+  background: radial-gradient(circle, rgba(217, 155, 38, 0.55), transparent 65%);
+  animation: arcOrbPulse 1.8s ease-in-out infinite;
+}
+
+.shell[data-state="awaiting_approval"] .ring-spin {
+  animation-duration: 5.5s;
+}
+
+.shell[data-state="success"] .orb-glow {
+  background: radial-gradient(circle, rgba(63, 158, 110, 0.55), transparent 65%);
+}
+
+.shell[data-state="success"] .ring-spin {
+  animation-duration: 9s;
+}
+
+.shell[data-state="muted"] .orb-glow {
+  opacity: 0.2;
+}
+
+.shell[data-state="muted"] .ring-spin {
+  animation: none;
+  opacity: 0.35;
+}
+
+.shell[data-state="error"] .orb-glow {
+  background: radial-gradient(circle, rgba(239, 68, 68, 0.45), transparent 65%);
+}
+
+@keyframes arcOrbPulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.85; }
+  50% { transform: scale(1.08); opacity: 1; }
+}
+
+@keyframes arcOrbSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.greeting {
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  color: #FAF3E1;
+}
+
+.detail {
+  font-size: 11px;
+  text-align: center;
+  color: #A39E93;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-form {
+  gap: 6px;
+}
+
+.cmd-form input {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 6px 10px;
+  color: #FAF3E1;
+  font-size: 12px;
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-spin {
+    animation: none !important;
+  }
+}

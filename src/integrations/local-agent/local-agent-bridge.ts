@@ -1,0 +1,427 @@
+import crypto from 'node:crypto';
+import type {
+  DesktopRuntimeDiagnosticsDto,
+  DesktopTaskDiagnosticEntryDto,
+  DesktopVisionDescribeResult,
+  FreefallMode,
+} from '@/integrations/freefall/types';
+
+export interface LocalAgentStatusDto {
+  reachable: boolean;
+  paired: boolean;
+  pairingConfigured: boolean;
+  baseUrl: string;
+  freefallInstalled: boolean;
+  freefallConnected: boolean;
+  freefallState?: string;
+  freefallMode?: FreefallMode;
+  wakeEngine: string;
+  wakeActive: boolean;
+  microphoneEnabled: boolean;
+  orbState: string;
+  emergencyStop: boolean;
+  lastError: string | null;
+}
+
+export interface DesktopHealthSnapshot {
+  recovering?: boolean;
+  ok: boolean;
+  reachable: boolean;
+  paired: boolean;
+  emergencyStop: boolean;
+  taskRunning: boolean;
+  desktop: DesktopRuntimeDiagnosticsDto | null;
+  recentTasks: DesktopTaskDiagnosticEntryDto[];
+  error?: string;
+}
+
+export class LocalAgentBridge {
+  private readonly baseUrl: string;
+  private readonly pairingToken: string;
+  private readonly expectedFingerprint: string | null;
+
+  constructor(options?: { port?: number; token?: string }) {
+    const port = options?.port ?? (Number(process.env.ARC_LOCAL_AGENT_PORT) || 47821);
+    this.baseUrl = `http://127.0.0.1:${port}`;
+    this.pairingToken = (options?.token || process.env.ARC_LOCAL_AGENT_TOKEN || '').trim();
+    this.expectedFingerprint = this.pairingToken
+      ? crypto.createHash('sha256').update(this.pairingToken).digest('hex').slice(0, 12)
+      : null;
+  }
+
+  private headers(): Record<string, string> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.pairingToken) {
+      headers.Authorization = `Bearer ${this.pairingToken}`;
+    }
+    return headers;
+  }
+
+  async speech(action: string, owner: string) {
+    const res = await fetch(this.baseUrl + '/speech', {
+      method: 'POST', headers: this.headers(), signal: AbortSignal.timeout(4000),
+      body: JSON.stringify({ action, owner }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Offline speech unavailable.');
+    return data;
+  }
+
+  async getStatus(): Promise<LocalAgentStatusDto> {
+    try {
+      const res = await fetch(`${this.baseUrl}/health`, {
+        headers: this.headers(),
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!res.ok) {
+        return {
+          reachable: false,
+          paired: false,
+          pairingConfigured: Boolean(this.pairingToken),
+          baseUrl: this.baseUrl,
+          freefallInstalled: false,
+          freefallConnected: false,
+          wakeEngine: 'offline',
+          wakeActive: false,
+          microphoneEnabled: false,
+          orbState: 'sleeping',
+          emergencyStop: false,
+          lastError: `Local agent returned HTTP ${res.status}.`,
+        };
+      }
+      const data = (await res.json()) as Partial<LocalAgentStatusDto> & {
+        pairingConfigured?: boolean;
+        pairingFingerprint?: string;
+      };
+      const paired = Boolean(
+        this.expectedFingerprint &&
+          data.pairingFingerprint &&
+          data.pairingFingerprint === this.expectedFingerprint
+      );
+      const pairingWarning = !paired
+        ? this.pairingToken
+          ? 'ARC_LOCAL_AGENT_TOKEN does not match the running local-agent process.'
+          : 'ARC_LOCAL_AGENT_TOKEN is not configured; local-agent pairing is required for control commands.'
+        : null;
+      return {
+        reachable: true,
+        paired,
+        pairingConfigured: Boolean(data.pairingConfigured ?? this.pairingToken),
+        baseUrl: this.baseUrl,
+        freefallInstalled: Boolean(data.freefallInstalled),
+        freefallConnected: Boolean(data.freefallConnected),
+        freefallState: data.freefallState ? String(data.freefallState) : undefined,
+        freefallMode: data.freefallMode,
+        wakeEngine: String(data.wakeEngine || 'hotkey'),
+        wakeActive: Boolean(data.wakeActive),
+        microphoneEnabled: Boolean(data.microphoneEnabled),
+        orbState: String(data.orbState || 'sleeping'),
+        emergencyStop: Boolean(data.emergencyStop),
+        lastError: data.lastError || pairingWarning,
+      };
+    } catch {
+      return {
+        reachable: false,
+        paired: false,
+        pairingConfigured: Boolean(this.pairingToken),
+        baseUrl: this.baseUrl,
+        freefallInstalled: false,
+        freefallConnected: false,
+        wakeEngine: 'offline',
+        wakeActive: false,
+        microphoneEnabled: false,
+        orbState: 'sleeping',
+        emergencyStop: false,
+        lastError: 'Windows Local Agent is not running on 127.0.0.1.',
+      };
+    }
+  }
+
+  async sendOrbState(state: string, detail?: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.baseUrl}/overlay/state`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ state, detail }),
+        signal: AbortSignal.timeout(1500),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async triggerEmergencyStop(): Promise<boolean> {
+    const res = await this.triggerEmergencyStopWithDetail();
+    return res.ok;
+  }
+
+  async triggerEmergencyStopWithDetail(): Promise<{ ok: boolean; stillRunning?: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/emergency-stop`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ reason: 'ARC Guard emergency stop triggered' }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        stillRunning?: boolean;
+        error?: string;
+      };
+      return {
+        ok: Boolean(res.ok && json.ok !== false),
+        stillRunning: Boolean(json.stillRunning),
+        error: json.error || (!res.ok ? `Local agent returned HTTP ${res.status}.` : undefined),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to reach Windows Local Agent.',
+      };
+    }
+  }
+
+  async getDesktopHealth(): Promise<DesktopHealthSnapshot> {
+    try {
+      const res = await fetch(`${this.baseUrl}/desktop/health`, {
+        headers: this.headers(),
+        signal: AbortSignal.timeout(10000),
+      });
+      const json = (await res.json()) as Partial<DesktopHealthSnapshot> & { error?: string };
+      if (!res.ok) {
+        return {
+          ok: false,
+          reachable: true,
+          paired: false,
+          emergencyStop: Boolean(json.emergencyStop),
+          taskRunning: false,
+          desktop: json.desktop ?? null,
+          recentTasks: Array.isArray(json.recentTasks) ? json.recentTasks : [],
+          error: json.error || `Local agent returned HTTP ${res.status}.`,
+        };
+      }
+      return {
+        ok: true,
+        reachable: true,
+        paired: true,
+        emergencyStop: Boolean(json.emergencyStop),
+        taskRunning: Boolean(json.taskRunning),
+        recovering: Boolean(json.recovering),
+        desktop: json.desktop ?? null,
+        recentTasks: Array.isArray(json.recentTasks) ? json.recentTasks : [],
+      };
+    } catch {
+      const basic = await this.getStatus();
+      return {
+        ok: false,
+        reachable: basic.reachable,
+        paired: basic.paired,
+        emergencyStop: basic.emergencyStop,
+        taskRunning: false,
+        desktop: null,
+        recentTasks: [],
+        error: basic.reachable ? 'Agent reachable. Desktop probes unavailable.' : 'Windows Local Agent is unreachable.',
+      };
+    }
+  }
+
+  async connectDesktop(): Promise<{ ok: boolean; desktop?: DesktopRuntimeDiagnosticsDto; error?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/desktop/connect`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({}),
+        signal: AbortSignal.timeout(15000),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        desktop?: DesktopRuntimeDiagnosticsDto;
+        error?: string;
+      };
+      return {
+        ok: Boolean(res.ok && json.ok),
+        desktop: json.desktop,
+        error: json.error,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed connecting Freefall desktop runtime.',
+      };
+    }
+  }
+
+  async disconnectDesktop(): Promise<{ ok: boolean; desktop?: DesktopRuntimeDiagnosticsDto; error?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/desktop/disconnect`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({}),
+        signal: AbortSignal.timeout(6000),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        desktop?: DesktopRuntimeDiagnosticsDto;
+        error?: string;
+      };
+      return {
+        ok: Boolean(res.ok && json.ok),
+        desktop: json.desktop,
+        error: json.error,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed disconnecting Freefall desktop runtime.',
+      };
+    }
+  }
+
+  async testDesktopConnection(): Promise<{
+    ok: boolean;
+    checks?: Array<{ name: string; ok: boolean; detail: string }>;
+    status?: DesktopRuntimeDiagnosticsDto;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/desktop/test`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({}),
+        signal: AbortSignal.timeout(18000),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        checks?: Array<{ name: string; ok: boolean; detail: string }>;
+        status?: DesktopRuntimeDiagnosticsDto;
+        error?: string;
+      };
+      return {
+        ok: Boolean(res.ok && json.ok),
+        checks: json.checks,
+        status: json.status,
+        error: json.error,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Desktop connection self-test failed.',
+      };
+    }
+  }
+
+  async describeDesktop(prompt?: string): Promise<DesktopVisionDescribeResult> {
+    try {
+      const res = await fetch(`${this.baseUrl}/desktop/describe`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ prompt }),
+        signal: AbortSignal.timeout(175000),
+      });
+      const json = (await res.json()) as DesktopVisionDescribeResult;
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: json.error || `Local agent desktop vision returned HTTP ${res.status}.`,
+        };
+      }
+      return json;
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to reach Windows Local Agent for desktop vision.',
+      };
+    }
+  }
+
+  async setDesktopMode(
+    mode: FreefallMode,
+    confirmDrive = false
+  ): Promise<{ ok: boolean; mode?: FreefallMode; desktop?: DesktopRuntimeDiagnosticsDto; error?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/desktop/mode`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ mode, confirmDrive }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        mode?: FreefallMode;
+        desktop?: DesktopRuntimeDiagnosticsDto;
+        error?: string;
+      };
+      return {
+        ok: Boolean(res.ok && json.ok),
+        mode: json.mode,
+        desktop: json.desktop,
+        error: json.error,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed updating Freefall mode.',
+      };
+    }
+  }
+
+  async stopDesktopTask(
+    reason?: string
+  ): Promise<{ ok: boolean; stillRunning?: boolean; taskId?: string | null; error?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/desktop/stop`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ reason }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        stillRunning?: boolean;
+        taskId?: string | null;
+        error?: string;
+      };
+      return {
+        ok: Boolean(res.ok && json.ok),
+        stillRunning: Boolean(json.stillRunning),
+        taskId: json.taskId,
+        error: json.error || (!res.ok ? `Local agent returned HTTP ${res.status}.` : undefined),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed stopping active desktop task.',
+      };
+    }
+  }
+
+  async executeFreefallCommand(params: {
+    actionType: string;
+    payload: Record<string, unknown>;
+    approvalId: string;
+  }): Promise<{ ok: boolean; output?: unknown; error?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/execute/freefall`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(params),
+        signal: AbortSignal.timeout(210000),
+      });
+      const json = (await res.json()) as { ok?: boolean; output?: unknown; error?: string };
+      if (!res.ok) {
+        return {
+          ok: false,
+          output: json.output,
+          error: json.error || `Local agent rejected execution (${res.status}).`,
+        };
+      }
+      return { ok: Boolean(json.ok), output: json.output, error: json.error };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to reach Windows Local Agent.',
+      };
+    }
+  }
+}

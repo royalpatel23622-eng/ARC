@@ -427,7 +427,7 @@ export function findFreeTimeSlots(params: {
 }
 
 const FREE_SLOTS_QUERY_PATTERN =
-  /\b(?:free|available|open)\s+(?:[\w-]+\s+){0,3}(?:time|slots?|windows?|today|tomorrow|morning|afternoon|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday|on\s+\w+|this|next)\b|\b(?:am\s+i|are\s+we)\s+(?:free|available|busy)\b|\bwhen am i free\b/i;
+  /\b(?:free|available|open)\s+(?:[\w-]+\s+){0,3}(?:time|slots?|windows?(?=$|[?.!,]|\s+(?:for|on|this|next|today|tomorrow|in|between|after|before|during|from|at)\b)|today|tomorrow|morning|afternoon|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday|on\s+\w+|this|next)\b|\b(?:am\s+i|are\s+we)\s+(?:free|available|busy)\b|\bwhen am i free\b/i;
 
 function isCalendarReadQuery(lower: string): boolean {
   return (
