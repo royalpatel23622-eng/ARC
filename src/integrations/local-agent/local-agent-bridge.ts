@@ -57,10 +57,11 @@ export class LocalAgentBridge {
     return headers;
   }
 
-  async speech(action: string, owner: string) {
+  async speech(action: string, owner: string, options?: { text?:string; speed?:number; hindi?:boolean }, signal?:AbortSignal) {
+    const timeout = AbortSignal.timeout(action === 'synthesize' ? 32000 : 4000);
     const res = await fetch(this.baseUrl + '/speech', {
-      method: 'POST', headers: this.headers(), signal: AbortSignal.timeout(4000),
-      body: JSON.stringify({ action, owner }),
+      method: 'POST', headers: this.headers(), signal: signal ? AbortSignal.any([timeout,signal]) : timeout,
+      body: JSON.stringify({ action, owner, text:options?.text, speed:options?.speed, hindi:options?.hindi }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Offline speech unavailable.');

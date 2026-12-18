@@ -1,4 +1,5 @@
 import { runWindowAction, windowAction } from './window-action.js';
+import { browserAction, runBrowserAction } from './browser-action.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -242,6 +243,8 @@ function parseToolJson(res: unknown): ParsedToolJson {
 }
 
 function parseTasksListResponse(res: unknown): ParsedToolJson[] {
+  const structured = (res as {structuredContent?: {result?: unknown}} | null)?.structuredContent?.result;
+  if (Array.isArray(structured)) return structured;
   if (Array.isArray(res)) {
     return res as ParsedToolJson[];
   }
@@ -257,13 +260,13 @@ function parseTasksListResponse(res: unknown): ParsedToolJson[] {
         return [parsed as ParsedToolJson];
       }
     } catch {
-      return [];
+      throw Error('Malformed Freefall task list.');
     }
   }
   if (res && typeof res === 'object' && Array.isArray((res as { tasks?: unknown }).tasks)) {
     return (res as { tasks: ParsedToolJson[] }).tasks;
   }
-  return [];
+  throw Error('Missing Freefall task list.');
 }
 
 function isFreefallTaskEntryActive(task: ParsedToolJson): boolean {
@@ -627,7 +630,7 @@ export class FreefallTaskRunner {
         const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<PersistedRunnerStore>;
         persistedActive = raw.activeLock ?? null;
       } catch {
-        persistedActive = null;
+        throw new Error('Cannot read desktop state. Preserve the file and restore a valid checkpoint before running.');
       }
     }
 
@@ -640,14 +643,7 @@ export class FreefallTaskRunner {
         item.lifecycleState === 'cancelling'
     );
 
-    if (!persistedActive && nonTerminalEntries.length === 0 && !this.staleActiveError) {
-      return {
-        reconciledCount: 0,
-        stoppedCount: 0,
-        staleClearedCount: 0,
-        activeBlockError: null,
-      };
-    }
+    const cleanStart = !persistedActive && nonTerminalEntries.length === 0 && !this.staleActiveError;
 
     let remoteActiveTasks: ParsedToolJson[] = [];
     let remoteConnected = false;
@@ -663,7 +659,7 @@ export class FreefallTaskRunner {
         const tasksRes = await this.freefall.callTool('freefall_tasks', {}, 4000);
         remoteActiveTasks = parseTasksListResponse(tasksRes).filter(isFreefallTaskEntryActive);
       } catch {
-        remoteActiveTasks = [];
+        throw new Error('Freefall task list unavailable. Startup reconciliation incomplete.');
       }
     }
 
@@ -671,7 +667,14 @@ export class FreefallTaskRunner {
     let staleClearedCount = 0;
     let activeBlockError: string | null = null;
 
+    if (persistedActive?.remoteFreefallTaskId && !remoteConnected) {
+      throw new Error('Reconnect Freefall to check the previous remote task before resuming.');
+    }
     if (remoteActiveTasks.length > 0) {
+      if (cleanStart || !persistedActive?.remoteFreefallTaskId || remoteActiveTasks.some(task =>
+        String(task.id ?? task.task_id) !== String(persistedActive?.remoteFreefallTaskId))) {
+        throw Error('Another controller owns a Freefall task. Finish it and reconnect.');
+      }
       const stopCheck = await this.stopFreefallAndConfirmTerminal({
         expectRemoteTask: true,
         remoteTaskId: persistedActive?.remoteFreefallTaskId ?? null,
@@ -767,10 +770,8 @@ export class FreefallTaskRunner {
       }
 
       if (active) {
-        await Promise.race([
-          active.settledPromise,
-          new Promise<void>((r) => setTimeout(r, 1500)),
-        ]);
+        // Local workers settle on child close. A stop timeout cannot prove that input stopped.
+        await active.settledPromise;
       }
 
       const stopCheck = await this.stopFreefallAndConfirmTerminal({
@@ -885,8 +886,19 @@ export class FreefallTaskRunner {
         ? extractWindowsLaunchTarget(command)
         : null;
 
-    const correlationId = `ff_${crypto.randomUUID().slice(0, 12)}`;
+    const correlationId = `ff_${crypto.randomUUID()}`;
     const executionId = input.executionId ?? correlationId;
+    if (this.options.stateFilePath) {
+      const ledger = this.options.stateFilePath + '.executions';
+      fs.mkdirSync(ledger, {recursive: true});
+      const key = crypto.createHash('sha256').update(executionId).digest('hex');
+      try {
+        fs.writeFileSync(path.join(ledger, key), correlationId, {flag: 'wx', flush: true});
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Desktop execution ID already used.');
+        throw new Error('Unable to reserve desktop execution ID. No action started.');
+      }
+    }
     const startedAtMs = Date.now();
     const timeoutMs = input.timeoutMs ?? this.config.taskTimeoutMs;
     const pollIntervalMs = input.pollIntervalMs ?? 900;
@@ -1222,20 +1234,28 @@ export class FreefallTaskRunner {
       }
 
       const native = mode === 'background' ? windowAction(command) : null;
-      if (native && this.options.windowExecutor && this.config.pythonPath) {
+      const browser = mode === 'background' ? browserAction(command) : null;
+      if (this.options.windowExecutor && (browser || (native && this.config.pythonPath))) {
         entry.state = 'Running';
         entry.lifecycleState = 'running';
-        diagnostics.actArguments = native;
+        diagnostics.actArguments = browser ?? native!;
         diagnostics.modeSwitchResult = { ok: true, mode: previousMode, mcpModeApplied: false, note: 'Windows adapter. MCP mode unchanged.' };
         actionsDispatched = true; // once handed off, never automatically replay an uncertain result
         diagnostics.actionsDispatched = 1;
         syncDiagnostics('Running', 'running');
         this.recordEntry({ ...entry });
-        const size = await this.options.windowExecutor(this.config.pythonPath, native, abortController.signal);
+        const operation = browser ? runBrowserAction(browser,abortController.signal)
+          : this.options.windowExecutor(this.config.pythonPath!,native!,abortController.signal);
+        const size = await operation.catch(error => {
+          diagnostics.freefallToolResponse = error?.evidence ?? null;
+          throw error;
+        });
+        diagnostics.freefallToolResponse = size.evidence ?? null;
         abortController.signal.throwIfAborted();
         const durationMs = Date.now() - startedAtMs;
-        const observed = native.target + (native.verb === 'focus' ? ' is in the foreground.' : ' is visible.');
-        const verification = { verified: true, model: 'Win32 process + visible window capture', durationMs, ...size };
+        const observed = 'observed' in size ? String(size.observed) : native!.verb === 'type' ? 'Test sentence verified in the Notepad scratch document.'
+          : native!.target + (native!.verb === 'focus' ? ' is in the foreground.' : ' is visible.');
+        const verification = { verified: true, model: browser ? 'Chrome URL + DOM + screenshot' : 'Win32 process + visible window capture', durationMs, width:size.width, height:size.height };
         diagnostics.postActionScreenshotAt = new Date().toISOString();
         diagnostics.verificationResult = { ...verification, observed };
         entry.state = 'Completed';
@@ -1617,15 +1637,11 @@ export class FreefallTaskRunner {
       };
     } finally {
       clearTimeout(hardTimeoutTimer);
+      if (switchedMode && typeof this.freefall.setMode === 'function') {
+        await this.freefall.setMode(previousMode).catch(() => null);
+      }
       activeState.settled = true;
       activeState.resolveSettled();
-
-      if (switchedMode && typeof this.freefall.setMode === 'function') {
-        await Promise.race([
-          this.freefall.setMode(previousMode).catch(() => null),
-          new Promise<null>((r) => setTimeout(() => r(null), 2500)),
-        ]);
-      }
 
       // Guarantee terminal entry state even if an unforeseen throw happened
       if (

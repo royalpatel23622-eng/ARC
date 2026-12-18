@@ -80,6 +80,7 @@ export function isComputerCommandIntent(command: string): boolean {
   }
 
   if (isDesktopObservationIntent(clean) || extractDesktopOpenTarget(command) !== null) return true;
+  if (/^search wikipedia for\s/i.test(stripped)) return true;
   if (/^(?:click|type|switch to|return to|focus|close|visit|navigate to)\s+\S/i.test(stripped)) return true;
 
   const knownAppOpen = new RegExp(`\\b(?:open|launch|start|close|focus|switch\\s+to)\\s+(?:the\\s+|my\\s+)?${KNOWN_DESKTOP_APP_PATTERN}\\b`, 'i');

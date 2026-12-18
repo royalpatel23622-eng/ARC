@@ -14,6 +14,7 @@ import { describeDesktopWithVision } from './vision-pipeline.js';
 import { WakeWordManager } from './wake-word-manager.js';
 import { runWindowAction } from './window-action.js';
 import { OfflineSpeech } from './offline-speech.js';
+import { NeuralSpeech } from './neural-speech.js';
 
 loadArcRootEnv();
 
@@ -55,6 +56,8 @@ function resolveArcDataDir(): string {
 }
 
 const overlay = new DesktopOverlayController();
+const stopMarker = path.join(resolveArcDataDir(), 'emergency-stop.active');
+if (isMain && fs.existsSync(stopMarker)) policy.setEmergencyStop(true);
 const freefall = new FreefallManager();
 const taskRunner = new FreefallTaskRunner(freefall, freefall.getConfig(), {
   windowExecutor: runWindowAction,
@@ -74,7 +77,9 @@ async function observe(prompt?: string) {
   }
 }
 let orbRequest: {command: string; expires: number} | undefined;
+const synthesis = new NeuralSpeech(resolveArcDataDir());
 const speech = new OfflineSpeech(event => {
+  if (['stop','listening','confirm'].includes(event.kind)) synthesis.cancel();
   if (event.kind === 'stop') {
     observing?.abort();
     void taskRunner.stopActiveTask('ARC stop').then(result => {
@@ -84,7 +89,7 @@ const speech = new OfflineSpeech(event => {
   else if (event.kind === 'command') overlay.setState('thinking', 'Sending to ARC chat…');
   else if (event.kind === 'error') overlay.setState('error', 'Windows speech unavailable');
   else overlay.setState('sleeping', 'Local wake listening');
-});
+}, new NeuralSpeech(resolveArcDataDir()));
 const wake = new WakeWordManager((phrase, source) => {
   overlay.setState('waking', `Wake detected (${source}): ${phrase}`);
 });
@@ -223,7 +228,17 @@ export function createLocalAgentServer() {
         return sendJson(res, 200, {command: request && request.expires > Date.now() ? request.command : null});
       }
       try {
-        const events = speech.request(String(body.action), String(body.owner || ''));
+        if (body.action === 'synthesize') {
+          if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 220)
+            return sendJson(res,400,{error:'Invalid speech chunk.'});
+          const speed = Math.max(.7,Math.min(1.5,Number(body.speed)||1));
+          const cancel = () => { if (!res.writableEnded) synthesis.stop(); };
+          res.once('close',cancel);
+          try {
+            return sendJson(res,200,await synthesis.infer({text:body.text,speed}));
+          } finally { res.off('close',cancel); }
+        }
+        const events = speech.request(String(body.action), String(body.owner || ''), body.hindi === true);
         return sendJson(res, 200, {events});
       } catch (error) {
         return sendJson(res, 409, {error: error instanceof Error ? error.message : 'Speech unavailable.'});
@@ -232,7 +247,14 @@ export function createLocalAgentServer() {
     if (pathname === '/emergency-stop') {
       orbRequest = undefined;
       speech.stop();
+      synthesis.stop();
       policy.setEmergencyStop(true);
+      if (isMain) {
+        try {
+          fs.mkdirSync(resolveArcDataDir(), {recursive: true});
+          fs.writeFileSync(stopMarker, new Date().toISOString(), {flush:true});
+        } catch { console.error('Emergency stop engaged but failed to persist.'); }
+      }
       const stopRes = await taskRunner
         .stopActiveTask('Emergency stop activated.', 'interrupted')
         .catch((err) => ({
@@ -267,6 +289,11 @@ export function createLocalAgentServer() {
       try {
         overlay.setState('executing', 'Connecting Freefall desktop runtime...');
         await freefall.ensureConnected();
+        if (!taskRunner.getActiveTaskSummary() && !observing && !taskRunner.isCancelling()) {
+          recovering = true;
+          await taskRunner.reconcileOnStartup();
+          recovering = false;
+        }
         disconnected = false;
         const status = await freefall.getStatus(true);
         overlay.setState('success', 'Freefall desktop runtime connected.');
@@ -344,6 +371,11 @@ export function createLocalAgentServer() {
     }
 
     if (pathname === '/emergency-stop/reset') {
+      if (taskRunner.isRunning() || observing) return sendJson(res, 409, {error:'Wait for the current operation to stop.'});
+      if (isMain && fs.existsSync(stopMarker)) {
+        try { fs.unlinkSync(stopMarker); }
+        catch { return sendJson(res, 500, {error: 'Cannot clear the emergency stop marker.'}); }
+      }
       policy.setEmergencyStop(false);
       const ov = overlay.setState('sleeping', 'Emergency stop cleared.');
       return sendJson(res, 200, { ok: true, emergencyStop: false, overlay: ov });
@@ -427,7 +459,9 @@ export function createLocalAgentServer() {
         overlay.setState('executing', `Freefall executing: ${actionType}`);
         let output: unknown;
         if (actionType === 'freefall.observe') {
-          output = await freefall.callTool('freefall_observe', {}, 30000);
+            observing = new AbortController();
+            try { output = await freefall.callTool('freefall_observe', {}, 30000, observing.signal); }
+            finally { observing = null; }
         } else if (actionType === 'freefall.describe') {
           output = await observe(typeof payload.prompt === 'string' ? payload.prompt : undefined);
         } else if (actionType === 'freefall.set_mode') {
@@ -516,9 +550,12 @@ if (isMain) {
   });
 
   const gracefulShutdown = async (signal: string) => {
+    recovering = true;
+    disconnected = true;
     console.log(`[ARC Local Agent] Received ${signal}, shutting down cleanly...`);
     observing?.abort();
     speech.stop();
+    synthesis.stop();
     await wake.stop().catch(() => null);
     await taskRunner.stopActiveTask(`Shutdown (${signal})`).catch(() => null);
     await freefall.shutdown().catch(() => null);

@@ -11,7 +11,10 @@
     "companion": "electron companion/main.js",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
-  "dependencies": {},
+  "dependencies": {
+    "playwright-core": "1.65.2",
+    "sherpa-onnx-node": "1.12.39"
+  },
   "optionalDependencies": {
     "electron": "^35.0.0"
   },

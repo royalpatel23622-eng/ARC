@@ -82,7 +82,7 @@ export class WhatsAppAdapter implements MessagingProvider {
       desktopFallbackAvailable: false,
       limitations: [
         'Official WhatsApp Cloud API requires a Meta Business Portfolio, WABA, System User token, and approved templates outside the 24h customer-service window.',
-        'Personal non-business WhatsApp accounts require user-authorized controlled interaction through the local Windows WhatsApp Desktop/Web interface via Freefall.',
+        'Personal WhatsApp desktop sending is disabled.',
       ],
     };
   }
@@ -94,13 +94,16 @@ export class WhatsAppAdapter implements MessagingProvider {
     const cfg = this.getOfficialConfig();
     const fetchFn = this.options?.fetchFn || fetch;
 
+    if (!params.approvalId.trim()) throw Error('A consumed approval is required.');
     if (cfg.configured) {
-      const recipientPhone = params.draft.recipient.handle.replace(/[^\d+]/g, '');
+      const recipientPhone = params.draft.recipient.handle.replace(/[ ()-]/g, '');
+      if (!/^\+?[1-9]\d{6,14}$/.test(recipientPhone)) throw Error('Invalid recipient phone number.');
       const endpoint = `https://graph.facebook.com/${cfg.version}/${encodeURIComponent(cfg.phoneNumberId)}/messages`;
 
       try {
         const res = await fetchFn(endpoint, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${cfg.token}`,
@@ -140,7 +143,9 @@ export class WhatsAppAdapter implements MessagingProvider {
           platform: 'whatsapp',
           deliveryMode: 'official_cloud_api',
           externalMessageId: msgId,
-          verified: Boolean(msgId),
+          verified: false,
+          submissionAccepted: true,
+          deliveryConfirmed: false,
           summary: `Submitted WhatsApp message to ${params.draft.recipient.displayName} via Official Cloud API (ID: ${msgId || 'accepted'}).`,
         };
       } catch (err) {

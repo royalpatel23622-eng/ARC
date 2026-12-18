@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { getAllowedEmail, getSupabasePublicConfig } from '@/lib/config';
-import { LOCAL_SESSION_COOKIE } from '@/lib/auth/session';
+import { LOCAL_SESSION_COOKIE } from '@/lib/auth/cookie-name';
 import { sanitizePostLoginRedirect } from '@/lib/auth/redirect';
 
 const PUBLIC_PATHS = [

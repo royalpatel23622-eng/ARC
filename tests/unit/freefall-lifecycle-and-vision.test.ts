@@ -315,16 +315,22 @@ describe('Freefall Config, Lifecycle Manager, Vision Pipeline & ARC Routing', ()
     const stopCalls: string[] = [];
 
     // 6a. Slow polling task triggers runner timeout and invokes freefall_stop
+    let active = false;
     const hangingManager = {
       setTaskRunning: vi.fn(),
       callTool: vi.fn(async (tool: string) => {
         if (tool === 'freefall_run_task') {
+          active = true;
           return { content: [{ type: 'text', text: JSON.stringify({ task_id: 't-slow', state: 'active' }) }] };
         }
+        if (tool === 'freefall_tasks') {
+          return { structuredContent: { result: active ? [{task_id:'t-slow',state:'active'}] : [] } };
+        }
         if (tool === 'freefall_task_status') {
-          return { content: [{ type: 'text', text: JSON.stringify({ task_id: 't-slow', state: 'active', notes: [] }) }] };
+          return { content: [{ type: 'text', text: JSON.stringify({ task_id: 't-slow', state: active ? 'active' : 'cancelled', notes: [] }) }] };
         }
         if (tool === 'freefall_stop') {
+          active = false;
           stopCalls.push('stop');
           return { content: [{ type: 'text', text: '{"stopped":true}' }] };
         }

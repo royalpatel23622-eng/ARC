@@ -92,6 +92,15 @@ html, body {
   animation: arcOrbSpin 7s linear infinite;
 }
 
+.shell[data-state="executing"] > :not(.header-bar),
+.shell[data-state="executing"] #expand-btn {
+  display: none;
+}
+.shell[data-state="executing"] {
+  justify-content: center;
+  border-color: #ff6d1f;
+}
+
 .shell[data-state="sleeping"] .orb-glow {
   opacity: 0.25;
   transform: scale(0.85);

@@ -194,6 +194,7 @@ describe('Features 1 & 2: Wake Word, Orb Overlay, and WhatsApp/Instagram Messagi
     expect(sent.ok).toBe(true);
     expect(sent.status).toBe('sent');
     expect(sent.externalMessageId).toBe('igmid.TEST456');
+    expect(sent).toMatchObject({submissionAccepted:true,deliveryConfirmed:false,verified:false});
 
     // Duplicate send prevented with same idempotency key
     const dup = await orchestrator.prepareOutgoingMessage({

@@ -97,6 +97,7 @@ export class InstagramAdapter implements MessagingProvider {
     const fetchFn = this.options?.fetchFn || fetch;
 
     if (cfg.configured) {
+      if (!params.approvalId.trim()) throw Error('A consumed approval is required.');
       const recipientId = params.draft.recipient.instagramUserId || '';
       if (!recipientId) {
         return {
@@ -115,6 +116,7 @@ export class InstagramAdapter implements MessagingProvider {
       try {
         const res = await fetchFn(endpoint, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${cfg.token}`,
@@ -150,7 +152,9 @@ export class InstagramAdapter implements MessagingProvider {
           platform: 'instagram',
           deliveryMode: 'official_graph_api',
           externalMessageId: json.message_id || null,
-          verified: Boolean(json.message_id),
+          verified: false,
+          submissionAccepted: true,
+          deliveryConfirmed: false,
           summary: `Submitted Instagram DM to @${params.draft.recipient.handle} via Official Messaging API.`,
         };
       } catch (err) {

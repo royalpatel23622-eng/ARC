@@ -128,7 +128,7 @@ export function createRepositoryBriefingStore(
       const dataDir = process.env.ARC_DATA_DIR || path.join(process.cwd(), '.arc-data');
       const storePath = path.join(dataDir, 'arc-store.json');
       try {
-        const raw = await fs.readFile(storePath, 'utf8');
+        const raw = await fs.readFile(/*turbopackIgnore: true*/ storePath, 'utf8');
         const parsed = JSON.parse(raw) as {
           profiles?: Profile[];
           tables?: { notification_preferences?: NotificationPreference[] };

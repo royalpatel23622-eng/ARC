@@ -1,7 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Models, credentials, personal data and diagnostic logs are runtime-only.
+  outputFileTracingExcludes: {
+    "/*": ["./.arc-data/**/*", "./reports/windows/**/*"],
+  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

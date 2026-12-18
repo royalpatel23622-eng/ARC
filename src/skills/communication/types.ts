@@ -60,6 +60,8 @@ export interface MessageResult {
   platform: MessagingPlatform;
   deliveryMode: 'official_cloud_api' | 'official_graph_api' | 'desktop_controlled' | 'unavailable';
   externalMessageId: string | null;
+  submissionAccepted?: boolean;
+  deliveryConfirmed?: boolean;
   verified: boolean;
   summary: string;
   error?: string;

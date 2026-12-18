@@ -102,9 +102,16 @@ function createOrbWindow() {
 
 function applyOverlayPayload(payload) {
   const nextState = String(payload?.state || 'sleeping');
+  const wasExecuting = currentState === 'executing';
   currentState = nextState;
   if (!win || win.isDestroyed()) return;
 
+  // Keep Stop available without obscuring the target window during verification.
+  if (nextState === 'executing' || wasExecuting) {
+    const size = nextState === 'executing' ? {width: 222, height: 58} : isExpanded ? EXPANDED_SIZE : COMPACT_SIZE;
+    win.setSize(size.width, size.height);
+    positionWindow();
+  }
   if (nextState === 'sleeping') {
     sleepOrbWindow(false);
     return;

@@ -10,7 +10,8 @@ import {
 import { getAllowedEmail, getSupabasePublicConfig } from '@/lib/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
-export const LOCAL_SESSION_COOKIE = 'arc_local_session';
+import { LOCAL_SESSION_COOKIE } from './cookie-name';
+export { LOCAL_SESSION_COOKIE };
 export const LOCAL_USER_ID = '00000000-0000-4000-8000-000000000001';
 
 export interface AuthUser {
@@ -38,7 +39,7 @@ function timingSafeMatch(a: string, b: string): boolean {
 
 async function readLocalAuthRecord(): Promise<LocalAuthRecord | null> {
   try {
-    const raw = await fs.readFile(AUTH_FILE, 'utf8');
+    const raw = await fs.readFile(/*turbopackIgnore: true*/ AUTH_FILE, 'utf8');
     return JSON.parse(raw) as LocalAuthRecord;
   } catch {
     return null;
