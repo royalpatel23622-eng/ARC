@@ -118,6 +118,7 @@ describe('ARC Phase 3.3 Cron Diagnostics & Error Preservation', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.ARC_ALLOWED_EMAIL = 'commander@example.com';
     process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://arc-test.supabase.co';
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_test_key';
     process.env.SUPABASE_SERVICE_ROLE_KEY = secretServiceRole;

@@ -342,7 +342,7 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
       for (const pref of prefList) {
         const prof = profMap.get(pref.user_id);
         if (!prof) continue;
-        if (allowedEmail && prof.email.toLowerCase() !== allowedEmail) continue;
+        if (!allowedEmail || prof.email.toLowerCase() !== allowedEmail) continue;
         results.push({
           userId: prof.id,
           email: prof.email,

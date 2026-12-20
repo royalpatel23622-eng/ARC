@@ -113,6 +113,13 @@ export function getAllowedEmail(): string | null {
   return email && email.length > 0 ? email : null;
 }
 
+export const missingOwnerEmailError = 'Set ARC_ALLOWED_EMAIL to the owner email address to enable Supabase sign-in.';
+
+export function isEmailAllowed(email: string | null | undefined): boolean {
+  const allowed = getAllowedEmail();
+  return allowed !== null && email?.trim().toLowerCase() === allowed;
+}
+
 export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
 
 export const RETIRED_GROQ_MODELS = new Set<string>([
@@ -309,7 +316,7 @@ export function getRuntimeStatus(): RuntimeStatus {
   return {
     supabaseConfigured: sb.configured,
     supabasePartial: sb.partial,
-    supabaseError: sb.error,
+    supabaseError: sb.error ?? (sb.configured && !getAllowedEmail() ? missingOwnerEmailError : null),
     aiConfigured,
     aiProvider: 'groq-compatible',
     aiModel: aiConfig.defaultModel,

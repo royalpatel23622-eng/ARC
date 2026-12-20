@@ -7,7 +7,7 @@ import {
   extractSafeErrorInfo,
   logAuthDiagnostic,
 } from '@/lib/auth/diagnostics';
-import { getAllowedEmail, getSupabasePublicConfig } from '@/lib/config';
+import { getAllowedEmail, getSupabasePublicConfig, isEmailAllowed, missingOwnerEmailError } from '@/lib/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
 import { LOCAL_SESSION_COOKIE } from './cookie-name';
@@ -148,16 +148,11 @@ export async function verifyLocalSessionToken(token: string): Promise<AuthUser |
   }
 }
 
-export function isEmailAllowed(email: string | undefined | null): boolean {
-  const allowed = getAllowedEmail();
-  if (!allowed) return true;
-  if (!email) return false;
-  return email.trim().toLowerCase() === allowed;
-}
+export { isEmailAllowed };
 
 export async function getAuthenticatedUser(): Promise<AuthUser | null> {
   const sb = getSupabasePublicConfig();
-  if (sb.partial) {
+  if (sb.partial || (sb.configured && !getAllowedEmail())) {
     return null;
   }
   if (sb.configured) {
@@ -215,10 +210,10 @@ export async function requireApiAuth(): Promise<
   { user: AuthUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }
 > {
   const sb = getSupabasePublicConfig();
-  if (sb.partial) {
+  if (sb.partial || (sb.configured && !getAllowedEmail())) {
     return {
       errorResponse: NextResponse.json(
-        { error: sb.error || 'Supabase configuration is incomplete or invalid.' },
+        { error: sb.error || missingOwnerEmailError },
         { status: 500 }
       ),
     };
