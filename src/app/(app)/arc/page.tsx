@@ -30,6 +30,7 @@ import {
 import { useToast } from '@/components/ui/ToastProvider';
 import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
 import { playNeural } from '@/lib/ai/neural-playback';
+import { planCommand } from '@/core/universal';
 import {
   buildApprovalPromptSpeech,
   canSubmitVoiceTranscript,
@@ -287,6 +288,7 @@ export default function ArcAssistantPage() {
   const [sending, setSending] = useState(false);
   const [wakeOwner, setWakeOwner] = useState('');
   const [hindi, setHindi] = useState(false);
+  const [cloudSpeech,setCloudSpeech]=useState(false);
   const playback = useRef<AbortController | null>(null);
   const appApproval = useRef<{id:string;phrase:string;expires:number;owner:string} | null>(null);
   const [wakeLabel, setWakeLabel] = useState('Starting');
@@ -800,11 +802,13 @@ export default function ArcAssistantPage() {
 
         if (assistantMsg?.pending_action && assistantMsg.action_status === 'pending') {
           const command = assistantMsg.pending_action.payload?.command;
+          const plan = typeof command === 'string' ? planCommand(command) : null;
           if (origin === 'voice' && wakeOwner && assistantMsg.pending_action.type === 'execute_computer_command'
-              && command === content && /^open (chrome|calculator|notepad)$/i.test(content)) {
-            appApproval.current = {owner:wakeOwner,id:assistantMsg.id,phrase:'confirm '+content.toLowerCase(),expires:Date.now()+30000};
-            setActionNotice('Say “ARC confirm '+content.toLowerCase()+'” within 30 seconds, or use Confirm.');
-            if (shouldSpeak) speakCleanText('Confirm '+content.slice(5)+' by name.');
+              && typeof command==='string' && (plan?.kind==='launch' || (plan?.kind==='search' && plan.chrome))) {
+            const phrase=plan.kind==='search'?'confirm search':/^open (chrome|calculator|notepad)$/i.test(command)?'confirm '+command.toLowerCase():'confirm launch';
+            appApproval.current = {owner:wakeOwner,id:assistantMsg.id,phrase,expires:Date.now()+30000};
+            setActionNotice('Say “ARC '+phrase+'” within 30 seconds, or use Confirm.');
+            if (shouldSpeak) speakCleanText('Review '+command+'. To approve, say my name followed by '+phrase+'.');
             else setConsoleState('awaiting_approval');
             return;
           }
@@ -1078,6 +1082,31 @@ export default function ArcAssistantPage() {
   useEffect(() => {
     if (!wakeOwner) return;
     let closed = false;
+    let turn=0;
+    let queuedCommand='';
+    function submit(text:string){
+      if (sendingRef.current) {
+        queuedCommand=text;
+        setWakeLabel('Command queued');
+      } else {
+        queuedCommand='';
+        void sendMessageRef.current(text,false,'voice');
+      }
+    }
+    async function transcribe(encoded:string){
+      if(!cloudSpeech)return;
+      const id=++turn;
+      try{
+        const audio=new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:'audio/wav'});
+        if(closed||turn!==id)return;
+        const response=await fetch('/api/wake/transcribe',{method:'POST',headers:{'Content-Type':'audio/wav','X-ARC-Speech-Consent':'groq'},body:audio});
+        const result=await response.json();
+        if(closed||turn!==id)return;
+        if(!response.ok)throw Error(result.error||'Speech unavailable');
+        setInterimCaption(result.text);
+        submit(result.text);
+      }catch(err){if(!closed&&turn===id)setActionNotice(err instanceof Error?err.message:'Missed command');}
+    }
     let timer: number;
     const request = (action: string) => fetch('/api/wake/speech', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -1085,6 +1114,7 @@ export default function ArcAssistantPage() {
     });
     const stop = () => {
       closed = true;
+      turn++;
       appApproval.current = null;
       window.clearTimeout(timer);
       void request('stop').catch(() => undefined);
@@ -1096,9 +1126,15 @@ export default function ArcAssistantPage() {
         if (closed) return;
         if (!response.ok) throw new Error(data.error || 'Windows voice unavailable.');
         for (const event of data.events) {
-          if (event.kind === 'listening' || event.kind === 'stop') stopSpeaking(true);
-          if (event.kind === 'stop') appApproval.current = null;
+          if (event.kind === 'listening' || event.kind === 'stop') {
+            queuedCommand='';
+            stopSpeaking(true);
+          }
+          if (event.kind === 'stop') {turn++;appApproval.current = null;}
+          if(event.kind==='listening')turn++;
+          if(event.kind==='wav' && cloudSpeech)void transcribe(event.value);
           if (event.kind === 'confirm') {
+            turn++;
             stopSpeaking(true);
             const pending = appApproval.current;
             appApproval.current = null;
@@ -1108,10 +1144,9 @@ export default function ArcAssistantPage() {
             } else setActionNotice('No matching voice approval. Check the action in chat.');
           }
           setWakeLabel(event.kind === 'listening' ? 'Listening' : event.kind === 'missed' ? 'Try again' : 'Wake on');
-          if (event.kind === 'command' && !sendingRef.current) {
-            void sendMessageRef.current(event.value, false, 'voice');
-          }
+          if (event.kind === 'command') submit(event.value);
         }
+        if(queuedCommand && !sendingRef.current)submit(queuedCommand);
         timer = window.setTimeout(() => void poll('poll'), 300);
       } catch (error) {
         if (!closed) {
@@ -1120,10 +1155,10 @@ export default function ArcAssistantPage() {
         }
       }
     };
-    void poll('start');
+    void poll(cloudSpeech?'start-cloud':'start');
     window.addEventListener('pagehide', stop);
     return () => { window.removeEventListener('pagehide', stop); stop(); };
-  }, [wakeOwner, stopSpeaking, hindi]);
+  }, [wakeOwner, stopSpeaking, hindi,cloudSpeech]);
 
   const pendingReview = state?.messages.at(-1)?.action_status === 'pending';
   useEffect(() => {
@@ -1345,10 +1380,11 @@ export default function ArcAssistantPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <select aria-label="Wake command language" disabled={!!wakeOwner} value={hindi?'hi':'en'}
-                  className="rounded-lg bg-[#19191D] p-2 text-xs" onChange={e=>setHindi(e.target.value==='hi')}>
+                <select aria-label="Wake command language" disabled={!!wakeOwner} value={cloudSpeech?'groq':hindi?'hi':'en'}
+                  className="rounded-lg bg-[#19191D] p-2 text-xs" onChange={e=>{setHindi(e.target.value==='hi');setCloudSpeech(e.target.value==='groq');}}>
                   <option value="en">English</option>
                   <option value="hi">Hindi / Hinglish · experimental</option>
+                  <option value="groq">Send command audio to Groq · multilingual</option>
                 </select>
                 <button type="button" aria-pressed={!!wakeOwner}
                   disabled={continuousMode}
@@ -1497,7 +1533,9 @@ export default function ArcAssistantPage() {
 
                   {m.sources && m.sources.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pl-1">
-                      {m.sources.slice(0, 4).map((s) => (
+                      {m.sources.slice(0, 10).map((s) => s.type==='search' && s.id.startsWith('https://') ? (
+                        <a key={s.id} href={s.id} target="_blank" rel="noopener noreferrer" className="underline">{s.title}</a>
+                      ) : (
                         <span
                           key={`${m.id}-${s.id}`}
                           className="arc-mono rounded-full border border-[#2C2C34] bg-[#141418] px-2.5 py-0.5 text-[10px] text-[#A39E93]"

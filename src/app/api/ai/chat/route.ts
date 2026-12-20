@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import {planCommand,normalizeCommand} from '@/core/universal';
+import {searchArc} from '@/core/search-engine';
 import { z } from 'zod';
 import {
   buildCapabilitiesSummary,
@@ -104,6 +106,17 @@ export async function POST(request: Request) {
     sources: [],
   });
 
+  const plan = planCommand(parsed.data.message);
+  if ((plan.kind === 'search' && !plan.chrome) || plan.kind === 'clarify') {
+    const result = plan.kind === 'clarify' ? {content:'Which source and search terms should I use?',sources:[]} :
+      await searchArc(plan,repo,auth.user.id,request.signal,profile.ai_allowed_categories);
+    const privateResult = plan.kind === 'search' && plan.sources.some(s=>['files','apps','messages','gmail','calendar','arc'].includes(s));
+    const stored = await repo.insert('ai_messages',auth.user.id,{conversation_id:conversationId,role:'assistant',
+      content:privateResult?'Private search completed in this session.':result.content,
+      sources:privateResult?[]:result.sources,pending_action:null,action_status:null});
+    return NextResponse.json({conversationId,userMessage:userMsg,assistantMessage:{...stored,...result}});
+  }
+  if (plan.kind === 'launch') parsed.data.message = normalizeCommand(parsed.data.message);
   // Server-side Google Calendar intelligence & typed tool executor (private event data never leaks to Groq)
   const calRes = await resolveCalendarCommandOrQuery({
     repo,
@@ -226,7 +239,7 @@ export async function POST(request: Request) {
   }
   if (isComputerCommandIntent(parsed.data.message)) {
     const agentStatus = await new LocalAgentBridge().getStatus();
-    if (!agentStatus.reachable || !agentStatus.paired || !agentStatus.freefallInstalled) {
+    if (!agentStatus.reachable || !agentStatus.paired || (!agentStatus.freefallInstalled && plan.kind!=='launch' && !(plan.kind==='search' && plan.chrome))) {
       const reason = !agentStatus.reachable
         ? 'Windows Local Agent is offline on 127.0.0.1. Start `local-agent` first before running desktop actions.'
         : !agentStatus.paired

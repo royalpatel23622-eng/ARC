@@ -14,6 +14,8 @@ import { describeDesktopWithVision } from './vision-pipeline.js';
 import { WakeWordManager } from './wake-word-manager.js';
 import { runWindowAction } from './window-action.js';
 import { OfflineSpeech } from './offline-speech.js';
+import {execFile as runCatalog} from 'node:child_process';
+import {fileURLToPath as catalogPath} from 'node:url';
 import { NeuralSpeech } from './neural-speech.js';
 
 loadArcRootEnv();
@@ -220,6 +222,18 @@ export function createLocalAgentServer() {
       return sendJson(res, 200, { ok: true, overlay: next });
     }
 
+    if (pathname === '/local-search') {
+      const python=freefall.getConfig().pythonPath;
+      if(policy.isEmergencyStopped()||!python)return sendJson(res,409,{error:'Local search unavailable'});
+      if(!['apps','files'].includes(String(body.source))||typeof body.query!=='string'||body.query.length>240)
+        return sendJson(res,400,{error:'Invalid search'});
+      const {SystemRoot,USERPROFILE,LOCALAPPDATA,APPDATA,ProgramFiles,ProgramData,OneDrive,TEMP,TMP,ARC_SEARCH_ROOTS}=process.env;
+      const child=runCatalog(python,['-I','-B',catalogPath(new URL('../python/catalog.py',import.meta.url))],
+        {windowsHide:true,timeout:14000,env:{SystemRoot,USERPROFILE,LOCALAPPDATA,APPDATA,ProgramFiles,ProgramData,OneDrive,TEMP,TMP,ARC_SEARCH_ROOTS}},
+        (err,stdout)=>{try{if(err)throw err;sendJson(res,200,{hits:JSON.parse(stdout)});}
+        catch{sendJson(res,503,{error:'Search unavailable'});}});
+      child.stdin?.on('error',()=>{});child.stdin?.end(JSON.stringify(body));return;
+    }
     if (pathname === '/speech') {
       if (policy.isEmergencyStopped()) return sendJson(res, 403, {error: 'Emergency Stop is active.'});
       if (body.action === 'take') {

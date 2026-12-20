@@ -627,18 +627,29 @@ export async function executeConfirmedAiAction(
           'ARC_LOCAL_AGENT_TOKEN is missing or does not match the running local-agent process.'
       );
     }
-    if (!agentStatus.freefallInstalled) {
+    const {planCommand}=await import('@/core/universal');
+    const planned=planCommand(cmd);
+    if (!agentStatus.freefallInstalled && planned.kind!=='launch' && !(planned.kind==='search' && planned.chrome)) {
       throw new Error('Freefall desktop runtime is not installed on Windows Local Agent.');
     }
 
     if (!options.approvalMessageId) throw new Error('Confirm this desktop action in the original ARC chat.');
     const approvalKey = `arc-chat-${options.approvalMessageId}`;
+    const browserSearch=planned.kind==='search'&&planned.chrome;
+    if (browserSearch && (prefState.preferences.privacy_mode==='local_only' ||
+        planned.sources.some(source=>!['web','github','reddit','youtube','docs','papers','news'].includes(source)) ||
+        /\b(?:my|private|passwords?|tokens?|secret|credentials?|api key)\b|@|[\\/]|[A-Za-z0-9_-]{36,}/i.test(planned.query))) {
+      throw new Error('This search cannot be sent to a public browser. Choose a public topic or search inside ARC.');
+    }
+    if (browserSearch && !/^[\p{L}\p{M}\p{N} ,'+().-]{1,180}$/u.test(planned.query)) {
+      throw new Error('Use a short public search phrase for Chrome.');
+    }
     const expectedTarget = extractDesktopOpenTarget(cmd);
     const res = await bridge.executeFreefallCommand({
       actionType: 'freefall.run_task',
       approvalId: approvalKey,
       payload: {
-        command: cmd,
+        command: browserSearch?'Open Chrome and search for '+planned.query:cmd,
         mode: 'background',
         ...(expectedTarget ? { expectedTarget } : {}),
       },
@@ -654,6 +665,11 @@ export async function executeConfirmedAiAction(
           outObj?.summary ||
           'Freefall computer execution could not be verified on screen.'
       );
+    }
+    if(browserSearch && planned.kind==='search'){
+      const {searchArc}=await import('@/core/search-engine');
+      const found=await searchArc(planned,repo,userId,AbortSignal.timeout(45000));
+      return {message:[outObj.summary,found.content,...found.sources.map(s=>s.id)].join('\n\n'),createdIds:[],undoId:null,attribution:null};
     }
     return {
       message: outObj.summary || `Executed and verified "${cmd}" via Windows Local Agent (Freefall MCP).`,

@@ -1228,13 +1228,14 @@ export class FreefallTaskRunner {
     };
 
     try {
-      if (typeof this.freefall.ensureConnected === 'function') {
+      const native = mode === 'background' ? windowAction(command) : null;
+      const browser = mode === 'background' ? browserAction(command) : null;
+      const localExecution = Boolean(this.options.windowExecutor && (browser || (native && this.config.pythonPath)));
+      if (!localExecution && typeof this.freefall.ensureConnected === 'function') {
         await raceWithAbort(this.freefall.ensureConnected(), abortController.signal);
         diagnostics.freefallMcpConnected = true;
       }
 
-      const native = mode === 'background' ? windowAction(command) : null;
-      const browser = mode === 'background' ? browserAction(command) : null;
       if (this.options.windowExecutor && (browser || (native && this.config.pythonPath))) {
         entry.state = 'Running';
         entry.lifecycleState = 'running';

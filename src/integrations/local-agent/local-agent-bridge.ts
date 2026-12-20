@@ -57,6 +57,14 @@ export class LocalAgentBridge {
     return headers;
   }
 
+  async localSearch(plan:import('@/core/universal').SearchPlan, signal:AbortSignal):Promise<import('@/core/universal').Hit[]> {
+    const response=await fetch(this.baseUrl+'/local-search',{method:'POST',headers:this.headers(),
+      body:JSON.stringify({source:plan.sources[0],query:plan.query,project:plan.project,extension:plan.extension}),
+      signal:AbortSignal.any([signal,AbortSignal.timeout(16000)])});
+    if(!response.ok) throw Error('Windows search unavailable');
+    return (await response.json()).hits;
+  }
+
   async speech(action: string, owner: string, options?: { text?:string; speed?:number; hindi?:boolean }, signal?:AbortSignal) {
     const timeout = AbortSignal.timeout(action === 'synthesize' ? 32000 : 4000);
     const res = await fetch(this.baseUrl + '/speech', {

@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+from urllib.parse import urlencode
 
 from PIL import ImageGrab
 import win32api
@@ -32,7 +33,8 @@ apps = {
     "Google Chrome": (programs / "Google/Chrome/Application/chrome.exe", None, "chrome.exe"),
 }
 app, verb = sys.argv[1:3]
-binary, package, executable = apps[app]
+binary, package, executable = apps.get(app, (None, None, None))
+package_id = None
 started = time.monotonic()
 info = dict(target=app, verb=verb, launchedPid=None, hwnd=None, pid=None, focused=False,
             visible=False, verified=False, typed=False, phases={})
@@ -96,6 +98,9 @@ def matches(hwnd):
         return True
     if package and path.is_relative_to(programs / "WindowsApps"):
         folder = path.relative_to(programs / "WindowsApps").parts[0].lower()
+        if package_id:
+            product, publisher = package_id.split('!')[0].lower().rsplit('_',1)
+            return folder.startswith(product+'_') and folder.endswith('_'+publisher)
         return folder.startswith(package) and folder.endswith("__8wekyb3d8bbwe") and path.name.lower() == executable
     return False
 
@@ -107,7 +112,7 @@ def identity(hwnd):
     c.windll.dwmapi.DwmGetWindowAttribute(w.HWND(hwnd), 14, c.byref(cloaked), 4)
     if cloaked.value:
         return None
-    if app == "Calculator" and image(hwnd) == system / "ApplicationFrameHost.exe":
+    if (app == "Calculator" or package_id) and image(hwnd) == system / "ApplicationFrameHost.exe":
         return next((h for h in children(hwnd) if gui.GetClassName(h) == "Windows.UI.Core.CoreWindow" and matches(h)), None)
     return hwnd if matches(hwnd) else None
 
@@ -119,6 +124,8 @@ def discover():
         try:
             child = identity(hwnd)
             if child and session(pid(child)) == info["session"]:
+                if verb == "search" and not search_title(hwnd):
+                    return
                 if verb == "type" and not scratch_title(hwnd):
                     return
                 found.append((hwnd, child))
@@ -129,10 +136,15 @@ def discover():
     return sorted(found, key=lambda pair: gui.IsIconic(pair[0]))
 
 
+def search_title(hwnd):
+    return gui.GetWindowText(hwnd).casefold().startswith(sys.argv[3].casefold() + " - google search")
+
+
 def focus_control(handle):
     # Only numbers from Win32 and a fixed app key are used here.
     script = Path(__file__).with_name("focus-window.ps1").read_text(encoding="utf8")
-    prefix = f"$targetHandle = {handle}; $targetPid = {pid(handle)}; $targetApp = '{app}'\n"
+    key = app if app in apps else 'Installed'
+    prefix = f"$targetHandle = {handle}; $targetPid = {pid(handle)}; $targetApp = '{key}'\n"
     job = win32job.CreateJobObject(None, "")
     limits = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
     limits["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -211,16 +223,37 @@ def foreground_root():
 
 
 def execute():
+    global binary, package, executable, package_id
     check_desktop()
+    if app not in apps:
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from catalog import resolve_app
+        label,binary,package_id=resolve_app(app)
+        package=package_id
+        info['resolvedName']=label
+        phase('catalog')
     info["session"] = session(os.getpid())
     info["initialForeground"] = gui.GetForegroundWindow()
     targets = discover()
+    if verb == "search":
+        if app != "Google Chrome" or len(sys.argv) != 4:
+            raise RuntimeError("Invalid browser search.")
+        url = "https://www.google.com/search?" + urlencode({"q":sys.argv[3]})
+        subprocess.Popen([str(binary), "--new-window", url], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        targets = []
+        while not targets and elapsed() < 12000:
+            time.sleep(.12)
+            targets = [pair for pair in discover() if pair[0] == foreground_root()]
     if not targets and verb == "launch":
-        proc = subprocess.Popen([str(binary)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, close_fds=True)
-        info["launchedPid"] = proc.pid
+        if package_id:
+            os.startfile("shell:AppsFolder\\"+package_id)
+        else:
+            proc = subprocess.Popen([str(binary)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, close_fds=True)
+            info["launchedPid"] = proc.pid
         phase("launch")
-        while not targets and elapsed() < 4700:
+        while not targets and elapsed() < 8000:
             time.sleep(.12)
             targets = discover()
     if not targets:
@@ -278,6 +311,8 @@ def execute():
                     if verb == "type":
                         raise RuntimeError("Focus changed after typing. Review the scratch tab.")
                     continue
+                if verb == "search" and not search_title(hwnd):
+                    raise RuntimeError("The expected search page is no longer visible.")
                 info.update(verified=True, width=frame.width, height=frame.height)
                 phase("verification")
                 return

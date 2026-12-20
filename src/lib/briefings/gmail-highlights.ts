@@ -48,7 +48,8 @@ function getHeader(
 
 export async function fetchGmailUnreadHighlights(
   userId: string,
-  connection: IntegrationConnection | null
+  connection: IntegrationConnection | null,
+  query = 'is:unread in:inbox'
 ): Promise<GmailHighlightsResult> {
   if (!connection || connection.status !== 'connected') {
     return {
@@ -111,7 +112,7 @@ export async function fetchGmailUnreadHighlights(
 
     const listUrl =
       'https://gmail.googleapis.com/gmail/v1/users/me/messages?q=' +
-      encodeURIComponent('is:unread in:inbox') +
+      encodeURIComponent(query) +
       '&maxResults=5';
 
     const listRes = await fetch(listUrl, {

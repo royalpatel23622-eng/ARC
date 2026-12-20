@@ -19,7 +19,7 @@ function generate(text, speed) {
   return result;
 }
 function recognize(audio) {
-  const model = existsSync(join(root,'sherpa-onnx-whisper-base','base-decoder.int8.onnx')) ? 'base' : 'tiny';
+  const model = ['small','base','tiny'].find(size=>existsSync(join(root,'sherpa-onnx-whisper-'+size,size+'-decoder.int8.onnx'))) || 'tiny';
   const file = name => join(root, 'sherpa-onnx-whisper-'+model, model+'-'+name);
   recognizer ??= new sherpa.OfflineRecognizer({
     featConfig: { sampleRate: 16000, featureDim: 80 },

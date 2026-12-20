@@ -23,9 +23,9 @@ export class NeuralSpeech {
     if (this.busy) throw Error('Local speech engine is busy.');
     const root = join(this.dataDir,'voice');
     const model = 'text' in input ? 'kokoro-int8-multi-lang-v1_0/model.int8.onnx'
-      : existsSync(join(root,'sherpa-onnx-whisper-base/base-decoder.int8.onnx'))
-        ? 'sherpa-onnx-whisper-base/base-encoder.int8.onnx' : 'sherpa-onnx-whisper-tiny/tiny-encoder.int8.onnx';
-    if (!existsSync(join(root,model))) throw Error('Offline voice model unavailable.');
+      : ['small','base','tiny'].map(size=>'sherpa-onnx-whisper-'+size+'/'+size+'-encoder.int8.onnx')
+          .find(file=>existsSync(join(root,file)));
+    if (!model || !existsSync(join(root,model))) throw Error('Offline voice model unavailable.');
     clearTimeout(this.idle);
     const { SystemRoot, TEMP, TMP, USERPROFILE, LOCALAPPDATA } = process.env;
     const child = this.worker ??= fork(new URL('../speech-worker.cjs',import.meta.url),[root],{
