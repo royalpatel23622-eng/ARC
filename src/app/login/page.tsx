@@ -69,11 +69,19 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/login', {
+      const options = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
-      });
+      };
+      if (process.env.NODE_ENV === 'development' && needsInit) {
+        const setup = await fetch('/api/auth/setup', options);
+        if (!setup.ok) {
+          setError((await setup.json()).error || 'Local setup failed.');
+          return;
+        }
+      }
+      const res = await fetch('/api/auth/login', options);
       const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         setError(json.error || 'Authentication failed.');

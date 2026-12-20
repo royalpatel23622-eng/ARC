@@ -48,7 +48,7 @@ async function readLocalAuthRecord(): Promise<LocalAuthRecord | null> {
 
 async function writeLocalAuthRecord(record: LocalAuthRecord): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(AUTH_FILE, JSON.stringify(record, null, 2), 'utf8');
+  await fs.writeFile(AUTH_FILE, JSON.stringify(record, null, 2), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
 }
 
 function hashPassword(password: string, salt: string): string {
@@ -63,6 +63,12 @@ async function getLocalSessionSecret(): Promise<string> {
   throw new Error('Configure ARC_SESSION_SECRET with at least 16 characters before using environment-based local login.');
 }
 
+export const localPasswordRequired = 'Set ARC_LOCAL_PASSWORD to use Local Private Mode in production.';
+
+export function localConfigError(): boolean {
+  return process.env.NODE_ENV === 'production' && !process.env.ARC_LOCAL_PASSWORD?.trim();
+}
+
 export async function isLocalAuthInitialized(): Promise<boolean> {
   if (process.env.ARC_LOCAL_PASSWORD?.trim()) return true;
   const record = await readLocalAuthRecord();
@@ -71,8 +77,10 @@ export async function isLocalAuthInitialized(): Promise<boolean> {
 
 export async function verifyOrInitializeLocalCredentials(
   emailInput: string,
-  passwordInput: string
+  passwordInput: string,
+  loopbackSetup = false
 ): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
+  if (localConfigError()) return { ok: false, error: localPasswordRequired };
   const allowedEmail = getAllowedEmail();
   const normalizedEmail = (emailInput || allowedEmail || 'commander@arc.local').trim().toLowerCase();
   if (allowedEmail && normalizedEmail !== allowedEmail) {
@@ -92,7 +100,9 @@ export async function verifyOrInitializeLocalCredentials(
 
   const existing = await readLocalAuthRecord();
   if (!existing) {
-    // First-time local initialization
+    if (process.env.NODE_ENV !== 'development' || !loopbackSetup) {
+      return { ok: false, error: 'Initialize Local Private Mode from localhost in development.' };
+    }
     const salt = crypto.randomBytes(16).toString('hex');
     const sessionSecret = crypto.randomBytes(32).toString('hex');
     await writeLocalAuthRecord({
@@ -200,6 +210,7 @@ export async function getAuthenticatedUser(): Promise<AuthUser | null> {
     }
   }
 
+  if (localConfigError()) return null;
   const cookieStore = await cookies();
   const token = cookieStore.get(LOCAL_SESSION_COOKIE)?.value;
   if (!token) return null;
@@ -217,6 +228,9 @@ export async function requireApiAuth(): Promise<
         { status: 500 }
       ),
     };
+  }
+  if (!sb.configured && localConfigError()) {
+    return { errorResponse: NextResponse.json({ error: localPasswordRequired }, { status: 500 }) };
   }
   const user = await getAuthenticatedUser();
   if (!user) {
