@@ -71,22 +71,15 @@ export async function POST(request: Request) {
   }
 
   const desktop = msg.pending_action.type === 'execute_computer_command';
-  if (desktop) {
-    if (data.decision === 'confirm' && !(Date.now() - Date.parse(msg.created_at) < 300000)) {
-      return NextResponse.json({ error: 'Desktop approval expired. Request the action again.' }, {status: 409});
-    }
-    const claimed = await repo.updateWhere?.('ai_messages', auth.user.id, msg.id,
-      { action_status: 'pending' }, { action_status: data.decision === 'confirm' ? 'confirmed' : 'rejected' });
-    if (!claimed) return NextResponse.json({ error: 'Approval is no longer pending.' }, {status: 409});
-    if (data.decision === 'reject') return NextResponse.json({ message: claimed, result: 'Action cancelled.' });
+  if (desktop && data.decision === 'confirm' && !(Date.now() - Date.parse(msg.created_at) < 300000)) {
+    return NextResponse.json({ error: 'Desktop approval expired. Request the action again.' }, {status: 409});
   }
-  if (data.decision === 'reject') {
-    const updated = await repo.update('ai_messages', auth.user.id, msg.id, {
-      action_status: 'rejected',
-    });
-    return NextResponse.json({ message: updated, result: 'Action cancelled.' });
-  }
+  const claimed = await repo.updateWhere?.('ai_messages', auth.user.id, msg.id,
+    { action_status: 'pending' }, { action_status: data.decision === 'confirm' ? 'confirming' : 'rejected' });
+  if (!claimed) return NextResponse.json({ error: 'Approval is no longer pending.' }, {status: 409});
+  if (data.decision === 'reject') return NextResponse.json({ message: claimed, result: 'Action cancelled.' });
 
+  let executed = false;
   try {
     const profile = await repo.getOrCreateProfile(auth.user.id, auth.user.email);
     const execResult = await executeConfirmedAiAction(repo, auth.user.id, msg.pending_action, {
@@ -95,6 +88,7 @@ export async function POST(request: Request) {
       sourceExcerpt: msg.pending_action.summary,
       timeZone: profile.timezone,
     });
+    executed = true;
     const updated = await repo.update('ai_messages', auth.user.id, msg.id, {
       action_status: 'confirmed',
       ...(desktop ? { content: execResult.message } : {}),
@@ -109,8 +103,11 @@ export async function POST(request: Request) {
   } catch (error) {
     if (desktop) {
       await repo.update('ai_messages', auth.user.id, msg.id, {
+        action_status: 'confirmed',
         content: 'Approved. Execution could not be verified. Check the desktop and task history before requesting another attempt.',
       }).catch(() => null);
+    } else if (!executed) {
+      await repo.updateWhere?.('ai_messages', auth.user.id, msg.id, { action_status: 'confirming' }, { action_status: 'pending' });
     }
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Failed to execute confirmed action.' },

@@ -14,7 +14,7 @@ import {
   type TaskSourceAttribution,
   type ValidatedPendingAction,
 } from '@/lib/ai/schemas';
-import type { ArcRepository } from '@/lib/db/repository';
+import type { ArcRepository, TableMap } from '@/lib/db/repository';
 import type { AiPendingAction, TaskPriority } from '@/lib/types';
 
 export function parseProposedActionFromText(rawResponse: string): {
@@ -100,6 +100,13 @@ export async function executeConfirmedAiAction(
   const validAction = parsed.data;
   const createdIds: string[] = [];
 
+  async function insertForApproval<K extends 'notes' | 'tasks' | 'revisions' | 'ai_memories'>(table: K, row: Partial<TableMap[K]>) {
+    const id = options.approvalMessageId;
+    if (!id) return repo.insert(table, userId, row);
+    const existing = await repo.getById(table, userId, id);
+    return existing ?? repo.insert(table, userId, { ...row, id });
+  }
+
   if (validAction.type === 'create_task') {
     const payload = validAction.payload;
     const existingTasks = await repo.list('tasks', userId);
@@ -108,7 +115,7 @@ export async function executeConfirmedAiAction(
       payload.title,
       payload.due_date || null
     );
-    if (duplicate) {
+    if (duplicate && duplicate.id !== options.approvalMessageId) {
       throw new Error(
         `Duplicate avoided: open task "${duplicate.title}" already exists for ${duplicate.due_date || 'unscheduled'}.`
       );
@@ -121,7 +128,7 @@ export async function executeConfirmedAiAction(
       'ai_chat';
     const sourceExcerpt = (options.sourceExcerpt || payload.source_excerpt || payload.title).trim();
 
-    const task = await repo.insert('tasks', userId, {
+    const task = await insertForApproval('tasks', {
       title: payload.title,
       description: buildDescriptionWithSource(
         payload.description || '',
@@ -148,6 +155,7 @@ export async function executeConfirmedAiAction(
     createdIds.push(task.id);
 
     if (payload.subtasks && payload.subtasks.length > 0) {
+      const existing = await repo.list('task_subtasks', userId, { eq: { task_id: task.id } });
       await repo.insertMany(
         'task_subtasks',
         userId,
@@ -156,7 +164,7 @@ export async function executeConfirmedAiAction(
           title: st,
           completed: false,
           sort_order: idx,
-        }))
+        })).filter(row => !existing.some(sub => sub.sort_order === row.sort_order))
       );
     }
 
@@ -175,7 +183,7 @@ export async function executeConfirmedAiAction(
       recordedAt: new Date().toISOString(),
     };
 
-    const memory = await repo.insert('ai_memories', userId, {
+    const memory = await insertForApproval('ai_memories', {
       category: 'task_attribution',
       content: JSON.stringify(attribution),
       source_type: sourceKind,
@@ -252,7 +260,7 @@ export async function executeConfirmedAiAction(
       recordedAt: new Date().toISOString(),
     };
 
-    const memory = await repo.insert('ai_memories', userId, {
+    const memory = await insertForApproval('ai_memories', {
       category: 'task_attribution',
       content: JSON.stringify(attribution),
       source_type: options.sourceKind || 'ai_chat',
@@ -293,7 +301,7 @@ export async function executeConfirmedAiAction(
       recordedAt: new Date().toISOString(),
     };
 
-    const memory = await repo.insert('ai_memories', userId, {
+    const memory = await insertForApproval('ai_memories', {
       category: 'task_attribution',
       content: JSON.stringify(snapshot),
       source_type: options.sourceKind || 'ai_chat',
@@ -341,7 +349,7 @@ export async function executeConfirmedAiAction(
       recordedAt: new Date().toISOString(),
     };
 
-    const memory = await repo.insert('ai_memories', userId, {
+    const memory = await insertForApproval('ai_memories', {
       category: 'task_attribution',
       content: JSON.stringify(snapshot),
       source_type: 'priority_recommendation',
@@ -431,7 +439,7 @@ export async function executeConfirmedAiAction(
       recordedAt: new Date().toISOString(),
     };
 
-    const memory = await repo.insert('ai_memories', userId, {
+    const memory = await insertForApproval('ai_memories', {
       category: 'task_attribution',
       content: JSON.stringify(snapshot),
       source_type: options.sourceKind || 'ai_chat',
@@ -452,7 +460,7 @@ export async function executeConfirmedAiAction(
   }
 
   if (validAction.type === 'create_note') {
-    const note = await repo.insert('notes', userId, {
+    const note = await insertForApproval('notes', {
       title: validAction.payload.title,
       content: validAction.payload.content,
       record_type: 'general',
@@ -483,7 +491,7 @@ export async function executeConfirmedAiAction(
       recordedAt: new Date().toISOString(),
     };
 
-    const memory = await repo.insert('ai_memories', userId, {
+    const memory = await insertForApproval('ai_memories', {
       category: 'task_attribution',
       content: JSON.stringify(snapshot),
       source_type: options.sourceKind || 'ai_chat',
@@ -499,7 +507,7 @@ export async function executeConfirmedAiAction(
   }
 
   if (validAction.type === 'create_revision') {
-    const rev = await repo.insert('revisions', userId, {
+    const rev = await insertForApproval('revisions', {
       title: validAction.payload.title,
       subject_id: validAction.payload.subject_id || null,
       chapter_id: null,
@@ -529,7 +537,7 @@ export async function executeConfirmedAiAction(
       recordedAt: new Date().toISOString(),
     };
 
-    const memory = await repo.insert('ai_memories', userId, {
+    const memory = await insertForApproval('ai_memories', {
       category: 'task_attribution',
       content: JSON.stringify(snapshot),
       source_type: options.sourceKind || 'ai_chat',

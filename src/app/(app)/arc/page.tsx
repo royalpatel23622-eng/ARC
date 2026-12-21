@@ -1606,7 +1606,7 @@ export default function ArcAssistantPage() {
                           >
                             {m.action_status === 'confirmed'
                               ? m.pending_action?.type === 'execute_computer_command' ? 'Approved' : 'Confirmed & executed'
-                              : 'Rejected'}
+                              : m.action_status === 'confirming' ? 'Processing' : 'Rejected'}
                           </Badge>
                           {m.action_status === 'confirmed' && undoIdsByMsg[m.id] && (
                             <button

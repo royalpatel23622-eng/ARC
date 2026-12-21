@@ -611,7 +611,7 @@ export interface AiMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   pending_action: AiPendingAction | null;
-  action_status: 'pending' | 'confirmed' | 'rejected' | null;
+  action_status: 'pending' | 'confirming' | 'confirmed' | 'rejected' | null;
   sources: AiSourceReference[];
   created_at: string;
 }
