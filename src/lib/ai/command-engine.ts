@@ -1,3 +1,4 @@
+import { recordHandlingRule, untrustedRecords } from '@/lib/ai/untrusted-records';
 import { isAiConfigured } from '@/lib/config';
 import { resolveCalendarCommandOrQuery } from '@/lib/ai/calendar-intelligence';
 import { getAiProvider } from '@/lib/ai/provider';
@@ -368,8 +369,8 @@ async function tryGroqStructuredInterpretation(params: {
           role: 'system',
           content: `Extract one structured command JSON object from the user's message.
 Today: ${params.todayStr}.
-Known Subjects: ${params.subjects.map((s) => s.name).join(', ') || 'None'}.
-Known Projects: ${params.projects.map((p) => p.name).join(', ') || 'None'}.
+${recordHandlingRule}
+Known names: ${untrustedRecords({subjects: params.subjects.map(s => s.name), projects: params.projects.map(p => p.name)})}
 Return ONLY valid JSON matching:
 {
   "intent": "task" | "deadline_update" | "prioritize" | "note" | "revision" | "ambiguous",

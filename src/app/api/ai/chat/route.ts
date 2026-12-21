@@ -1,3 +1,4 @@
+import { recordHandlingRule, untrustedRecords } from '@/lib/ai/untrusted-records';
 import { NextResponse } from 'next/server';
 import {planCommand,normalizeCommand} from '@/core/universal';
 import {searchArc} from '@/core/search-engine';
@@ -324,15 +325,15 @@ Supported arc-action schemas:
 REGISTERED ARC SKILLS:
 ${skillSummary}
 
-SAVED USER RECORDS:
-${grounded.contextSummaryText}`;
+${recordHandlingRule}`;
 
   try {
     const messages = [
       { role: 'system' as const, content: systemPrompt },
+      { role: 'user' as const, content: untrustedRecords(grounded.contextSummaryText) },
       ...history.slice(-10).map((m) => ({
-        role: m.role as 'user' | 'assistant' | 'system',
-        content: m.content,
+        role: m.role === 'user' ? 'user' as const : 'assistant' as const,
+        content: m.role !== 'user' && m.sources?.length ? untrustedRecords(m.content) : m.content,
       })),
     ];
 

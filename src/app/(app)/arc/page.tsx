@@ -1,5 +1,6 @@
 'use client';
 
+import { ApprovalPayload } from '@/components/ApprovalPayload';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -1580,6 +1581,7 @@ export default function ArcAssistantPage() {
                       <p className="text-sm font-medium leading-snug text-[#FAF3E1] break-words">
                         {m.pending_action.summary}
                       </p>
+                        <ApprovalPayload action={m.pending_action} />
                       {m.action_status === 'pending' ? (
                         <div className="flex flex-wrap gap-2">
                           <Button

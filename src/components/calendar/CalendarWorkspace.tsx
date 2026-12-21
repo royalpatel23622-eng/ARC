@@ -1,5 +1,6 @@
 'use client';
 
+import { ApprovalPayload } from '@/components/ApprovalPayload';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -1451,6 +1452,7 @@ export function CalendarWorkspace() {
                           Approval Required
                         </div>
                         <p className="text-xs text-[#FAF3E1]">{m.pending_action.summary}</p>
+                        <ApprovalPayload action={m.pending_action} />
                         {m.action_status === 'pending' ? (
                           <div className="flex flex-wrap gap-2">
                             <Button

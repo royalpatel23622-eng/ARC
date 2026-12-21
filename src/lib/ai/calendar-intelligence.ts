@@ -1,3 +1,4 @@
+import { recordHandlingRule, untrustedRecords } from '@/lib/ai/untrusted-records';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { isAiConfigured, resolveAiModel } from '@/lib/config';
@@ -1179,7 +1180,8 @@ async function planCalendarToolWithGroq(params: {
           content: `You are ARC's Calendar tool router. Return ONLY a single valid JSON object matching one of these tool calls, or {"tool":"not_calendar"} if the prompt is not a calendar request.
 Current date: ${params.todayStr}
 Timezone: ${params.timeZone}
-User calendar names (metadata only): ${params.calendarNames.join(', ') || 'Primary Calendar'}
+${recordHandlingRule}
+User calendar names: ${untrustedRecords(params.calendarNames)}
 
 Schemas:
 - {"tool":"list_events","fromDate":"YYYY-MM-DD","toDate":"YYYY-MM-DD","calendarQuery":"optional","summarize":boolean,"nextOnly":boolean}
