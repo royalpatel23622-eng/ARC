@@ -6,15 +6,16 @@ import { LocalRepository } from '@/lib/db/local-repository';
 
 afterEach(() => vi.restoreAllMocks());
 
-async function setup() {
+async function setup(ageMs = 0, desktop = false) {
   const repo = new LocalRepository();
   const user = { id: crypto.randomUUID(), email: 'test@example.test', mode: 'local' as const };
   vi.spyOn(auth, 'requireApiAuth').mockResolvedValue({ user });
   vi.spyOn(db, 'getRepository').mockReturnValue(repo);
   const message = await repo.insert('ai_messages', user.id, {
-    action_status: 'pending', pending_action: { type: 'create_task', summary: 'Create task', payload: {title: 'Read chapter'} },
+    created_at: new Date(Date.now() - ageMs).toISOString(),
+    action_status: 'pending', pending_action: desktop ? {type: 'execute_computer_command', summary: 'Open', payload: {command: 'open notepad'}} : { type: 'create_task', summary: 'Create task', payload: {title: 'Read chapter'} },
   });
-  const confirm = () => POST(new Request('http://localhost/', {method:'POST', body:JSON.stringify({decision:'confirm',messageId:message.id})}));
+  const confirm = () => POST(new Request('http://localhost/', {method:'POST', body:JSON.stringify({decision:'confirm',messageId:message.id,expiresAtMs:Date.now() + 86_400_000})}));
   return { repo, user, message, confirm };
 }
 
@@ -36,4 +37,10 @@ it('allows retry after a partial write without duplicating the task', async () =
   expect((await confirm()).status).toBe(200);
   expect((await confirm()).status).toBe(409);
   expect(await repo.list('tasks', user.id)).toHaveLength(1);
+});
+
+it.each([[300_000, true], [86_400_000, false]] as const)('expires the stored approval after %i ms', async (age, desktop) => {
+  const { confirm, repo, user } = await setup(age, desktop);
+  expect((await confirm()).status).toBe(409);
+  expect(await repo.list('tasks', user.id)).toHaveLength(0);
 });

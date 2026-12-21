@@ -71,8 +71,10 @@ export async function POST(request: Request) {
   }
 
   const desktop = msg.pending_action.type === 'execute_computer_command';
-  if (desktop && data.decision === 'confirm' && !(Date.now() - Date.parse(msg.created_at) < 300000)) {
-    return NextResponse.json({ error: 'Desktop approval expired. Request the action again.' }, {status: 409});
+  const age = Date.now() - Date.parse(msg.created_at);
+  const ttl = desktop ? 5 * 60_000 : 24 * 60 * 60_000;
+  if (data.decision === 'confirm' && !(age >= 0 && age < ttl)) {
+    return NextResponse.json({ error: 'Approval expired. Request the action again.' }, {status: 409});
   }
   const claimed = await repo.updateWhere?.('ai_messages', auth.user.id, msg.id,
     { action_status: 'pending' }, { action_status: data.decision === 'confirm' ? 'confirming' : 'rejected' });
