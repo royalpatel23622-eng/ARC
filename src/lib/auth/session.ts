@@ -31,9 +31,8 @@ const DATA_DIR = process.env.ARC_DATA_DIR || path.join(process.cwd(), '.arc-data
 const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
 
 function timingSafeMatch(a: string, b: string): boolean {
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) return false;
+  const bufA = crypto.createHash('sha256').update(a).digest();
+  const bufB = crypto.createHash('sha256').update(b).digest();
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
@@ -86,8 +85,8 @@ export async function verifyOrInitializeLocalCredentials(
   if (allowedEmail && normalizedEmail !== allowedEmail) {
     return { ok: false, error: 'Access restricted to the configured private email address.' };
   }
-  if (!passwordInput || passwordInput.length < 6) {
-    return { ok: false, error: 'Passphrase must be at least 6 characters.' };
+  if (!passwordInput || passwordInput.length < 12) {
+    return { ok: false, error: 'Passphrase must be at least 12 characters.' };
   }
 
   const envPassword = process.env.ARC_LOCAL_PASSWORD?.trim();

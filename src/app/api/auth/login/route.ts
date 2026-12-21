@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { reserveLoginAttempt } from '@/lib/auth/login-attempts';
 import { z } from 'zod';
 import {
   extractSafeErrorInfo,
@@ -6,6 +7,8 @@ import {
 } from '@/lib/auth/diagnostics';
 import {
   createLocalSessionToken,
+  localConfigError,
+  localPasswordRequired,
   isEmailAllowed,
   LOCAL_SESSION_COOKIE,
   LOCAL_USER_ID,
@@ -23,19 +26,19 @@ const loginSchema = z.object({
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
+    const release = reserveLoginAttempt(request.headers, typeof body?.email === 'string' ? body.email.slice(0, 320) : '');
+    const invalid = () => NextResponse.json({ error: 'Invalid email or passphrase.' }, { status: 401 });
+    if (!release) return NextResponse.json({ error: 'Too many login attempts. Please try again later.' }, { status: 429 });
     const parsed = loginSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || 'Invalid credentials payload.' },
-        { status: 400 }
-      );
-    }
+    if (!parsed.success) return invalid();
 
     const sb = getSupabasePublicConfig();
     if (sb.configured && !getAllowedEmail()) {
+      release();
       return NextResponse.json({ error: missingOwnerEmailError }, { status: 500 });
     }
     if (sb.partial) {
+      release();
       logAuthDiagnostic('login', {
         step: 'supabase_config',
         code: 'PARTIAL_CONFIG',
@@ -49,19 +52,7 @@ export async function POST(request: Request) {
 
     if (sb.configured) {
       const email = parsed.data.email?.trim().toLowerCase();
-      if (!email) {
-        return NextResponse.json({ error: 'Email is required.' }, { status: 400 });
-      }
-      if (!isEmailAllowed(email)) {
-        logAuthDiagnostic('login', {
-          step: 'allowlist_precheck',
-          code: 'EMAIL_NOT_ALLOWLISTED',
-        });
-        return NextResponse.json(
-          { error: 'Access denied: this private ARC instance is restricted to an allowlisted account.' },
-          { status: 403 }
-        );
-      }
+      if (!email || !isEmailAllowed(email)) return invalid();
 
       const supabase = await createSupabaseServerClient();
       const { data, error } = await supabase.auth.signInWithPassword({
@@ -77,10 +68,7 @@ export async function POST(request: Request) {
           status: info.status ?? 401,
           message: info.message,
         });
-        return NextResponse.json(
-          { error: error?.message || 'Invalid email or password.' },
-          { status: 401 }
-        );
+        return invalid();
       }
 
       if (!isEmailAllowed(data.user.email)) {
@@ -89,9 +77,10 @@ export async function POST(request: Request) {
           step: 'allowlist_postcheck',
           code: 'EMAIL_NOT_ALLOWLISTED',
         });
-        return NextResponse.json({ error: 'Access denied for this email.' }, { status: 403 });
+        return invalid();
       }
 
+      release();
       try {
         const repo = getRepository();
         await repo.getOrCreateProfile(data.user.id, data.user.email || email, supabase);
@@ -115,15 +104,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, mode: 'supabase', email: data.user.email });
     }
 
+    if (localConfigError()) {
+      release();
+      return NextResponse.json({ error: localPasswordRequired }, { status: 500 });
+    }
     // Local Private Mode
     const check = await verifyOrInitializeLocalCredentials(
       parsed.data.email || '',
       parsed.data.password
     );
 
-    if (!check.ok) {
-      return NextResponse.json({ error: check.error }, { status: 401 });
-    }
+    if (!check.ok) return invalid();
+    release();
 
     const token = await createLocalSessionToken(check.email);
     const repo = getRepository();

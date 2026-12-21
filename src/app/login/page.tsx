@@ -269,7 +269,7 @@ export default function LoginPage() {
               {needsInit && (
                 <p className="rounded-xl border border-[var(--arc-accent)]/35 bg-[var(--arc-accent-soft)] p-3 text-xs text-[var(--arc-text)] leading-relaxed">
                   ARC is running in <strong>Local Private Mode</strong>. Enter your email
-                  and choose a passphrase (min 6 characters) to initialize storage.
+                  and choose a passphrase (min 12 characters) to initialize storage.
                 </p>
               )}
 
@@ -300,7 +300,7 @@ export default function LoginPage() {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
                     required
-                    minLength={6}
+                    minLength={isLocal ? 12 : 6}
                     className="rounded-xl"
                   />
                 </div>
