@@ -87,13 +87,15 @@ const speech = new OfflineSpeech(event => {
     void taskRunner.stopActiveTask('ARC stop').then(result => {
       overlay.setState(result.stopped ? 'sleeping' : 'error', result.stopped ? 'Stopped' : 'Stop unconfirmed');
     }).catch(() => overlay.setState('error', 'Stop unconfirmed'));
-  } else if (event.kind === 'listening') overlay.setState('listening', 'Listening locally…');
-  else if (event.kind === 'command') overlay.setState('thinking', 'Sending to ARC chat…');
-  else if (event.kind === 'error') overlay.setState('error', 'Windows speech unavailable');
-  else overlay.setState('sleeping', 'Local wake listening');
+  } else if (event.kind === 'listening') overlay.setAmbientState('listening', 'Listening locally…');
+  else if (event.kind === 'command') overlay.setAmbientState('thinking', 'Sending to ARC chat…');
+  else if (event.kind === 'error') overlay.setAmbientState('error', 'Windows speech unavailable');
+  // A missed phrase must not hide the orb; tell the user instead of silently sleeping.
+  else if (event.kind === 'missed') overlay.missedSpeech();
+  else if (event.kind === 'wav') overlay.setAmbientState('thinking', 'Recognizing speech…');
 }, new NeuralSpeech(resolveArcDataDir()));
 const wake = new WakeWordManager((phrase, source) => {
-  overlay.setState('waking', `Wake detected (${source}): ${phrase}`);
+  overlay.setAmbientState('waking', `Wake detected (${source}): ${phrase}`);
 });
 
 function sendJson(res: ServerResponse, status: number, payload: unknown) {
@@ -218,7 +220,7 @@ export function createLocalAgentServer() {
       return sendJson(res, 409, {error: 'Desktop disconnected. Reconnect from the Desktop Agent panel.'});
     }
     if (pathname === '/overlay/state') {
-      const next = overlay.setState(String(body.state || 'sleeping'), body.detail ? String(body.detail) : undefined);
+      const next = overlay.setAmbientState(String(body.state || 'idle'), body.detail ? String(body.detail) : undefined);
       return sendJson(res, 200, { ok: true, overlay: next });
     }
 
@@ -490,13 +492,18 @@ export function createLocalAgentServer() {
             typeof payload.mode === 'string' ? payload.mode : freefall.getMode()
           ) as FreefallMode;
           if (!['dry-run', 'guide', 'drive', 'background'].includes(requestedMode)) {
+            overlay.setState('error', 'Invalid execution mode. Check the desktop settings.');
             return sendJson(res, 400, {error:'Invalid execution mode.'});
           }
           const runRes = await taskRunner.runTask({
             command: String(payload.command || payload.text || ''),
             mode: requestedMode,
             confirmDrive: payload.confirmDrive === true,
-            verifyAfterExecution: true,
+            // App launches skip the slow Ollama screenshot check unless ARC_VERIFY_LAUNCH_WITH_VISION=1.
+            verifyAfterExecution:
+              payload.skipVisionVerify === true && process.env.ARC_VERIFY_LAUNCH_WITH_VISION !== '1'
+                ? false
+                : true,
             expectedTarget:
               typeof payload.expectedTarget === 'string' ? payload.expectedTarget : undefined,
             taskId: typeof payload.taskId === 'string' ? payload.taskId : null,

@@ -15,7 +15,7 @@ function applyState(payload) {
   const st = String(payload.state || 'sleeping');
   shell.setAttribute('data-state', st);
   stateLabel.textContent = st.replace('_', ' ');
-  if (payload.greeting) greetingEl.textContent = payload.greeting;
+  greetingEl.textContent = st === 'error' ? 'ARC needs your attention' : payload.greeting || '';
   if (payload.detail) detailEl.textContent = payload.detail;
 }
 

@@ -202,6 +202,13 @@ html, body {
   white-space: nowrap;
 }
 
+.shell[data-state="error"] .detail {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  -webkit-app-region: no-drag;
+}
+
 .cmd-form {
   gap: 6px;
 }
