@@ -1,3 +1,4 @@
+import { OrbCommandQueue } from './orb-command-queue.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
@@ -78,7 +79,7 @@ async function observe(prompt?: string) {
     observing = null;
   }
 }
-let orbRequest: {command: string; expires: number} | undefined;
+const orbQueue = new OrbCommandQueue((state, detail) => overlay.setAmbientState(state, detail));
 const synthesis = new NeuralSpeech(resolveArcDataDir());
 const speech = new OfflineSpeech(event => {
   if (['stop','listening','confirm'].includes(event.kind)) synthesis.cancel();
@@ -239,9 +240,7 @@ export function createLocalAgentServer() {
     if (pathname === '/speech') {
       if (policy.isEmergencyStopped()) return sendJson(res, 403, {error: 'Emergency Stop is active.'});
       if (body.action === 'take') {
-        const request = orbRequest;
-        orbRequest = undefined;
-        return sendJson(res, 200, {command: request && request.expires > Date.now() ? request.command : null});
+        return sendJson(res, 200, {command: orbQueue.take()});
       }
       try {
         if (body.action === 'synthesize') {
@@ -261,7 +260,7 @@ export function createLocalAgentServer() {
       }
     }
     if (pathname === '/emergency-stop') {
-      orbRequest = undefined;
+      orbQueue.clear();
       speech.stop();
       synthesis.stop();
       policy.setEmergencyStop(true);
@@ -423,23 +422,17 @@ export function createLocalAgentServer() {
         return sendJson(res, 200, { ok: true, action: 'sleep', overlay: ov });
       }
       if (/^(?:arc[ ,]+)?stop[.!]?$/i.test(command)) {
-        orbRequest = undefined;
+        orbQueue.clear();
         observing?.abort();
         const result = await taskRunner.stopActiveTask('Stop from orb');
         overlay.setState(result.stopped ? 'sleeping' : 'error', result.stopped ? 'Stopped' : 'Stop unconfirmed');
         return sendJson(res, result.stopped ? 200 : 409, {ok: result.stopped});
       }
-      if (policy.isEmergencyStopped() || command.length > 4000 || orbRequest) {
+      if (policy.isEmergencyStopped() || command.length > 4000) {
         return sendJson(res, 409, {error: 'Check Emergency Stop, command length or another pending command.'});
       }
-      const pending = {command, expires: Date.now() + 15000};
-      orbRequest = pending;
-      setTimeout(() => {
-        if (orbRequest !== pending) return;
-        orbRequest = undefined;
-        overlay.setState('error', 'Command expired. Open signed-in ARC chat and try again.');
-      }, 15000).unref();
-      overlay.setState('thinking', 'Waiting for signed-in ARC chat…');
+      const error = orbQueue.submit(command);
+      if (error) return sendJson(res, 409, {ok: false, error});
       return sendJson(res, 200, {
         ok: true,
         action: 'accepted',
