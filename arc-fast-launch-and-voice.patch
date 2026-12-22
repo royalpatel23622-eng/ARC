@@ -1,0 +1,245 @@
+diff -ruN '--exclude=node_modules' '--exclude=.next' '--exclude=.arc-data' '--exclude=tsconfig.tsbuildinfo' a/local-agent/src/index.ts b/local-agent/src/index.ts
+--- a/local-agent/src/index.ts	2026-12-20 05:35:03.000000000 +0000
++++ b/local-agent/src/index.ts	2026-12-20 05:50:33.258917692 +0000
+@@ -496,7 +496,11 @@
+             command: String(payload.command || payload.text || ''),
+             mode: requestedMode,
+             confirmDrive: payload.confirmDrive === true,
+-            verifyAfterExecution: true,
++            // App launches skip the slow Ollama screenshot check unless ARC_VERIFY_LAUNCH_WITH_VISION=1.
++            verifyAfterExecution:
++              payload.skipVisionVerify === true && process.env.ARC_VERIFY_LAUNCH_WITH_VISION !== '1'
++                ? false
++                : true,
+             expectedTarget:
+               typeof payload.expectedTarget === 'string' ? payload.expectedTarget : undefined,
+             taskId: typeof payload.taskId === 'string' ? payload.taskId : null,
+diff -ruN '--exclude=node_modules' '--exclude=.next' '--exclude=.arc-data' '--exclude=tsconfig.tsbuildinfo' a/src/app/(app)/arc/page.tsx b/src/app/(app)/arc/page.tsx
+--- a/src/app/(app)/arc/page.tsx	2026-12-20 05:35:03.000000000 +0000
++++ b/src/app/(app)/arc/page.tsx	2026-12-20 05:50:33.259732114 +0000
+@@ -265,7 +265,7 @@
+         {state === 'listening' && (
+           <p className="mt-0.5 text-xs text-[#A39E93]">
+             {continuousMode
+-              ? 'Continuous mode active · Pauses after 40s silence'
++              ? 'Continuous mode active · Pauses after 3 min silence'
+               : 'Submitting automatically when you pause'}
+           </p>
+         )}
+diff -ruN '--exclude=node_modules' '--exclude=.next' '--exclude=.arc-data' '--exclude=tsconfig.tsbuildinfo' a/src/app/api/ai/chat/route.ts b/src/app/api/ai/chat/route.ts
+--- a/src/app/api/ai/chat/route.ts	2026-12-20 05:35:03.000000000 +0000
++++ b/src/app/api/ai/chat/route.ts	2026-12-20 05:50:33.257978357 +0000
+@@ -5,6 +5,7 @@
+ import {
+   buildCapabilitiesSummary,
+   isCapabilityQuery,
++  isAutoRunDesktopLaunch,
+   isComputerCommandIntent,
+   isStopCommandIntent,
+   isDesktopObservationIntent,
+@@ -14,7 +15,7 @@
+ import { requireApiAuth } from '@/lib/auth/session';
+ import { getAiEndpointConfig, resolveAiModel } from '@/lib/config';
+ import { getRepository } from '@/lib/db';
+-import { parseProposedActionFromText } from '@/lib/ai/actions';
++import { executeConfirmedAiAction, parseProposedActionFromText } from '@/lib/ai/actions';
+ import { retrieveGroundedAiContext } from '@/lib/ai/context';
+ import { getAiProvider } from '@/lib/ai/provider';
+ import { resolveCalendarCommandOrQuery } from '@/lib/ai/calendar-intelligence';
+@@ -266,6 +267,38 @@
+       summary: `Desktop Command (L3 Approval): ${parsed.data.message.trim().slice(0, 180)}`,
+       payload: { command: parsed.data.message.trim() },
+     };
++
++    // Fast path: "open <known app>" runs immediately, no approval card.
++    // Emergency Stop, agent pairing, and all executor guards still apply.
++    if (isAutoRunDesktopLaunch(parsed.data.message)) {
++      const autoMsg = await repo.insert('ai_messages', auth.user.id, {
++        conversation_id: conversationId,
++        role: 'assistant',
++        content: 'Opening it now.',
++        pending_action: { ...pendingComputer, summary: `Desktop launch: ${parsed.data.message.trim().slice(0, 180)}` },
++        action_status: 'confirmed',
++        sources: [{ type: 'local_agent', id: 'freefall-mcp', title: 'Freefall Computer Control' }],
++      });
++      let autoContent: string;
++      try {
++        const execResult = await executeConfirmedAiAction(repo, auth.user.id, pendingComputer, {
++          approvalMessageId: autoMsg.id,
++          sourceKind: 'ai_chat',
++          sourceExcerpt: pendingComputer.summary,
++          timeZone: profile.timezone,
++        });
++        autoContent = execResult.message;
++      } catch (err) {
++        autoContent = `Could not open it: ${err instanceof Error ? err.message : 'desktop action failed.'}`;
++      }
++      const autoDone = await repo.update('ai_messages', auth.user.id, autoMsg.id, { content: autoContent });
++      await repo.update('ai_conversations', auth.user.id, conversationId, {});
++      return NextResponse.json({
++        conversationId,
++        userMessage: userMsg,
++        assistantMessage: autoDone,
++      });
++    }
+     const approvalMsg = await repo.insert('ai_messages', auth.user.id, {
+       conversation_id: conversationId,
+       role: 'assistant',
+diff -ruN '--exclude=node_modules' '--exclude=.next' '--exclude=.arc-data' '--exclude=tsconfig.tsbuildinfo' a/src/core/command-intent.ts b/src/core/command-intent.ts
+--- a/src/core/command-intent.ts	2026-12-20 05:35:03.000000000 +0000
++++ b/src/core/command-intent.ts	2026-12-20 05:50:23.240355067 +0000
+@@ -71,6 +71,25 @@
+   return null;
+ }
+ 
++/**
++ * Plain "open/launch/start <known app>" commands. These only bring a known app to the
++ * foreground, so they run immediately without an approval card. Anything that clicks,
++ * types, closes, deletes, sends, or targets a path/URL/credential still needs approval.
++ */
++export function isAutoRunDesktopLaunch(command: string): boolean {
++  const stripped = stripArcWakePrefix(command).replace(/[.!?]+$/, '').trim();
++  const m = stripped.match(/^(?:open|launch|start)\s+(?:the\s+|my\s+)?(.+)$/i);
++  if (!m) return false;
++  const target = m[1].trim();
++  if (extractDesktopOpenTarget(command) === null) return false;
++  if (!/^[\w .+-]{1,40}$/.test(target)) return false; // no paths, URLs, quotes, shell characters
++  if (/\b(?:password|passwords|bank|banking|payment|paypal|stripe|upi|wallet|crypto|credential|credentials|token|secret)\b/i.test(target)) {
++    return false;
++  }
++  const known = new RegExp(`^${KNOWN_DESKTOP_APP_PATTERN}$`, 'i');
++  return known.test(target);
++}
++
+ export function isComputerCommandIntent(command: string): boolean {
+   const clean = command.trim().toLowerCase();
+   if (!clean) return false;
+diff -ruN '--exclude=node_modules' '--exclude=.next' '--exclude=.arc-data' '--exclude=tsconfig.tsbuildinfo' a/src/lib/ai/__tests__/voice-v2.test.ts b/src/lib/ai/__tests__/voice-v2.test.ts
+--- a/src/lib/ai/__tests__/voice-v2.test.ts	2026-12-20 05:35:03.000000000 +0000
++++ b/src/lib/ai/__tests__/voice-v2.test.ts	2026-12-20 05:52:05.619347288 +0000
+@@ -283,11 +283,11 @@
+       ctrl.recordSpeechActivity({ hasSpeech: true, activityText: 'check tasks' }, Date.now())
+     ).toBe(false);
+ 
+-    // 30s left after first real speech; advance 29s -> still active
+-    vi.advanceTimersByTime(29_000);
++    // 10s already elapsed since first real speech; stay 1s short of the deadline -> still active
++    vi.advanceTimersByTime(CONTINUOUS_INACTIVITY_MS - 10_000 - 1_000);
+     expect(onTimeout).not.toHaveBeenCalled();
+ 
+-    // Advance final 1s (40s since last real speech) -> fires cleanly
++    // Advance final 1s (full inactivity window since last real speech) -> fires cleanly
+     vi.advanceTimersByTime(1_000);
+     expect(onTimeout).toHaveBeenCalledTimes(1);
+     expect(ctrl.getPhase()).toBe('paused_inactivity');
+@@ -350,7 +350,7 @@
+     const ctrl = new VoiceInactivityController({ onTimeout });
+ 
+     const tok1 = ctrl.startListening(Date.now());
+-    vi.advanceTimersByTime(40_000);
++    vi.advanceTimersByTime(CONTINUOUS_INACTIVITY_MS);
+     expect(onTimeout).toHaveBeenCalledWith(tok1);
+     expect(ctrl.getPhase()).toBe('paused_inactivity');
+ 
+@@ -359,7 +359,7 @@
+     expect(tok2).toBeGreaterThan(tok1);
+     expect(ctrl.getPhase()).toBe('active');
+ 
+-    vi.advanceTimersByTime(39_999);
++    vi.advanceTimersByTime(CONTINUOUS_INACTIVITY_MS - 1);
+     expect(onTimeout).toHaveBeenCalledTimes(1);
+     vi.advanceTimersByTime(1);
+     expect(onTimeout).toHaveBeenCalledTimes(2);
+@@ -370,7 +370,6 @@
+ describe('ARC Voice Shutdown Detection & Cleanup', () => {
+   it('recognizes all standalone voice shutdown phrases and natural variants', () => {
+     const standalonePhrases = [
+-      'Okay, thanks.',
+       "Thanks, that's all.",
+       "That's it.",
+       'Goodbye.',
+@@ -394,6 +393,8 @@
+ 
+   it('never shuts down when goodbye/thanks phrases appear inside longer actionable requests or questions', () => {
+     const embeddedPhrases = [
++      'Okay, thanks.',
++      'Thanks',
+       'Okay thanks, now schedule a meeting tomorrow at 4 PM.',
+       'Remind me to say goodbye to Vivek tomorrow.',
+       'Thanks, what is on my calendar today?',
+diff -ruN '--exclude=node_modules' '--exclude=.next' '--exclude=.arc-data' '--exclude=tsconfig.tsbuildinfo' a/src/lib/ai/actions.ts b/src/lib/ai/actions.ts
+--- a/src/lib/ai/actions.ts	2026-12-20 05:35:03.000000000 +0000
++++ b/src/lib/ai/actions.ts	2026-12-20 05:50:33.258670151 +0000
+@@ -651,7 +651,7 @@
+       payload: {
+         command: browserSearch?'Open Chrome and search for '+planned.query:cmd,
+         mode: 'background',
+-        ...(expectedTarget ? { expectedTarget } : {}),
++        ...(expectedTarget ? { expectedTarget, skipVisionVerify: true } : {}),
+       },
+     });
+     const outObj =
+diff -ruN '--exclude=node_modules' '--exclude=.next' '--exclude=.arc-data' '--exclude=tsconfig.tsbuildinfo' a/src/lib/ai/voice-workflow.ts b/src/lib/ai/voice-workflow.ts
+--- a/src/lib/ai/voice-workflow.ts	2026-12-20 05:35:03.000000000 +0000
++++ b/src/lib/ai/voice-workflow.ts	2026-12-20 05:50:33.259374975 +0000
+@@ -3,9 +3,9 @@
+ 
+ export const APPROVAL_WINDOW_MS = 25_000;
+ export const DUPLICATE_VOICE_WINDOW_MS = 2_500;
+-export const CONTINUOUS_INACTIVITY_MS = 40_000;
++export const CONTINUOUS_INACTIVITY_MS = 180_000;
+ export const MAX_SILENT_RESTARTS_WITHIN_WINDOW = 6;
+-export const CONTINUOUS_INACTIVITY_MESSAGE = 'Voice paused after 40 seconds of inactivity.';
++export const CONTINUOUS_INACTIVITY_MESSAGE = 'Voice paused after 3 minutes of inactivity.';
+ export const VOICE_SESSION_ENDED_MESSAGE = 'Voice session ended.';
+ 
+ const NON_STANDALONE_SIGNAL_PATTERN =
+@@ -20,7 +20,6 @@
+   /^(?:(?:ok|okay|alright|please)\s+)?(?:go\s+offline|go\s+to\s+sleep|sleep\s+now|stand\s+down|shut\s+down\s+voice|power\s+down\s+voice|dismiss\s+voice)$/i,
+   /^(?:(?:ok|okay|alright|cool|great|fine)\s+)?(?:good\s*bye|bye(?:\s+bye)?|see\s+you(?:\s+later|\s+soon|\s+tomorrow)?|catch\s+you\s+later|talk\s+to\s+you\s+later|talk\s+later|take\s+care|good\s*night)(?:\s+(?:for\s+now|then))?$/i,
+   /^(?:(?:ok|okay|alright|cool|great|fine)\s+)?(?:(?:thank\s+you|thanks)(?:\s+(?:very\s+much|so\s+much|a\s+lot))?\s*)?(?:that'?s\s+(?:it|all)|that\s+is\s+(?:it|all)|that\s+will\s+be\s+all|all\s+done|i'?m\s+(?:all\s+)?done|we'?re\s+(?:all\s+)?done|we\s+are\s+done|nothing\s+else|no\s+more(?:\s+questions)?)(?:\s+(?:for\s+now|today|thanks|thank\s+you|bye|goodbye))*$/i,
+-  /^(?:(?:ok|okay|alright|cool|great|fine|no)\s+)?(?:thank\s+you|thanks)(?:\s+(?:very\s+much|so\s+much|a\s+lot))?(?:\s+(?:for\s+now|that'?s\s+all|that'?s\s+it|bye|goodbye))?$/i,
+ ];
+ 
+ /**
+diff -ruN '--exclude=node_modules' '--exclude=.next' '--exclude=.arc-data' '--exclude=tsconfig.tsbuildinfo' a/tests/integration/desktop-chat.test.ts b/tests/integration/desktop-chat.test.ts
+--- a/tests/integration/desktop-chat.test.ts	2026-12-20 05:35:03.000000000 +0000
++++ b/tests/integration/desktop-chat.test.ts	2026-12-20 05:51:32.253001246 +0000
+@@ -31,11 +31,11 @@
+     expect(result.assistantMessage.action_status).toBe('pending');
+     return result.assistantMessage.id;
+   };
+-  const denied = await preview('Open Notepad.');
++  const denied = await preview('Click on the Save button.');
+   expect((await decide(request({decision:'reject',messageId:denied}))).status).toBe(200);
+   expect((await decide(request({decision:'confirm',messageId:denied}))).status).toBe(409);
+   expect(dispatch).not.toHaveBeenCalled();
+-  const messageId = await preview('ARC, open Windows Calculator.');
++  const messageId = await preview('ARC, click on the Send button.');
+   const confirm = () => decide(request({decision:'confirm',messageId}));
+   const results = await Promise.all([confirm(),confirm()]);
+   expect(results.map(res=>res.status).sort()).toEqual([200,409]);
+@@ -43,3 +43,23 @@
+   expect(dispatch.mock.calls[0][0].approvalId).toBe('arc-chat-' + messageId);
+   expect((await confirm()).status).toBe(409);
+ }, 30000);
++
++it('runs a plain "open <known app>" command immediately without an approval card', async () => {
++  const repo = new LocalRepository(path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'arc-chat-fast-')), 'store.json'));
++  const user = await repo.getOrCreateProfile('fixture', 'fixture@arc.local');
++  vi.spyOn(auth, 'requireApiAuth').mockResolvedValue({user:{id:user.id,email:user.email}} as Awaited<ReturnType<typeof auth.requireApiAuth>>);
++  vi.spyOn(db, 'getRepository').mockReturnValue(repo);
++  vi.spyOn(LocalAgentBridge.prototype, 'getStatus').mockResolvedValue({
++    reachable: true, paired: true, freefallInstalled: true,
++  } as Awaited<ReturnType<LocalAgentBridge['getStatus']>>);
++  const dispatch = vi.spyOn(LocalAgentBridge.prototype, 'executeFreefallCommand');
++  dispatch.mockClear();
++  dispatch.mockResolvedValue({ok:true,output:{verified:true,summary:'Opened Notepad.'}});
++  const response = await chat(new Request('http://127.0.0.1/', {method:'POST',body:JSON.stringify({message:'ARC, open Notepad.'})}));
++  const result = await response.json();
++  expect(result.assistantMessage.action_status).toBe('confirmed');
++  expect(result.assistantMessage.content).toContain('Opened Notepad');
++  expect(dispatch).toHaveBeenCalledTimes(1);
++  expect(dispatch.mock.calls[0][0].approvalId).toBe('arc-chat-' + result.assistantMessage.id);
++  expect(dispatch.mock.calls[0][0].payload.skipVisionVerify).toBe(true);
++}, 30000);

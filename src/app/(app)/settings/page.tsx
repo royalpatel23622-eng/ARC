@@ -1,5 +1,7 @@
 'use client';
 
+import { BrowserSpeechSetting } from '@/components/BrowserSpeechSetting';
+
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Download, Shield, Upload } from 'lucide-react';
 import { ConnectedAppsBoard } from '@/components/integrations/ConnectedAppsBoard';
@@ -260,6 +262,7 @@ export default function SettingsPage() {
 
         <Card className="space-y-3">
           <h2 className="text-sm font-semibold">ARC AI Model & Privacy Permissions</h2>
+          <BrowserSpeechSetting />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
               <label className="mb-1 block text-xs text-[var(--arc-text-muted)]">Provider</label>

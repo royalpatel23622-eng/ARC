@@ -75,7 +75,7 @@ interface EnrichedGoal extends Goal {
 
 function PlanPageInner() {
   const searchParams = useSearchParams();
-  const initialTab = (searchParams.get('tab') as PlanTab) || 'tasks';
+  const initialTab = (searchParams?.get('tab') as PlanTab) || 'tasks';
   const [tab, setTab] = useState<PlanTab>(
     ['tasks', 'projects', 'goals'].includes(initialTab) ? initialTab : 'tasks'
   );

@@ -34,7 +34,7 @@ import type { BriefingReport, BriefingReportType } from '@/lib/types';
 export function BriefingsWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const requestedReportId = searchParams.get('reportId') || '';
+  const requestedReportId = searchParams?.get('reportId') || '';
   const { showToast } = useToast();
 
   const [loading, setLoading] = useState(true);

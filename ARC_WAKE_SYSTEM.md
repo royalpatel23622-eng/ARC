@@ -20,3 +20,5 @@
 - Automatically pauses wake listening when the Windows workstation session is locked (`session_locked`).
 
 For the pinned runtime, pretrained Hey Jarvis fallback and live acceptance procedure, see [Test and train a wake phrase](docs/TRAIN_WAKE_WORD.md). The phrase tester in Settings only matches typed text.
+
+Browser dictation in ARC chat, Calendar and Agent requires the browser-specific cloud speech opt-in under AI Privacy. Audio may go to the browser provider, including Google. Standby ONNX audio stays local. Selecting Groq transcription for a wake command is a separate choice.

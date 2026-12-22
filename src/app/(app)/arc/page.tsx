@@ -1,5 +1,9 @@
 'use client';
 
+import { BrowserSpeechSetting } from '@/components/BrowserSpeechSetting';
+
+import { browserSpeechAllowed, browserSpeechNotice, startBrowserSpeech } from '@/lib/ai/browser-speech';
+
 import { responseLines } from '@/lib/ai/chat-stream';
 import { ApprovalPayload } from '@/components/ApprovalPayload';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -660,6 +664,7 @@ export default function ArcAssistantPage() {
       SpeechRecognition?: new () => BrowserSpeechRecognition;
       webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
     };
+    if (!browserSpeechAllowed()) { setError(browserSpeechNotice); return; }
     const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SpeechCtor) {
       setConsoleState('idle');
@@ -756,7 +761,7 @@ export default function ArcAssistantPage() {
       };
 
       recognitionRef.current = rec;
-      rec.start();
+      startBrowserSpeech(rec);
       setConsoleState('awaiting_approval');
     } catch {
       setConsoleState('error');
@@ -928,7 +933,8 @@ export default function ArcAssistantPage() {
         SpeechRecognition?: new () => BrowserSpeechRecognition;
         webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
       };
-      const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
+      if (!browserSpeechAllowed()) { setError(browserSpeechNotice); return; }
+    const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
       if (!SpeechCtor) {
         setError('Speech recognition is unavailable in this browser. Use text input below.');
         setConsoleState('error');
@@ -1077,7 +1083,7 @@ export default function ArcAssistantPage() {
         };
 
         recognitionRef.current = rec;
-        rec.start();
+        startBrowserSpeech(rec);
         setActionNotice('');
         setConsoleState('listening');
       } catch {
@@ -1341,6 +1347,7 @@ export default function ArcAssistantPage() {
       </div>
 
       {/* Unconfigured Provider Notice */}
+          <BrowserSpeechSetting />
       {!state.configured && (
         <Card className="border-[var(--arc-warning)]/40 bg-[var(--arc-warning-soft)] space-y-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--arc-warning)]">

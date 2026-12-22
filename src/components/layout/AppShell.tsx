@@ -174,7 +174,7 @@ function isNavItemActive(pathname: string, item: NavItem): boolean {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '';
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
   const { showToast } = useToast();

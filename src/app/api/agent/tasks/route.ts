@@ -95,10 +95,14 @@ export async function POST(request: Request) {
 
   if ('mode' in data && data.mode === 'emergency_stop') {
     try {
+      const bridge = new LocalAgentBridge();
+      if (!data.active && process.env.ARC_LOCAL_AGENT_TOKEN?.trim()) {
+        await bridge.resetEmergencyStop();
+      }
       const prefs = await setEmergencyStop(repo, auth.user.id, data.active);
       let localAgentStop: { ok: boolean; stillRunning?: boolean; error?: string } | null = null;
       if (data.active) {
-        localAgentStop = await new LocalAgentBridge().triggerEmergencyStopWithDetail();
+        localAgentStop = await bridge.triggerEmergencyStopWithDetail();
       }
       return NextResponse.json({
         emergencyStop: prefs.emergency_stop,

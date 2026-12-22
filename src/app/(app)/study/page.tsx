@@ -165,7 +165,7 @@ interface StudyPayload {
 function StudyCenterInner() {
   const { showToast } = useToast();
   const searchParams = useSearchParams();
-  const paramTab = searchParams.get('tab') as StudyTab | null;
+  const paramTab = searchParams?.get('tab') as StudyTab | null;
   const [tab, setTab] = useState<StudyTab>(
     paramTab && ['focus', 'schedule', 'syllabus', 'revisions', 'mistakes', 'mocks', 'reports'].includes(paramTab)
       ? paramTab

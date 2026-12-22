@@ -1,5 +1,7 @@
 'use client';
 
+import { browserSpeechAllowed, browserSpeechNotice, startBrowserSpeech } from '@/lib/ai/browser-speech';
+
 import { ApprovalPayload } from '@/components/ApprovalPayload';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -536,6 +538,7 @@ export function CalendarWorkspace() {
       SpeechRecognition?: new () => BrowserSpeechRecognition;
       webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
     };
+    if (!browserSpeechAllowed()) { setVoiceNotice(browserSpeechNotice); return; }
     const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SpeechCtor) {
       setVoiceNotice('Voice recognition is unavailable in this browser.');
@@ -574,7 +577,7 @@ export function CalendarWorkspace() {
         setVoiceListening(false);
       };
       recRef.current = rec;
-      rec.start();
+      startBrowserSpeech(rec);
       setVoiceListening(true);
     } catch {
       setVoiceListening(false);

@@ -1,5 +1,7 @@
 'use client';
 
+import { browserSpeechAllowed, browserSpeechNotice, startBrowserSpeech } from '@/lib/ai/browser-speech';
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -58,6 +60,7 @@ interface DiagnosticsPayload {
       reachable: boolean;
       paired?: boolean;
       pairingConfigured?: boolean;
+      emergencyStop?: boolean;
       freefallInstalled: boolean;
       freefallConnected: boolean;
       wakeActive: boolean;
@@ -155,7 +158,7 @@ export default function LiveAgentPage() {
         } else {
           setMigrationWarning(null);
         }
-        if (j.preferences?.emergency_stop) {
+        if (j.preferences?.emergency_stop || j.diagnostics?.localAgent?.emergencyStop) {
           setOrbState('error');
           setOrbDetail('Emergency stop active');
         }
@@ -316,6 +319,7 @@ export default function LiveAgentPage() {
       SpeechRecognition?: new () => BrowserSpeechRecognition;
       webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
     };
+    if (!browserSpeechAllowed()) { setApiError(browserSpeechNotice); return; }
     const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SpeechCtor) {
       setApiError('Speech recognition is unavailable in this browser. Type your command below.');
@@ -398,7 +402,7 @@ export default function LiveAgentPage() {
 
     recRef.current = rec;
     try {
-      rec.start();
+      startBrowserSpeech(rec);
       setListeningVoice(true);
       setOrbState('listening');
       setOrbDetail('Listening to microphone...');
@@ -413,7 +417,12 @@ export default function LiveAgentPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'emergency_stop', active }),
     });
-    const json = (await res.json().catch(() => ({}))) as { warning?: string };
+    const json = (await res.json().catch(() => ({}))) as { warning?: string; error?: string };
+    if (!res.ok) {
+      setApiError(json.error || 'Emergency Stop update failed. Refresh the status and try again.');
+      return;
+    }
+    setApiError(null);
     if (res.ok) {
       setOrbState(active ? 'error' : 'listening');
       setOrbDetail(active ? 'Emergency Stop engaged' : 'Ready for command');
@@ -630,7 +639,7 @@ export default function LiveAgentPage() {
 
   if (loading) return <LoadingCards count={4} />;
 
-  const emergencyActive = Boolean(diag?.preferences.emergency_stop);
+  const emergencyActive = Boolean(diag?.preferences.emergency_stop || diag?.diagnostics.localAgent.emergencyStop);
 
   return (
     <div className="space-y-6">
