@@ -1,0 +1,9 @@
+begin;
+
+drop policy if exists "integration_connections_own_all" on public.integration_connections;
+create policy "integration_connections_deny_client" on public.integration_connections
+  as restrictive for all to authenticated, anon using (false) with check (false);
+revoke all on table public.integration_connections from anon, authenticated, public;
+grant select, insert, update, delete on table public.integration_connections to service_role;
+
+commit;

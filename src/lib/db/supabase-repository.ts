@@ -1,3 +1,4 @@
+import { connectionMetadataTable } from '@/lib/integrations/connection-metadata';
 import {
   extractSafeErrorInfo,
   logAuthDiagnostic,
@@ -73,6 +74,11 @@ const ALL_USER_TABLES: UserTableName[] = [
 ];
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
+
+async function ownerTable(table: UserTableName, userId: string) {
+  if (table === 'integration_connections') return connectionMetadataTable(userId);
+  return (await createSupabaseServerClient()).from(table);
+}
 
 function throwSupabaseRepoError(
   table: string,
@@ -178,8 +184,8 @@ export class SupabaseRepository implements ArcRepository {
     userId: string,
     options?: ListOptions
   ): Promise<TableMap[K][]> {
-    const supabase = await createSupabaseServerClient();
-    let query = supabase.from(table).select('*').eq('user_id', userId);
+    const relation = await ownerTable(table, userId);
+    let query = relation.select('*').eq('user_id', userId);
 
     if (options?.eq) {
       for (const [key, val] of Object.entries(options.eq)) {
@@ -205,9 +211,8 @@ export class SupabaseRepository implements ArcRepository {
     userId: string,
     id: string
   ): Promise<TableMap[K] | null> {
-    const supabase = await createSupabaseServerClient();
-    const { data, error } = await supabase
-      .from(table)
+    const relation = await ownerTable(table, userId);
+    const { data, error } = await relation
       .select('*')
       .eq('user_id', userId)
       .eq('id', id)
@@ -222,9 +227,9 @@ export class SupabaseRepository implements ArcRepository {
     userId: string,
     record: Partial<TableMap[K]>
   ): Promise<TableMap[K]> {
-    const supabase = await createSupabaseServerClient();
+    const relation = await ownerTable(table, userId);
     const payload = { ...record, user_id: userId };
-    const { data, error } = await supabase.from(table).insert(payload).select('*').single();
+    const { data, error } = await relation.insert(payload).select('*').single();
     if (error) throwSupabaseRepoError(table, error);
     return data as TableMap[K];
   }
@@ -235,9 +240,9 @@ export class SupabaseRepository implements ArcRepository {
     records: Partial<TableMap[K]>[]
   ): Promise<TableMap[K][]> {
     if (records.length === 0) return [];
-    const supabase = await createSupabaseServerClient();
+    const relation = await ownerTable(table, userId);
     const payload = records.map((r) => ({ ...r, user_id: userId }));
-    const { data, error } = await supabase.from(table).insert(payload).select('*');
+    const { data, error } = await relation.insert(payload).select('*');
     if (error) throwSupabaseRepoError(table, error);
     return (data || []) as TableMap[K][];
   }
@@ -248,12 +253,11 @@ export class SupabaseRepository implements ArcRepository {
     id: string,
     patch: Partial<TableMap[K]>
   ): Promise<TableMap[K] | null> {
-    const supabase = await createSupabaseServerClient();
+    const relation = await ownerTable(table, userId);
     const safePatch = { ...patch } as Record<string, unknown>;
     delete safePatch.id;
     delete safePatch.user_id;
-    const { data, error } = await supabase
-      .from(table)
+    const { data, error } = await relation
       .update(safePatch)
       .eq('user_id', userId)
       .eq('id', id)
@@ -271,13 +275,12 @@ export class SupabaseRepository implements ArcRepository {
     expectedEq: Partial<Record<string, unknown>>,
     patch: Partial<TableMap[K]>
   ): Promise<TableMap[K] | null> {
-    const supabase = await createSupabaseServerClient();
+    const relation = await ownerTable(table, userId);
     const safePatch = { ...patch } as Record<string, unknown>;
     delete safePatch.id;
     delete safePatch.user_id;
 
-    let query = supabase
-      .from(table)
+    let query = relation
       .update(safePatch)
       .eq('user_id', userId)
       .eq('id', id);
@@ -300,9 +303,8 @@ export class SupabaseRepository implements ArcRepository {
     userId: string,
     id: string
   ): Promise<boolean> {
-    const supabase = await createSupabaseServerClient();
-    const { error, count } = await supabase
-      .from(table)
+    const relation = await ownerTable(table, userId);
+    const { error, count } = await relation
       .delete({ count: 'exact' })
       .eq('user_id', userId)
       .eq('id', id);
