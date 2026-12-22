@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "wake:doctor": "node --env-file-if-exists=.env.local scripts/wake-doctor.mjs",
     "arc": "npm --prefix local-agent run build && node start-arc.mjs",
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",

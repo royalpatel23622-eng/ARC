@@ -27,7 +27,7 @@ def main():
         sys.exit(1)
 
     model = Model(wakeword_models=model_paths, inference_framework="onnx")
-    emit({"type": "ready", "models": model_paths})
+
 
     def audio_callback(indata, frames, time_info, status):
         pcm = np.frombuffer(indata, dtype=np.int16)
@@ -37,6 +37,7 @@ def main():
                 emit({"type": "wake", "phrase": name, "confidence": round(float(score), 3)})
 
     with sd.RawInputStream(samplerate=16000, blocksize=1280, dtype="int16", channels=1, callback=audio_callback):
+        emit({"type": "ready"})
         while True:
             sd.sleep(500)
 

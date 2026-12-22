@@ -18,3 +18,5 @@
 - Standby wake detection is **disabled by default** (`wake_enabled: false`).
 - `assertWakePrivacyInvariants()` enforces `cloudAudioStreamingAllowed === false` and `persistRawAudio === false`.
 - Automatically pauses wake listening when the Windows workstation session is locked (`session_locked`).
+
+For the pinned runtime, pretrained Hey Jarvis fallback and live acceptance procedure, see [Test and train a wake phrase](docs/TRAIN_WAKE_WORD.md). The phrase tester in Settings only matches typed text.

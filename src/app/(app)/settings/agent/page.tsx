@@ -14,6 +14,17 @@ export default function AgentSettingsPage() {
     freefall?: { windowsPreviewNote: string };
     leadsense?: { configured: boolean; reachable: boolean; statusNote: string };
   } | null>(null);
+  const [modelReady, setModelReady] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = () => fetch('/api/wake', {signal: controller.signal})
+      .then(res => res.ok ? res.json() : null)
+      .then(data => setModelReady(Boolean(data?.localAgent?.wakeModelReady)))
+      .catch(() => { if (!controller.signal.aborted) setModelReady(false); });
+    void refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, []);
   const [testTranscript, setTestTranscript] = useState('ARC arise');
   const [testResult, setTestResult] = useState('');
   const [loading, setLoading] = useState(true);
@@ -56,7 +67,10 @@ export default function AgentSettingsPage() {
         leadsense_base_url: prefs.leadsense_base_url,
       }),
     });
-    if (res.ok) showToast({ title: 'Agent, Wake & Orb settings saved.', tone: 'green' });
+    if (res.ok) {
+      const sync = await fetch('/api/wake', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({action:'sync_local'})}).catch(() => null);
+      showToast(sync?.ok ? {title:'Agent settings saved.', tone:'green'} : {title:'Settings saved. Wake settings could not reach the paired agent.', tone:'red'});
+    }
     else showToast({ title: 'Failed to save agent settings.', tone: 'red' });
   };
 
@@ -109,6 +123,7 @@ export default function AgentSettingsPage() {
           <h2 className="text-sm font-semibold flex items-center gap-1.5">
             <Mic className="h-4 w-4 text-[#FF6D1F]" /> Wake Word & Companion
           </h2>
+          <p className="text-xs">{modelReady ? 'Wake microphone ready. Test the installed phrase aloud.' : 'Model-based wake unavailable. Use Ctrl+Shift+A or the companion tray.'}</p>
           <label className="flex items-center gap-2 text-xs">
             <input
               type="checkbox"

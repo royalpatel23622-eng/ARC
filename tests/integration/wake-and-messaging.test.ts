@@ -57,6 +57,8 @@ describe('Features 1 & 2: Wake Word, Orb Overlay, and WhatsApp/Instagram Messagi
     const st = await wkMgr.configure({ enabled: true, engine: 'openwakeword', modelPaths: {} });
     expect(st.active).toBe(false);
     expect(st.lastError).toContain('.onnx');
+    expect(st.lastError).toContain('Ctrl+Shift+A');
+    expect((await wkMgr.configure({engine: 'hotkey'})).active).toBe(false);
 
     // Follow-up conversation without repeating wake word & sleep shutdown
     let session = createVoiceInteractionSession(30);

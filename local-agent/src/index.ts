@@ -144,6 +144,7 @@ export function createLocalAgentServer() {
         freefallMode: ff.mode,
         wakeEngine: speech.active ? 'windows-speech' : wk.engine,
         wakeActive: speech.active || wk.active,
+        wakeModelReady: wk.active,
         microphoneEnabled: speech.active || (mc.permissionGranted && (mc.monitoringStandby || mc.recordingCommand)),
         orbState: ov.state,
         emergencyStop: policy.isEmergencyStopped(),
@@ -278,6 +279,7 @@ export function createLocalAgentServer() {
           taskId: null,
           error: err instanceof Error ? err.message : 'Emergency stop failed.',
         }));
+      await wake.stop();
       await freefall.emergencyStop();
       mic.stopCommandCapture();
       const ov = overlay.setState(
@@ -397,12 +399,14 @@ export function createLocalAgentServer() {
     }
 
     if (pathname === '/wake/configure') {
+      if (body.enabled && policy.isEmergencyStopped()) return sendJson(res, 409, { error: 'Emergency Stop is active.' });
       const next = await wake.configure({
         enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
         engine: typeof body.engine === 'string' ? (body.engine as 'openwakeword' | 'porcupine' | 'hotkey' | 'disabled') : undefined,
         phrases: Array.isArray(body.phrases) ? body.phrases.map(String) : undefined,
         hotkey: typeof body.hotkey === 'string' ? body.hotkey : undefined,
       });
+      if (next.lastError) overlay.setAmbientState('error', next.lastError);
       return sendJson(res, 200, { ok: true, wake: next });
     }
 
@@ -479,7 +483,8 @@ export function createLocalAgentServer() {
           });
         } else if (actionType === 'freefall.stop') {
           output = await taskRunner.stopActiveTask('Stopped via ARC command.');
-          await freefall.emergencyStop();
+          await wake.stop();
+      await freefall.emergencyStop();
         } else {
           const requestedMode = (
             typeof payload.mode === 'string' ? payload.mode : freefall.getMode()

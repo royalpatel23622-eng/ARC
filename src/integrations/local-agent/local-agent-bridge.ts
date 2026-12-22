@@ -18,6 +18,7 @@ export interface LocalAgentStatusDto {
   freefallMode?: FreefallMode;
   wakeEngine: string;
   wakeActive: boolean;
+  wakeModelReady?: boolean;
   microphoneEnabled: boolean;
   orbState: string;
   emergencyStop: boolean;
@@ -135,6 +136,7 @@ export class LocalAgentBridge {
         freefallMode: data.freefallMode,
         wakeEngine: String(data.wakeEngine || 'hotkey'),
         wakeActive: Boolean(data.wakeActive),
+        wakeModelReady: Boolean(data.wakeModelReady),
         microphoneEnabled: Boolean(data.microphoneEnabled),
         orbState: String(data.orbState || 'sleeping'),
         emergencyStop: Boolean(data.emergencyStop),
@@ -156,6 +158,14 @@ export class LocalAgentBridge {
         lastError: 'Windows Local Agent is not running on 127.0.0.1.',
       };
     }
+  }
+
+  async configureWake(enabled: boolean, engine: string, phrases: string[]) {
+    const response = await fetch(this.baseUrl + '/wake/configure', {
+      method: 'POST', headers: this.headers(), body: JSON.stringify({ enabled, engine, phrases }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) throw new Error('Wake configuration rejected.');
   }
 
   async sendOrbState(state: string, detail?: string): Promise<boolean> {

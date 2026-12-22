@@ -1,6 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs/promises';
-import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
+
+const wakeRoot = new URL('../python/', import.meta.url);
+const fallback = 'Use Ctrl+Shift+A or the tray. Run npm run wake:doctor.';
 
 export type LocalWakeEngine = 'openwakeword' | 'porcupine' | 'hotkey' | 'disabled';
 
@@ -16,6 +20,7 @@ export interface WakeDetectionStatus {
 }
 
 export class WakeWordManager {
+  private generation = 0;
   private worker: ChildProcessWithoutNullStreams | null = null;
   private status: WakeDetectionStatus = {
     enabled: false,
@@ -46,10 +51,14 @@ export class WakeWordManager {
     if (patch.engine) this.status.engine = patch.engine;
     if (typeof patch.enabled === 'boolean') this.status.enabled = patch.enabled;
 
-    const modelPaths = patch.modelPaths || {};
+    const stopped = this.stop();
+    const generation = this.generation;
+    await stopped;
+    const fallbackModel = fileURLToPath(new URL('.venv/Lib/site-packages/openwakeword/resources/models/hey_jarvis_v0.1.onnx', wakeRoot));
+    const modelPaths = patch.modelPaths || {wake: process.env.ARC_WAKE_MODEL_PATH || fallbackModel};
     const validPaths: string[] = [];
     for (const p of Object.values(modelPaths)) {
-      if (!p) continue;
+      if (!p || !p.toLowerCase().endsWith('.onnx')) continue;
       try {
         await fs.access(p);
         validPaths.push(p);
@@ -57,7 +66,9 @@ export class WakeWordManager {
         // missing model file
       }
     }
-    this.status.customModelsConfigured = validPaths.length > 0;
+    if (generation !== this.generation) return this.getStatus();
+    this.status.lastError = null;
+    this.status.customModelsConfigured = validPaths.some(p => p !== fallbackModel);
 
     if (!this.status.enabled || this.status.engine === 'disabled') {
       await this.stop();
@@ -65,25 +76,16 @@ export class WakeWordManager {
     }
 
     if (this.status.engine === 'openwakeword') {
-      if (!this.status.customModelsConfigured) {
+      if (!validPaths.length) {
         this.status.active = false;
         this.status.lastError =
-          'openWakeWord selected, but custom .onnx model files for "ARC arise" / "Wake up ARC" are not installed. Using global hotkey fallback.';
+          'Wake model (.onnx) unavailable. ' + fallback;
         return this.getStatus();
       }
       await this.startOpenWakeWordWorker(validPaths);
     } else if (this.status.engine === 'porcupine') {
-      const hasKey = Boolean(process.env.PICOVOICE_ACCESS_KEY?.trim());
-      if (!hasKey || !this.status.customModelsConfigured) {
-        this.status.active = false;
-        this.status.lastError =
-          'Porcupine requires PICOVOICE_ACCESS_KEY and custom .ppn wake-phrase files. Using global hotkey fallback.';
-        return this.getStatus();
-      }
-      this.status.active = true;
-      this.status.lastError = null;
+      this.status.lastError = 'Porcupine microphone detection is unavailable. ' + fallback;
     } else {
-      this.status.active = true;
       this.status.lastError = null;
     }
 
@@ -91,39 +93,33 @@ export class WakeWordManager {
   }
 
   private async startOpenWakeWordWorker(modelPaths: string[]): Promise<void> {
-    await this.stop();
-    const scriptPath = path.resolve(process.cwd(), 'python', 'wake_worker.py');
-    const child = spawn('python', [scriptPath, ...modelPaths], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+    const scriptPath = fileURLToPath(new URL('wake_worker.py', wakeRoot));
+    const python = fileURLToPath(new URL(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python', wakeRoot));
+    const child = spawn(python, ['-I', '-B', scriptPath, ...modelPaths], { stdio: 'pipe', windowsHide: true });
     this.worker = child;
-
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
-      for (const line of chunk.split(/\r?\n/)) {
-        const clean = line.trim();
-        if (!clean) continue;
-        try {
-          const ev = JSON.parse(clean) as { type?: string; phrase?: string; error?: string };
-          if (ev.type === 'wake' && ev.phrase && !this.status.sessionLocked) {
-            this.onWakeDetected(ev.phrase, 'openwakeword');
-          } else if (ev.type === 'error' && ev.error) {
-            this.status.lastError = ev.error;
-            this.status.active = false;
-          }
-        } catch {
-          // ignore non-json
-        }
-      }
-    });
-
-    child.on('exit', () => {
-      this.status.active = false;
-    });
-
-    this.status.active = true;
     this.status.lastError = null;
+    const failed = () => {
+      if (this.worker !== child) return;
+      this.status.active = false;
+      this.status.lastError ||= 'Wake worker unavailable. ' + fallback;
+      this.worker = null;
+    };
+    child.once('error', failed);
+    child.once('exit', failed);
+    child.stderr.resume();
+    createInterface({input: child.stdout}).on('line', line => {
+      if (this.worker !== child) return;
+      try {
+        const ev = JSON.parse(line);
+        if (ev.type === 'ready') this.status.active = true;
+        else if (ev.type === 'wake' && this.status.active && !this.status.sessionLocked) {
+          this.onWakeDetected(String(ev.phrase), 'openwakeword');
+        } else if (ev.type === 'error') {
+          this.status.lastError = String(ev.error) + ' ' + fallback;
+          this.status.active = false;
+        }
+      } catch { /* Ignore library diagnostics. */ }
+    });
   }
 
   setSessionLocked(locked: boolean): WakeDetectionStatus {
@@ -138,6 +134,7 @@ export class WakeWordManager {
   }
 
   async stop(): Promise<void> {
+    this.generation++;
     if (this.worker && !this.worker.killed) {
       this.worker.kill();
     }

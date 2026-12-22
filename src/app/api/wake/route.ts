@@ -78,6 +78,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, orbState: 'sleeping', syncedToLocalAgent: synced });
   }
 
+  try {
+    await bridge.configureWake(prefs.wake_enabled, prefs.wake_engine, prefs.wake_phrases);
+  } catch {
+    return NextResponse.json({error: 'Wake configuration unavailable. Check the paired agent and Emergency Stop.'}, {status: 503});
+  }
   const status = await bridge.getStatus();
   return NextResponse.json({ ok: true, localAgent: status });
 }
