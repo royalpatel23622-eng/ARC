@@ -42,7 +42,7 @@ import {
   evaluateSpokenApprovalAttempt,
   extractSpeechTranscripts,
   isVoiceShutdownCommand,
-  MAX_SILENT_RESTARTS_WITHIN_WINDOW,
+  recognitionRecovery,
   VOICE_SESSION_ENDED_MESSAGE,
   VoiceInactivityController,
   type BoundApprovalSession,
@@ -345,7 +345,9 @@ export default function ArcAssistantPage() {
     (messageId: string, decision: 'confirm' | 'reject') => Promise<void>
   >(async () => {});
 
+  const retryTimer = useRef<number | undefined>(undefined);
   const stopListening = useCallback(() => {
+    window.clearTimeout(retryTimer.current);
     recSessionIdRef.current += 1;
     const rec = recognitionRef.current;
     recognitionRef.current = null;
@@ -394,6 +396,7 @@ export default function ArcAssistantPage() {
       continuousModeRef.current = false;
       manuallyPausedRef.current = false;
       setContinuousMode(false);
+      localStorage.setItem('arc-continuous-voice', 'off');
       stopListening();
       stopSpeaking(true);
       clearApprovalSession();
@@ -534,7 +537,7 @@ export default function ArcAssistantPage() {
         if (!mountedRef.current) return;
         stopListening();
         setInterimCaption('');
-        setActionNotice('');
+        setActionNotice('Voice paused after three minutes of inactivity. Tap Resume Listening.');
         setError('');
         setConsoleState('paused_inactivity');
       },
@@ -545,7 +548,17 @@ export default function ArcAssistantPage() {
       webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
     };
     if (typeof window !== 'undefined' && (w.SpeechRecognition || w.webkitSpeechRecognition)) {
-      queueMicrotask(() => setSpeechSupported(true));
+      queueMicrotask(() => {
+        if (!mountedRef.current) return;
+        setSpeechSupported(true);
+        if (localStorage.getItem('arc-continuous-voice') === 'on') {
+          continuousModeRef.current = true;
+          manuallyPausedRef.current = true;
+          setContinuousMode(true);
+          setConsoleState('paused');
+          setActionNotice('Continuous Mode is on. Tap Resume Listening to start the microphone.');
+        }
+      });
     }
     return () => {
       mountedRef.current = false;
@@ -724,10 +737,12 @@ export default function ArcAssistantPage() {
         });
       };
 
-      rec.onerror = () => {
+      rec.onerror = (ev) => {
         if (mySessionId !== recSessionIdRef.current) return;
+        handledFinal = true;
         setInterimCaption('');
-        setConsoleState((prev) => (prev === 'awaiting_approval' ? 'idle' : prev));
+        setError(recognitionRecovery(ev.error, false, 0).message);
+        setConsoleState('error');
       };
 
       rec.onend = () => {
@@ -735,7 +750,8 @@ export default function ArcAssistantPage() {
         recognitionRef.current = null;
         if (!handledFinal) {
           setInterimCaption('');
-          setConsoleState((prev) => (prev === 'awaiting_approval' ? 'idle' : prev));
+          setActionNotice('Voice approval ended. Tap Confirm or Reject, or retry voice approval.');
+          setConsoleState('idle');
         }
       };
 
@@ -1001,33 +1017,29 @@ export default function ArcAssistantPage() {
           void sendMessageRef.current(finalText, false, 'voice');
         };
 
+        const recover = (reason: string) => {
+          const continuous = continuousModeRef.current && !manuallyPausedRef.current && !sendingRef.current;
+          const { retryMs, message } = recognitionRecovery(reason, continuous, silentRestartCountRef.current);
+          if (retryMs !== null && inactivityCtrlRef.current?.continueSilentWindow().allowed) {
+            silentRestartCountRef.current++;
+            setActionNotice(message);
+            retryTimer.current = window.setTimeout(() => {
+              if (mountedRef.current && mySessionId === recSessionIdRef.current && !sendingRef.current) {
+                startContinuousKeepDeadlineRef.current();
+              }
+            }, retryMs);
+          } else if (mySessionId === recSessionIdRef.current) {
+            inactivityCtrlRef.current?.enterNonListeningPhase();
+            setError(message);
+            setConsoleState('error');
+          }
+        };
         rec.onerror = (ev) => {
-          hadRecognitionError = true;
           if (mySessionId !== recSessionIdRef.current || voiceShutdownLockRef.current) return;
+          hadRecognitionError = true;
           setInterimCaption('');
           recognitionRef.current = null;
-
-          if (ev.error === 'no-speech' && continuousModeRef.current && !manuallyPausedRef.current) {
-            const check = inactivityCtrlRef.current?.continueSilentWindow();
-            if (
-              check?.allowed &&
-              silentRestartCountRef.current < MAX_SILENT_RESTARTS_WITHIN_WINDOW
-            ) {
-              silentRestartCountRef.current += 1;
-              startContinuousKeepDeadlineRef.current();
-            }
-            return;
-          }
-
-          inactivityCtrlRef.current?.enterNonListeningPhase();
-          const msg =
-            ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
-              ? 'Microphone permission denied. Allow mic access or use Resume after granting permission.'
-              : ev.error === 'no-speech'
-                ? 'No speech detected. Tap microphone or Resume to try again.'
-                : `Voice capture error (${ev.error}). Tap Resume Listening or type below.`;
-          setError(msg);
-          setConsoleState('error');
+          recover(ev.error);
         };
 
         rec.onend = () => {
@@ -1061,22 +1073,12 @@ export default function ArcAssistantPage() {
           }
 
           setInterimCaption('');
-          if (continuousModeRef.current && !manuallyPausedRef.current && !sendingRef.current) {
-            const check = inactivityCtrlRef.current?.continueSilentWindow();
-            if (
-              check?.allowed &&
-              silentRestartCountRef.current < MAX_SILENT_RESTARTS_WITHIN_WINDOW
-            ) {
-              silentRestartCountRef.current += 1;
-              startContinuousKeepDeadlineRef.current();
-              return;
-            }
-          }
-          setConsoleState((prev) => (prev === 'listening' ? 'idle' : prev));
+          if (!hadRecognitionError) recover('ended');
         };
 
         recognitionRef.current = rec;
         rec.start();
+        setActionNotice('');
         setConsoleState('listening');
       } catch {
         inactivityCtrlRef.current?.enterNonListeningPhase();
@@ -1240,7 +1242,7 @@ export default function ArcAssistantPage() {
 
   const toggleContinuousVoiceMode = () => {
     if (continuousMode) {
-      shutdownVoiceSession('');
+      shutdownVoiceSession('Continuous Mode is off.');
       return;
     }
 
@@ -1249,6 +1251,7 @@ export default function ArcAssistantPage() {
     continuousModeRef.current = true;
     manuallyPausedRef.current = false;
     setContinuousMode(true);
+    localStorage.setItem('arc-continuous-voice', 'on');
     setVoiceSpeakEnabled(true);
     setActionNotice('');
     launchRecognitionSession({ continuousTurn: true });
@@ -1434,7 +1437,7 @@ export default function ArcAssistantPage() {
                     }`}
                   >
                     <Radio className="h-3.5 w-3.5" />
-                    {continuousMode ? 'Exit Voice Mode' : 'Continuous Mode'}
+                    {continuousMode ? 'Continuous Mode · On' : 'Continuous Mode · Off'}
                   </button>
                 )}
 
@@ -1683,6 +1686,9 @@ export default function ArcAssistantPage() {
             </div>
           )}
 
+          {activeApprovalSession && !sending && consoleState !== 'awaiting_approval' && (
+            <Button size="sm" onClick={startApprovalListening}>Retry voice approval</Button>
+          )}
           {actionNotice && (
             <div className="mx-4 mb-2.5 rounded-xl border border-[#3F9E6E]/45 bg-[#3F9E6E]/15 px-3.5 py-2 text-xs text-[#6EE7B7]">
               {actionNotice}

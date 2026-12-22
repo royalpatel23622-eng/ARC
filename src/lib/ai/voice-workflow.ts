@@ -3,9 +3,25 @@ import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
 
 export const APPROVAL_WINDOW_MS = 25_000;
 export const DUPLICATE_VOICE_WINDOW_MS = 2_500;
-export const CONTINUOUS_INACTIVITY_MS = 40_000;
+export const CONTINUOUS_INACTIVITY_MS = 180_000;
 export const MAX_SILENT_RESTARTS_WITHIN_WINDOW = 6;
-export const CONTINUOUS_INACTIVITY_MESSAGE = 'Voice paused after 40 seconds of inactivity.';
+
+export function recognitionRecovery(reason: string, continuous: boolean, attempts: number) {
+  const recoverable = ['no-speech', 'aborted', 'network', 'ended'].includes(reason);
+  const retryMs = continuous && recoverable && attempts < MAX_SILENT_RESTARTS_WITHIN_WINDOW
+    ? Math.min(500 * 2 ** attempts, 8000) : null;
+  const reasons: Record<string, string> = {
+    'no-speech': 'No speech detected.', ended: 'The microphone stopped listening.',
+    aborted: 'The browser interrupted voice capture.', network: 'The speech service lost its connection.',
+    'not-allowed': 'Microphone access was denied. Allow it in the browser.',
+    'service-not-allowed': 'The browser blocked the speech service.',
+    'audio-capture': 'No working microphone was found.',
+  };
+  const message = reasons[reason] || 'Speech recognition stopped.';
+  return { retryMs, message: retryMs === null ? message + ' Tap the microphone to retry.' : message + ' Retrying…' };
+}
+
+export const CONTINUOUS_INACTIVITY_MESSAGE = 'Voice paused after 3 minutes of inactivity.';
 export const VOICE_SESSION_ENDED_MESSAGE = 'Voice session ended.';
 
 const NON_STANDALONE_SIGNAL_PATTERN =
@@ -20,7 +36,6 @@ const EXPLICIT_SHUTDOWN_PATTERNS: RegExp[] = [
   /^(?:(?:ok|okay|alright|please)\s+)?(?:go\s+offline|go\s+to\s+sleep|sleep\s+now|stand\s+down|shut\s+down\s+voice|power\s+down\s+voice|dismiss\s+voice)$/i,
   /^(?:(?:ok|okay|alright|cool|great|fine)\s+)?(?:good\s*bye|bye(?:\s+bye)?|see\s+you(?:\s+later|\s+soon|\s+tomorrow)?|catch\s+you\s+later|talk\s+to\s+you\s+later|talk\s+later|take\s+care|good\s*night)(?:\s+(?:for\s+now|then))?$/i,
   /^(?:(?:ok|okay|alright|cool|great|fine)\s+)?(?:(?:thank\s+you|thanks)(?:\s+(?:very\s+much|so\s+much|a\s+lot))?\s*)?(?:that'?s\s+(?:it|all)|that\s+is\s+(?:it|all)|that\s+will\s+be\s+all|all\s+done|i'?m\s+(?:all\s+)?done|we'?re\s+(?:all\s+)?done|we\s+are\s+done|nothing\s+else|no\s+more(?:\s+questions)?)(?:\s+(?:for\s+now|today|thanks|thank\s+you|bye|goodbye))*$/i,
-  /^(?:(?:ok|okay|alright|cool|great|fine|no)\s+)?(?:thank\s+you|thanks)(?:\s+(?:very\s+much|so\s+much|a\s+lot))?(?:\s+(?:for\s+now|that'?s\s+all|that'?s\s+it|bye|goodbye))?$/i,
 ];
 
 /**
@@ -319,7 +334,7 @@ export type InactivityPhase =
   | 'non_listening';
 
 /**
- * Deterministic 40-second continuous-voice inactivity controller.
+ * Deterministic three-minute continuous-voice inactivity controller.
  * - Starts only when active listening begins
  * - Resets only on real speech activity (not repeated empty/identical interim events)
  * - Cancels and invalidates stale timers during TTS playback, command processing, manual pause, exit, or unmount
@@ -360,7 +375,7 @@ export class VoiceInactivityController {
   }
 
   /**
-   * Starts a fresh 40-second inactivity window for a live recognition session.
+   * Starts a fresh three-minute inactivity window for a live recognition session.
    */
   startListening(nowMs = Date.now()): number {
     this.sessionToken += 1;
@@ -374,7 +389,7 @@ export class VoiceInactivityController {
 
   /**
    * Continues a live recognition window after browser `no-speech` within the remaining
-   * 40-second budget without resetting the timeout baseline.
+   * three-minute budget without resetting the timeout baseline.
    */
   continueSilentWindow(nowMs = Date.now()): { allowed: boolean; token: number } {
     if (this.phase !== 'active') {
@@ -393,7 +408,7 @@ export class VoiceInactivityController {
   }
 
   /**
-   * Resets the 40-second timer ONLY when real new speech activity occurs.
+   * Resets the three-minute timer ONLY when real new speech activity occurs.
    * Empty or duplicate/unchanged interim events do NOT reset the timer.
    */
   recordSpeechActivity(

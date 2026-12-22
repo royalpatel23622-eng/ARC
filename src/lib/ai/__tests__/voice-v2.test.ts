@@ -283,11 +283,11 @@ describe('ARC Voice v2 — 40-Second Inactivity Timeout & Continuous State Machi
       ctrl.recordSpeechActivity({ hasSpeech: true, activityText: 'check tasks' }, Date.now())
     ).toBe(false);
 
-    // 30s left after first real speech; advance 29s -> still active
-    vi.advanceTimersByTime(29_000);
+    // 10s already elapsed since first real speech; stay 1s short of the deadline -> still active
+    vi.advanceTimersByTime(CONTINUOUS_INACTIVITY_MS - 10_000 - 1_000);
     expect(onTimeout).not.toHaveBeenCalled();
 
-    // Advance final 1s (40s since last real speech) -> fires cleanly
+    // Advance final 1s (full inactivity window since last real speech) -> fires cleanly
     vi.advanceTimersByTime(1_000);
     expect(onTimeout).toHaveBeenCalledTimes(1);
     expect(ctrl.getPhase()).toBe('paused_inactivity');
@@ -350,7 +350,7 @@ describe('ARC Voice v2 — 40-Second Inactivity Timeout & Continuous State Machi
     const ctrl = new VoiceInactivityController({ onTimeout });
 
     const tok1 = ctrl.startListening(Date.now());
-    vi.advanceTimersByTime(40_000);
+    vi.advanceTimersByTime(CONTINUOUS_INACTIVITY_MS);
     expect(onTimeout).toHaveBeenCalledWith(tok1);
     expect(ctrl.getPhase()).toBe('paused_inactivity');
 
@@ -359,7 +359,7 @@ describe('ARC Voice v2 — 40-Second Inactivity Timeout & Continuous State Machi
     expect(tok2).toBeGreaterThan(tok1);
     expect(ctrl.getPhase()).toBe('active');
 
-    vi.advanceTimersByTime(39_999);
+    vi.advanceTimersByTime(CONTINUOUS_INACTIVITY_MS - 1);
     expect(onTimeout).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
     expect(onTimeout).toHaveBeenCalledTimes(2);
@@ -370,7 +370,6 @@ describe('ARC Voice v2 — 40-Second Inactivity Timeout & Continuous State Machi
 describe('ARC Voice Shutdown Detection & Cleanup', () => {
   it('recognizes all standalone voice shutdown phrases and natural variants', () => {
     const standalonePhrases = [
-      'Okay, thanks.',
       "Thanks, that's all.",
       "That's it.",
       'Goodbye.',
@@ -394,6 +393,8 @@ describe('ARC Voice Shutdown Detection & Cleanup', () => {
 
   it('never shuts down when goodbye/thanks phrases appear inside longer actionable requests or questions', () => {
     const embeddedPhrases = [
+      'Okay, thanks.',
+      'Thanks',
       'Okay thanks, now schedule a meeting tomorrow at 4 PM.',
       'Remind me to say goodbye to Vivek tomorrow.',
       'Thanks, what is on my calendar today?',
