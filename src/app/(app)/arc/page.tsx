@@ -1,5 +1,6 @@
 'use client';
 
+import { responseLines } from '@/lib/ai/chat-stream';
 import { ApprovalPayload } from '@/components/ApprovalPayload';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -266,7 +267,7 @@ function ArcVoiceRing({
         {state === 'listening' && (
           <p className="mt-0.5 text-xs text-[#A39E93]">
             {continuousMode
-              ? 'Continuous mode active · Pauses after 40s silence'
+              ? 'Continuous mode active · Pauses after 3 min silence'
               : 'Submitting automatically when you pause'}
           </p>
         )}
@@ -286,6 +287,7 @@ export default function ArcAssistantPage() {
   const [loading, setLoading] = useState(true);
   const [prompt, setPrompt] = useState('');
   const [interimCaption, setInterimCaption] = useState('');
+  const [streamText, setStreamText] = useState('');
   const [sending, setSending] = useState(false);
   const [wakeOwner, setWakeOwner] = useState('');
   const [hindi, setHindi] = useState(false);
@@ -562,6 +564,10 @@ export default function ArcAssistantPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [state?.messages.length]);
 
+  useEffect(() => {
+    if (streamText) messagesEndRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [streamText]);
+
   const handleActionDecision = useCallback(
     async (messageId: string, decision: 'confirm' | 'reject') => {
       appApproval.current = null;
@@ -742,6 +748,7 @@ export default function ArcAssistantPage() {
     }
   }, [clearApprovalSession, shutdownVoiceSession, speakCleanText, stopListening]);
 
+  const activeConversationId = state?.activeConversationId;
   const sendMessage = useCallback(
     async (
       textToSend?: string,
@@ -766,19 +773,31 @@ export default function ArcAssistantPage() {
       try {
         const res = await fetch('/api/ai/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
           body: JSON.stringify({
-            conversationId: forceNewChat ? null : state?.activeConversationId,
+            conversationId: forceNewChat ? null : activeConversationId,
             message: content,
             newChat: forceNewChat,
           }),
         });
-        const json = (await res.json().catch(() => ({}))) as {
+        let json: {
           error?: string;
           conversationId?: string;
           assistantMessage?: AiMessage;
           clarificationOptions?: Array<{ label: string; resolvedCommand: string }>;
-        };
+         } = {};
+        if (res.body && res.headers.get('content-type')?.includes('application/x-ndjson')) {
+          for await (const line of responseLines(res.body)) {
+            if (!line) continue;
+            const event = JSON.parse(line);
+            if (typeof event.delta === 'string') setStreamText(previous => previous + event.delta);
+            if (event.error) throw new Error(event.error);
+            if (event.result) json = event.result;
+          }
+          if (!json.assistantMessage) throw new Error('Chat interrupted. Please retry.');
+        } else {
+          json = await res.json().catch(() => ({}));
+        }
         if (!res.ok) {
           const msg = json.error || 'Unable to contact ARC AI.';
           setError(msg);
@@ -787,7 +806,7 @@ export default function ArcAssistantPage() {
           return;
         }
         if (!textToSend) setPrompt('');
-        await loadChat(json.conversationId || state?.activeConversationId);
+        await loadChat(json.conversationId || activeConversationId);
 
         const assistantMsg = json.assistantMessage;
         if (assistantMsg && !assistantMsg.pending_action) {
@@ -861,7 +880,11 @@ export default function ArcAssistantPage() {
         } else {
           setConsoleState('idle');
         }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to complete chat.');
+        setConsoleState('error');
       } finally {
+        setStreamText('');
         sendingRef.current = false;
         setSending(false);
       }
@@ -873,7 +896,7 @@ export default function ArcAssistantPage() {
       showToast,
       speakCleanText,
       speechSupported,
-      state?.activeConversationId,
+      activeConversationId,
       stopListening,
       stopSpeaking,
       voiceSpeakEnabled,
@@ -1168,9 +1191,9 @@ export default function ArcAssistantPage() {
       pendingReview ? 'awaiting_approval' : consoleState === 'error' ? 'error' : 'sleeping';
     void fetch('/api/wake/speech', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ action: 'state', owner: wakeOwner, state: status }),
+      body: JSON.stringify({ action: 'state', owner: wakeOwner, state: status, detail: status === 'error' ? error?.slice(0, 400) : undefined }),
     }).catch(() => undefined);
-  }, [consoleState, pendingReview, sending, wakeOwner]);
+  }, [consoleState, error, pendingReview, sending, wakeOwner]);
 
   useEffect(() => {
     const owner = crypto.randomUUID();
@@ -1370,8 +1393,8 @@ export default function ArcAssistantPage() {
         <section className="lg:col-span-3 flex flex-col rounded-[24px] border border-[#2C2C32] bg-[#0B0B0D] text-[#FAF3E1] min-h-[68dvh] max-h-[84dvh] overflow-hidden shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8)]">
           {/* Streamlined Voice Ring Header */}
           <div className="border-b border-[#1E1E24] bg-[#111114] px-4 py-2.5 sm:px-5">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-              <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="min-w-0 flex-[1_1_18rem]">
                 <ArcVoiceRing
                   state={consoleState}
                   continuousMode={continuousMode}
@@ -1380,9 +1403,9 @@ export default function ArcAssistantPage() {
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <select aria-label="Wake command language" disabled={!!wakeOwner} value={cloudSpeech?'groq':hindi?'hi':'en'}
-                  className="rounded-lg bg-[#19191D] p-2 text-xs" onChange={e=>{setHindi(e.target.value==='hi');setCloudSpeech(e.target.value==='groq');}}>
+                  className="max-w-full rounded-lg bg-[#19191D] p-2 text-xs" onChange={e=>{setHindi(e.target.value==='hi');setCloudSpeech(e.target.value==='groq');}}>
                   <option value="en">English</option>
                   <option value="hi">Hindi / Hinglish · experimental</option>
                   <option value="groq">Send command audio to Groq · multilingual</option>
@@ -1628,6 +1651,7 @@ export default function ArcAssistantPage() {
                 </div>
               ))
             )}
+            {streamText && <div className="whitespace-pre-wrap break-words p-4 text-sm">{streamText}</div>}
             <div ref={messagesEndRef} />
           </div>
 

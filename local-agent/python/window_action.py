@@ -136,6 +136,10 @@ def discover():
     return sorted(found, key=lambda pair: gui.IsIconic(pair[0]))
 
 
+def youtube_title(hwnd):
+    return gui.GetWindowText(hwnd).casefold().removesuffix(" - google chrome").endswith("youtube")
+
+
 def search_title(hwnd):
     return gui.GetWindowText(hwnd).casefold().startswith(sys.argv[3].casefold() + " - google search")
 
@@ -235,16 +239,17 @@ def execute():
     info["session"] = session(os.getpid())
     info["initialForeground"] = gui.GetForegroundWindow()
     targets = discover()
-    if verb == "search":
-        if app != "Google Chrome" or len(sys.argv) != 4:
+    if verb in ("youtube", "search"):
+        if app != "Google Chrome" or len(sys.argv) != (3 if verb == "youtube" else 4):
             raise RuntimeError("Invalid browser search.")
-        url = "https://www.google.com/search?" + urlencode({"q":sys.argv[3]})
+        previous_windows = {hwnd for hwnd, _ in targets}
+        url = "https://www.youtube.com/" if verb == "youtube" else "https://www.google.com/search?" + urlencode({"q":sys.argv[3]})
         subprocess.Popen([str(binary), "--new-window", url], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
         targets = []
         while not targets and elapsed() < 12000:
             time.sleep(.12)
-            targets = [pair for pair in discover() if pair[0] == foreground_root()]
+            targets = [pair for pair in discover() if pair[0] == foreground_root() and (verb != "youtube" or (pair[0] not in previous_windows and youtube_title(pair[0])))]
     if not targets and verb == "launch":
         if package_id:
             os.startfile("shell:AppsFolder\\"+package_id)
@@ -303,6 +308,11 @@ def execute():
         info["visible"] = exposed()
         if info["visible"] and (info["focused"] or verb == "launch"):
             check_desktop()
+            if verb == "launch" and os.environ.get("ARC_VERIFY_LAUNCH_WITH_VISION") != "1":
+                left, top, right, bottom = gui.GetWindowRect(hwnd)
+                info.update(verified=True, width=right-left, height=bottom-top, windowOnly=True)
+                phase("verification")
+                return
             if verb == "type":
                 type_check(hwnd)
             with ImageGrab.grab(bbox=gui.GetWindowRect(hwnd), all_screens=True) as frame:
@@ -311,6 +321,8 @@ def execute():
                     if verb == "type":
                         raise RuntimeError("Focus changed after typing. Review the scratch tab.")
                     continue
+                if verb == "youtube" and not youtube_title(hwnd):
+                    raise RuntimeError("The YouTube window is no longer visible.")
                 if verb == "search" and not search_title(hwnd):
                     raise RuntimeError("The expected search page is no longer visible.")
                 info.update(verified=True, width=frame.width, height=frame.height)

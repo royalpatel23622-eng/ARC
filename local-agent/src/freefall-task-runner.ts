@@ -1231,6 +1231,9 @@ export class FreefallTaskRunner {
       const native = mode === 'background' ? windowAction(command) : null;
       const browser = mode === 'background' ? browserAction(command) : null;
       const localExecution = Boolean(this.options.windowExecutor && (browser || (native && this.config.pythonPath)));
+      if (native?.verb === 'youtube' && !localExecution) {
+        throw new Error('The Windows Chrome adapter is unavailable. Check the local agent Python runtime.');
+      }
       if (!localExecution && typeof this.freefall.ensureConnected === 'function') {
         await raceWithAbort(this.freefall.ensureConnected(), abortController.signal);
         diagnostics.freefallMcpConnected = true;
@@ -1255,14 +1258,17 @@ export class FreefallTaskRunner {
         abortController.signal.throwIfAborted();
         const durationMs = Date.now() - startedAtMs;
         const observed = 'observed' in size ? String(size.observed) : native!.verb === 'type' ? 'Test sentence verified in the Notepad scratch document.'
+          : native!.verb === 'youtube' ? 'YouTube is open in Google Chrome.'
           : native!.target + (native!.verb === 'focus' ? ' is in the foreground.' : ' is visible.');
-        const verification = { verified: true, model: browser ? 'Chrome URL + DOM + screenshot' : 'Win32 process + visible window capture', durationMs, width:size.width, height:size.height };
-        diagnostics.postActionScreenshotAt = new Date().toISOString();
+        const windowOnly = size.evidence && 'windowOnly' in size.evidence && size.evidence.windowOnly === true;
+        const verification = { verified: true, model: browser ? 'Chrome URL + DOM + screenshot' : windowOnly ? 'Win32 process + visible window' : 'Win32 process + visible window capture', durationMs, width:size.width, height:size.height };
+        if (process.env.NODE_ENV === 'development') console.debug('[ARC timing] adapter execution and verification', durationMs, 'ms');
+        if (!windowOnly) diagnostics.postActionScreenshotAt = new Date().toISOString();
         diagnostics.verificationResult = { ...verification, observed };
         entry.state = 'Completed';
         entry.lifecycleState = 'completed';
         entry.durationMs = durationMs;
-        entry.endedAt = diagnostics.postActionScreenshotAt;
+        entry.endedAt = new Date().toISOString();
         entry.notes = [observed];
         syncDiagnostics('Completed', 'completed');
         this.recordEntry({ ...entry });

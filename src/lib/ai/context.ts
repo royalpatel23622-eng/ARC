@@ -65,7 +65,7 @@ export async function retrieveGroundedAiContext(
 
   if (allowed.has('tasks')) {
     const tasks = await repo.list('tasks', userId, { orderBy: 'created_at', ascending: false });
-    const active = tasks.filter((t) => t.status !== 'done').slice(0, 25);
+    const active = tasks.filter((t) => t.status !== 'done').slice(0, 15);
     const doneRecent = tasks.filter((t) => t.status === 'done').slice(0, 10);
     sections.push(
       `TASKS (${active.length} open shown, ${doneRecent.length} recently completed):\n` +
@@ -152,7 +152,7 @@ export async function retrieveGroundedAiContext(
         `- Today Completed Study Time: ${todayMins} mins / ${profile.daily_study_goal_minutes} mins target\n` +
         `- Syllabus Overall: ${syllabus.overallPercent}% (${syllabus.completedCount}/${syllabus.totalCount})\n` +
         `- Subject Breakdown: ${syllabus.bySubject.map((s) => `${s.subjectName}: ${s.completionPercent}%`).join(', ') || 'None'}\n` +
-        `- Chapters Needing Revision / Low Confidence: ${needsRevisionChapters.slice(0, 12).map((c) => `${c.name} (status:${c.status}, conf:${c.confidence}/5)`).join(', ') || 'None'}\n` +
+        `- Chapters Needing Revision / Low Confidence: ${needsRevisionChapters.slice(0, 8).map((c) => `${c.name} (status:${c.status}, conf:${c.confidence}/5)`).join(', ') || 'None'}\n` +
         `- Due Revisions: ${revParts.overdue.length} overdue, ${revParts.dueToday.length} due today (${[...revParts.overdue, ...revParts.dueToday].slice(0, 8).map((r) => r.title).join(', ') || 'none'})\n` +
         `- Mock Tests (${mockAnalytics.progression.length} recorded, avg score: ${mockAnalytics.avgScorePercent ?? 'n/a'}%, avg accuracy: ${mockAnalytics.avgAccuracyPercent ?? 'n/a'}%): ${mockAnalytics.progression.slice(-5).map((m) => `${m.name} (${m.testDate}): ${m.totalMarks}/${m.maxMarks} (${m.scorePercent}%)`).join('; ') || 'None'}\n` +
         `- Mistakes (${mistakeStats.total} logged): top reason=${mistakeStats.topReason || 'none'}, retest pass rate=${mistakeStats.retestPassRate ?? 'n/a'}%`
@@ -167,7 +167,7 @@ export async function retrieveGroundedAiContext(
         score: scoreQueryMatch(`${n.title} ${n.content} ${n.tags.join(' ')} ${n.record_type}`, terms),
       }))
       .sort((a, b) => b.score - a.score)
-      .slice(0, 12);
+      .slice(0, 8);
 
     sections.push(
       `VAULT NOTES (${notes.length} total, top relevant shown):\n` +
@@ -176,7 +176,7 @@ export async function retrieveGroundedAiContext(
           : scored
               .map(
                 ({ n }) =>
-                  `- [id:${n.id}] (${n.record_type}) ${n.title}: ${n.content.slice(0, 220).replace(/\n/g, ' ')}`
+                  `- [id:${n.id}] (${n.record_type}) ${n.title}: ${n.content.slice(0, 180).replace(/\n/g, ' ')}`
               )
               .join('\n'))
     );
@@ -209,7 +209,7 @@ export async function retrieveGroundedAiContext(
         (items.length === 0
           ? '- No content items saved yet.'
           : items
-              .slice(0, 12)
+              .slice(0, 8)
               .map(
                 (i) =>
                   `- [id:${i.id}] ${i.title} (series:${i.series}, stage:${i.stage}, guest:${i.guest_name || 'n/a'}, record:${i.recording_date || 'tbd'})`

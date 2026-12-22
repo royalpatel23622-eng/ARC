@@ -2,6 +2,9 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export function windowAction(command: string) {
+  if (/^open youtube(?: in chrome)?[.!?]?$/i.test(command.trim())) {
+    return {target: 'Google Chrome', verb: 'youtube'};
+  }
   const search=command.match(/^Open Chrome and search for ([\p{L}\p{M}\p{N} ,'+().-]{1,180})$/iu);
   if(search)return {target:'Google Chrome',verb:'search',query:search[1]};
   const check = command.match(/^Type ARC verification sentence (10|[1-9]) in (ARC-check-[0-9a-f]{12,32}\.txt)$/);
@@ -29,7 +32,7 @@ export function runWindowAction(python: string, action: NonNullable<ReturnType<t
     if (action.document && action.index) args.push(action.document, action.index);
     const child = spawn(python, args, {
       windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
-      env: { NODE_ENV:process.env.NODE_ENV,SystemRoot, ProgramFiles, 'ProgramFiles(x86)':process.env['ProgramFiles(x86)'],ProgramData:process.env.ProgramData,LOCALAPPDATA, USERPROFILE, TEMP, TMP, APPDATA },
+      env: { NODE_ENV:process.env.NODE_ENV,ARC_VERIFY_LAUNCH_WITH_VISION:process.env.ARC_VERIFY_LAUNCH_WITH_VISION,SystemRoot, ProgramFiles, 'ProgramFiles(x86)':process.env['ProgramFiles(x86)'],ProgramData:process.env.ProgramData,LOCALAPPDATA, USERPROFILE, TEMP, TMP, APPDATA },
     });
     let data = '';
     child.stdout.on('data', chunk => { data += chunk; });

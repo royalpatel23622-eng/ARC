@@ -1,3 +1,5 @@
+import { visibleChatPrefix } from '@/lib/ai/chat-stream';
+import { stageTimer } from '@/lib/ai/stage-timer';
 import { recordHandlingRule, untrustedRecords } from '@/lib/ai/untrusted-records';
 import { NextResponse } from 'next/server';
 import {planCommand,normalizeCommand} from '@/core/universal';
@@ -6,6 +8,7 @@ import { z } from 'zod';
 import {
   buildCapabilitiesSummary,
   isCapabilityQuery,
+  isAutoRunDesktopLaunch,
   isComputerCommandIntent,
   isStopCommandIntent,
   isDesktopObservationIntent,
@@ -15,7 +18,7 @@ import { LocalAgentBridge } from '@/integrations/local-agent/local-agent-bridge'
 import { requireApiAuth } from '@/lib/auth/session';
 import { getAiEndpointConfig, resolveAiModel } from '@/lib/config';
 import { getRepository } from '@/lib/db';
-import { parseProposedActionFromText } from '@/lib/ai/actions';
+import { executeConfirmedAiAction, parseProposedActionFromText } from '@/lib/ai/actions';
 import { retrieveGroundedAiContext } from '@/lib/ai/context';
 import { getAiProvider } from '@/lib/ai/provider';
 import { resolveCalendarCommandOrQuery } from '@/lib/ai/calendar-intelligence';
@@ -107,7 +110,9 @@ export async function POST(request: Request) {
     sources: [],
   });
 
+  const planned = stageTimer('planning');
   const plan = planCommand(parsed.data.message);
+  planned();
   if ((plan.kind === 'search' && !plan.chrome) || plan.kind === 'clarify') {
     const result = plan.kind === 'clarify' ? {content:'Which source and search terms should I use?',sources:[]} :
       await searchArc(plan,repo,auth.user.id,request.signal,profile.ai_allowed_categories);
@@ -119,7 +124,7 @@ export async function POST(request: Request) {
   }
   if (plan.kind === 'launch') parsed.data.message = normalizeCommand(parsed.data.message);
   // Server-side Google Calendar intelligence & typed tool executor (private event data never leaks to Groq)
-  const calRes = await resolveCalendarCommandOrQuery({
+  const calRes = isAutoRunDesktopLaunch(parsed.data.message) ? { handled: false as const } : await resolveCalendarCommandOrQuery({
     repo,
     userId: auth.user.id,
     profile,
@@ -239,7 +244,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ conversationId, userMessage: userMsg, assistantMessage: { ...assistantMessage, content } });
   }
   if (isComputerCommandIntent(parsed.data.message)) {
-    const agentStatus = await new LocalAgentBridge().getStatus();
+    const agentStatus = await new LocalAgentBridge().getChatStatus();
     if (!agentStatus.reachable || !agentStatus.paired || (!agentStatus.freefallInstalled && plan.kind!=='launch' && !(plan.kind==='search' && plan.chrome))) {
       const reason = !agentStatus.reachable
         ? 'Windows Local Agent is offline on 127.0.0.1. Start `local-agent` first before running desktop actions.'
@@ -267,6 +272,40 @@ export async function POST(request: Request) {
       summary: `Desktop Command (L3 Approval): ${parsed.data.message.trim().slice(0, 180)}`,
       payload: { command: parsed.data.message.trim() },
     };
+
+    // Fast path: "open <known app>" runs immediately, no approval card.
+    // Emergency Stop, agent pairing, and all executor guards still apply.
+    if (isAutoRunDesktopLaunch(parsed.data.message)) {
+      const autoMsg = await repo.insert('ai_messages', auth.user.id, {
+        conversation_id: conversationId,
+        role: 'assistant',
+        content: 'Opening it now.',
+        pending_action: null,
+        action_status: null,
+        sources: [{ type: 'local_agent', id: 'freefall-mcp', title: 'Freefall Computer Control' }],
+      });
+      let autoContent: string;
+      let completed = false;
+      try {
+        const execResult = await executeConfirmedAiAction(repo, auth.user.id, pendingComputer, {
+          approvalMessageId: autoMsg.id,
+          sourceKind: 'ai_chat',
+          sourceExcerpt: pendingComputer.summary,
+          timeZone: profile.timezone,
+        });
+        autoContent = execResult.message;
+        completed = true;
+      } catch (err) {
+        autoContent = `Could not open it: ${err instanceof Error ? err.message : 'desktop action failed.'}`;
+      }
+      const autoDone = await repo.update('ai_messages', auth.user.id, autoMsg.id, { content: autoContent, action_status: completed ? 'confirmed' : null });
+      await repo.update('ai_conversations', auth.user.id, conversationId, {});
+      return NextResponse.json({
+        conversationId,
+        userMessage: userMsg,
+        assistantMessage: autoDone,
+      });
+    }
     const approvalMsg = await repo.insert('ai_messages', auth.user.id, {
       conversation_id: conversationId,
       role: 'assistant',
@@ -288,6 +327,7 @@ export async function POST(request: Request) {
   const privacyMode = prefState.preferences.privacy_mode || 'hybrid';
   const strictProvider = preferredProvider !== 'groq' || privacyMode === 'local_only';
 
+  const retrieved = stageTimer('retrieval');
   const history = await repo.list('ai_messages', auth.user.id, {
     eq: { conversation_id: conversationId },
     orderBy: 'created_at',
@@ -301,6 +341,7 @@ export async function POST(request: Request) {
     parsed.data.message
   );
 
+  retrieved();
   const skillSummary = createBuiltInSkillRegistry(repo)
     .listSummaries()
     .map((s) => `- ${s.name} (${s.id}, ${s.defaultRiskLevel}): ${s.description}`)
@@ -330,58 +371,86 @@ ${recordHandlingRule}`;
   try {
     const messages = [
       { role: 'system' as const, content: systemPrompt },
-      { role: 'user' as const, content: untrustedRecords(grounded.contextSummaryText) },
-      ...history.slice(-10).map((m) => ({
+      { role: 'user' as const, content: untrustedRecords(grounded.contextSummaryText.slice(0, 10000)) },
+      ...history.slice(-6).map((m) => ({
         role: m.role === 'user' ? 'user' as const : 'assistant' as const,
-        content: m.role !== 'user' && m.sources?.length ? untrustedRecords(m.content) : m.content,
+        content: m.role !== 'user' && m.sources?.length ? untrustedRecords(m.content.slice(0, 1600)) : m.id === userMsg.id ? m.content : m.content.slice(0, 1600),
       })),
     ];
 
-    let rawContent = '';
-    if (preferredProvider === 'groq' && privacyMode !== 'local_only') {
-      const provider = getAiProvider();
-      const completion = await provider.complete({
-        model: resolveAiModel(profile.ai_model),
-        messages,
+    const complete = async (onDelta?: (raw: string) => void, signal = request.signal) => {
+      let rawContent = '';
+      if (preferredProvider === 'groq' && privacyMode !== 'local_only') {
+        const provider = getAiProvider();
+        const finished = stageTimer('groq');
+        const completion = await provider.complete({
+          model: resolveAiModel(parsed.data.message.length < 160 && process.env.ARC_AI_SIMPLE_MODEL || profile.ai_model),
+          messages, onDelta, signal,
+        });
+        finished();
+        rawContent = completion.content;
+      } else {
+        const routed = await routeAndCompleteModel({
+          messages,
+          complexity: 'balanced',
+          privacyMode,
+          preferredProvider,
+          preferredModel: preferredProvider === 'groq' ? resolveAiModel(profile.ai_model) : undefined,
+          strictProvider,
+          requireJson: false,
+          temperature: 0.25,
+          maxTokens: 2048,
+          timeoutMs: 25000,
+        });
+        rawContent = routed.content;
+      }
+
+      const { cleanText, pendingAction: suggested } = parseProposedActionFromText(rawContent);
+      const pendingAction = suggested?.type === 'execute_computer_command' ? null : suggested;
+
+      const assistantMsg = await repo.insert('ai_messages', auth.user.id, {
+        conversation_id: conversationId,
+        role: 'assistant',
+        content: suggested?.type === 'execute_computer_command'
+          ? 'No desktop action was run. Please specify the application and command directly.'
+          : cleanText || rawContent,
+        pending_action: pendingAction,
+        action_status: pendingAction ? 'pending' : null,
+        sources: grounded.sources,
       });
-      rawContent = completion.content;
-    } else {
-      const routed = await routeAndCompleteModel({
-        messages,
-        complexity: 'balanced',
-        privacyMode,
-        preferredProvider,
-        preferredModel: preferredProvider === 'groq' ? resolveAiModel(profile.ai_model) : undefined,
-        strictProvider,
-        requireJson: false,
-        temperature: 0.25,
-        maxTokens: 2048,
-        timeoutMs: 25000,
+
+      await repo.update('ai_conversations', auth.user.id, conversationId, {});
+
+      return { conversationId, userMessage: userMsg, assistantMessage: assistantMsg };
+    };
+
+    if (request.headers.get('accept')?.includes('application/x-ndjson') && preferredProvider === 'groq' && privacyMode !== 'local_only') {
+      const encoder = new TextEncoder();
+      const disconnected = new AbortController();
+      const signal = AbortSignal.any([request.signal, disconnected.signal]);
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (event: unknown) => controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'));
+          let sent = 0;
+          try {
+            const result = await complete(raw => {
+              const visible = visibleChatPrefix(raw);
+              if (visible.length <= sent) return;
+              send({ delta: visible.slice(sent) });
+              sent = visible.length;
+            }, signal);
+            send({ result });
+          } catch {
+            if (!disconnected.signal.aborted) send({ error: 'Chat interrupted. Please retry.' });
+          } finally {
+            if (!disconnected.signal.aborted) controller.close();
+          }
+        },
+        cancel() { disconnected.abort(); },
       });
-      rawContent = routed.content;
+      return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' } });
     }
-
-    const { cleanText, pendingAction: suggested } = parseProposedActionFromText(rawContent);
-    const pendingAction = suggested?.type === 'execute_computer_command' ? null : suggested;
-
-    const assistantMsg = await repo.insert('ai_messages', auth.user.id, {
-      conversation_id: conversationId,
-      role: 'assistant',
-      content: suggested?.type === 'execute_computer_command'
-        ? 'No desktop action was run. Please specify the application and command directly.'
-        : cleanText || rawContent,
-      pending_action: pendingAction,
-      action_status: pendingAction ? 'pending' : null,
-      sources: grounded.sources,
-    });
-
-    await repo.update('ai_conversations', auth.user.id, conversationId, {});
-
-    return NextResponse.json({
-      conversationId,
-      userMessage: userMsg,
-      assistantMessage: assistantMsg,
-    });
+    return NextResponse.json(await complete());
   } catch (error) {
     const message = error instanceof Error ? error.message : 'AI provider request failed.';
     return NextResponse.json({ error: message }, { status: 502 });

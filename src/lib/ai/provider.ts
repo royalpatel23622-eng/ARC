@@ -1,3 +1,4 @@
+import { responseLines } from './chat-stream';
 import { getAiEndpointConfig, resolveAiModel } from '@/lib/config';
 
 export interface AiChatMessageInput {
@@ -16,6 +17,8 @@ export interface AiProvider {
     messages: AiChatMessageInput[];
     model?: string;
     temperature?: number;
+    onDelta?: (text: string) => void;
+    signal?: AbortSignal;
   }): Promise<AiCompletionResult>;
 }
 
@@ -34,6 +37,8 @@ export class OpenAICompatibleProvider implements AiProvider {
     messages: AiChatMessageInput[];
     model?: string;
     temperature?: number;
+    onDelta?: (text: string) => void;
+    signal?: AbortSignal;
   }): Promise<AiCompletionResult> {
     const cfg = getAiEndpointConfig();
     if (!cfg.apiKey) {
@@ -47,6 +52,7 @@ export class OpenAICompatibleProvider implements AiProvider {
     const payload: Record<string, unknown> = {
       model,
       messages: params.messages,
+      ...(params.onDelta ? { stream: true } : {}),
       temperature: params.temperature ?? 0.25,
     };
 
@@ -65,6 +71,7 @@ export class OpenAICompatibleProvider implements AiProvider {
         Authorization: `Bearer ${cfg.apiKey}`,
       },
       body: JSON.stringify(payload),
+      signal: params.signal,
     });
 
     if (!res.ok) {
@@ -72,6 +79,20 @@ export class OpenAICompatibleProvider implements AiProvider {
       throw new Error(`AI provider error (${res.status}): ${errText.slice(0, 200)}`);
     }
 
+    if (params.onDelta && res.body) {
+      let raw = '';
+      let complete = false;
+      for await (const line of responseLines(res.body)) {
+        if (!line.startsWith('data:')) continue;
+        const event = line.slice(5).trim();
+        if (event === '[DONE]') { complete = true; break; }
+        const chunk = JSON.parse(event);
+        const token = chunk.choices?.[0]?.delta?.content;
+        if (typeof token === 'string') { raw += token; params.onDelta(raw); }
+      }
+      if (!complete || !raw.trim()) throw new Error('Chat stream ended early. Please retry.');
+      return { content: stripReasoningMarkup(raw), model };
+    }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
       model?: string;

@@ -1,3 +1,4 @@
+import { stageTimer } from '@/lib/ai/stage-timer';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/session';
@@ -76,8 +77,10 @@ export async function POST(request: Request) {
   if (data.decision === 'confirm' && !(age >= 0 && age < ttl)) {
     return NextResponse.json({ error: 'Approval expired. Request the action again.' }, {status: 409});
   }
+  const decided = stageTimer('approval');
   const claimed = await repo.updateWhere?.('ai_messages', auth.user.id, msg.id,
     { action_status: 'pending' }, { action_status: data.decision === 'confirm' ? 'confirming' : 'rejected' });
+  decided();
   if (!claimed) return NextResponse.json({ error: 'Approval is no longer pending.' }, {status: 409});
   if (data.decision === 'reject') return NextResponse.json({ message: claimed, result: 'Action cancelled.' });
 

@@ -1,3 +1,4 @@
+import { stageTimer } from '@/lib/ai/stage-timer';
 import crypto from 'node:crypto';
 import type {
   DesktopRuntimeDiagnosticsDto,
@@ -34,6 +35,8 @@ export interface DesktopHealthSnapshot {
   recentTasks: DesktopTaskDiagnosticEntryDto[];
   error?: string;
 }
+
+let cachedStatus: { key: string; expires: number; value: Promise<LocalAgentStatusDto> } | undefined;
 
 export class LocalAgentBridge {
   private readonly baseUrl: string;
@@ -74,6 +77,15 @@ export class LocalAgentBridge {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Offline speech unavailable.');
     return data;
+  }
+
+  getChatStatus(): Promise<LocalAgentStatusDto> {
+    const key = this.baseUrl + ':' + this.expectedFingerprint;
+    if (cachedStatus?.key === key && cachedStatus.expires > Date.now()) return cachedStatus.value;
+    const finished = stageTimer('agent status');
+    const value = this.getStatus().finally(finished);
+    cachedStatus = { key, expires: Date.now() + 4000, value };
+    return value;
   }
 
   async getStatus(): Promise<LocalAgentStatusDto> {
@@ -157,6 +169,16 @@ export class LocalAgentBridge {
       return res.ok;
     } catch {
       return false;
+    }
+  }
+
+  async resetEmergencyStop(): Promise<void> {
+    const res = await fetch(this.baseUrl + '/emergency-stop/reset', {
+      method: 'POST', headers: this.headers(), body: '{}', signal: AbortSignal.timeout(5000),
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || result.ok !== true || result.emergencyStop !== false) {
+      throw new Error(result.error || 'Windows Local Agent did not confirm the reset.');
     }
   }
 

@@ -1,3 +1,4 @@
+import { stageTimer } from './stage-timer';
 import { extractDesktopOpenTarget } from '@/core/command-intent';
 import { findFuzzyDuplicateTask } from '@/lib/ai/command-engine';
 import { LocalAgentBridge } from '@/integrations/local-agent/local-agent-bridge';
@@ -625,7 +626,7 @@ export async function executeConfirmedAiAction(
     }
 
     const bridge = new LocalAgentBridge();
-    const agentStatus = await bridge.getStatus();
+    const agentStatus = await bridge.getChatStatus();
     if (!agentStatus.reachable) {
       throw new Error('Windows Local Agent is offline on 127.0.0.1.');
     }
@@ -653,15 +654,17 @@ export async function executeConfirmedAiAction(
       throw new Error('Use a short public search phrase for Chrome.');
     }
     const expectedTarget = extractDesktopOpenTarget(cmd);
+    const executed = stageTimer('agent execution');
     const res = await bridge.executeFreefallCommand({
       actionType: 'freefall.run_task',
       approvalId: approvalKey,
       payload: {
         command: browserSearch?'Open Chrome and search for '+planned.query:cmd,
         mode: 'background',
-        ...(expectedTarget ? { expectedTarget } : {}),
+        ...(expectedTarget ? { expectedTarget, skipVisionVerify: true } : {}),
       },
     });
+    executed();
     const outObj =
       res.output && typeof res.output === 'object'
         ? (res.output as { verified?: boolean; summary?: string; observed?: string; error?: string })

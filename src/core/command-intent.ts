@@ -71,6 +71,26 @@ export function extractDesktopOpenTarget(command: string): string | null {
   return null;
 }
 
+/**
+ * Plain "open/launch/start <known app>" commands. These only bring a known app to the
+ * foreground, so they run immediately without an approval card. Anything that clicks,
+ * types, closes, deletes, sends, or targets a path/URL/credential still needs approval.
+ */
+export function isAutoRunDesktopLaunch(command: string): boolean {
+  const stripped = stripArcWakePrefix(command).replace(/[.!?]+$/, '').trim();
+  if (/^open youtube(?: in chrome)?$/i.test(stripped)) return true;
+  const m = stripped.match(/^(?:open|launch|start)\s+(?:the\s+|my\s+)?(.+)$/i);
+  if (!m) return false;
+  const target = m[1].trim();
+  if (extractDesktopOpenTarget(command) === null) return false;
+  if (!/^[\w .+-]{1,40}$/.test(target)) return false; // no paths, URLs, quotes, shell characters
+  if (/\b(?:password|passwords|bank|banking|payment|paypal|stripe|upi|wallet|crypto|credential|credentials|token|secret)\b/i.test(target)) {
+    return false;
+  }
+  const known = new RegExp(`^${KNOWN_DESKTOP_APP_PATTERN}$`, 'i');
+  return known.test(target);
+}
+
 export function isComputerCommandIntent(command: string): boolean {
   const clean = command.trim().toLowerCase();
   if (!clean) return false;
