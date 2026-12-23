@@ -26,11 +26,16 @@ import {
   X,
 } from 'lucide-react';
 import { FormattedChatMessage } from '@/components/ai/FormattedChatMessage';
+import { PlannerDraftCard } from '@/components/ai/PlannerDraftCard';
+import {
+  CHAT_MESSAGE_MAX_CHARS,
+  CHAT_MESSAGE_TOO_LONG_ERROR,
+} from '@/lib/planner/intent';
+import type { PlannerDraftRecord, SavedPlanManifest } from '@/lib/planner/spec';
 import {
   Badge,
   Button,
   Card,
-  Input,
   LoadingCards,
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
@@ -62,6 +67,8 @@ interface AiChatState {
   conversations: AiConversation[];
   activeConversationId: string | null;
   messages: AiMessage[];
+  plannerDraft?: PlannerDraftRecord | null;
+  savedPlans?: SavedPlanManifest[];
 }
 
 type ConsoleState =
@@ -778,6 +785,16 @@ export default function ArcAssistantPage() {
     ) => {
       const content = (textToSend ?? prompt).trim();
       if (!content || sendingRef.current) return;
+      if (content.length > CHAT_MESSAGE_MAX_CHARS) {
+        setError(CHAT_MESSAGE_TOO_LONG_ERROR);
+        setConsoleState('error');
+        showToast({
+          title: 'Message too long',
+          description: CHAT_MESSAGE_TOO_LONG_ERROR,
+          tone: 'red',
+        });
+        return;
+      }
       appApproval.current = null;
 
       clearApprovalSession();
@@ -1282,6 +1299,59 @@ export default function ArcAssistantPage() {
     launchRecognitionSession({ continuousTurn: true });
   };
 
+  const [plannerBusy, setPlannerBusy] = useState(false);
+
+  const handlePlannerAction = async (
+    action: 'approve' | 'undo' | 'replan' | 'discard' | 'refresh_conflicts',
+    planId: string,
+    options?: { allowWithDefaults?: boolean }
+  ) => {
+    setError('');
+    setPlannerBusy(true);
+    try {
+      const res = await fetch('/api/ai/planner', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          planId,
+          ...(options?.allowWithDefaults ? { allowWithDefaults: true } : {}),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        activeDraft?: PlannerDraftRecord | null;
+        savedPlans?: SavedPlanManifest[];
+      };
+      if (!res.ok) {
+        const msg = json.error || 'Planner action failed.';
+        setError(msg);
+        showToast({ title: 'Planner action failed', description: msg, tone: 'red' });
+        return;
+      }
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(json.activeDraft !== undefined ? { plannerDraft: json.activeDraft } : {}),
+              ...(json.savedPlans !== undefined ? { savedPlans: json.savedPlans } : {}),
+            }
+          : prev
+      );
+      if (json.message) {
+        setActionNotice(json.message);
+        showToast({ title: 'Planner updated', description: json.message, tone: 'green' });
+      }
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      if (action === 'approve' || action === 'undo' || action === 'replan') {
+        await loadChat(state?.activeConversationId);
+      }
+    } finally {
+      setPlannerBusy(false);
+    }
+  };
+
   const handleUndoMessageAction = async (messageId: string, undoId: string) => {
     setError('');
     const res = await fetch('/api/ai/actions', {
@@ -1662,6 +1732,12 @@ export default function ArcAssistantPage() {
               ))
             )}
             {streamText && <div className="whitespace-pre-wrap break-words p-4 text-sm">{streamText}</div>}
+            <PlannerDraftCard
+              draft={state.plannerDraft ?? null}
+              savedPlans={state.savedPlans ?? []}
+              busy={plannerBusy || sending}
+              onAction={handlePlannerAction}
+            />
             <div ref={messagesEndRef} />
           </div>
 
@@ -1711,18 +1787,35 @@ export default function ArcAssistantPage() {
               }}
               className="mx-auto flex items-center gap-2"
             >
-              <div className="flex flex-1 items-center rounded-full border border-[#32323A] bg-[#1C1C22] px-4 py-1 focus-within:border-[#FF6D1F]">
-                <Input
+              <div className="flex flex-1 flex-col rounded-2xl border border-[#32323A] bg-[#1C1C22] px-4 py-1.5 focus-within:border-[#FF6D1F]">
+                <textarea
+                  rows={prompt.includes('\n') || prompt.length > 140 ? Math.min(6, Math.max(2, prompt.split('\n').length)) : 1}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendMessage(undefined, false, 'text');
+                    }
+                  }}
                   placeholder={
                     state.configured
-                      ? 'Ask anything or tap mic...'
+                      ? 'Ask anything, paste a full month study plan (up to 30,000 chars), or tap mic...'
                       : 'Ask Calendar / schedule commands, or configure GROQ_API_KEY for general AI...'
                   }
                   disabled={sending}
-                  className="min-h-[42px] border-0 bg-transparent px-0 text-sm text-[#FAF3E1] placeholder:text-[#8E8A82] focus:ring-0"
+                  className="w-full min-h-[38px] max-h-40 resize-y border-0 bg-transparent py-2 text-sm leading-relaxed text-[#FAF3E1] placeholder:text-[#8E8A82] focus:outline-none"
                 />
+                {prompt.length >= 2000 && (
+                  <div
+                    className={`pb-1 text-right arc-mono text-[10px] ${
+                      prompt.length > CHAT_MESSAGE_MAX_CHARS ? 'text-[#FCA5A5]' : 'text-[#A39E93]'
+                    }`}
+                  >
+                    {prompt.length.toLocaleString()} / {CHAT_MESSAGE_MAX_CHARS.toLocaleString()} chars
+                    {prompt.length > CHAT_MESSAGE_MAX_CHARS ? ' — too long' : ''}
+                  </div>
+                )}
               </div>
 
               <button
