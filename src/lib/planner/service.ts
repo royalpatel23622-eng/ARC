@@ -31,7 +31,6 @@ import type {
   Chapter,
   Profile,
   Revision,
-  Subject,
   SyllabusStatus,
   Task,
 } from '@/lib/types';
