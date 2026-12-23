@@ -153,6 +153,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const navPillRef = useRef<HTMLDivElement | null>(null);
   const hoverLensRef = useRef<HTMLSpanElement | null>(null);
   const moreWrapRef = useRef<HTMLDivElement | null>(null);
+  const mobileMoreSheetRef = useRef<HTMLDivElement | null>(null);
   const notifWrapRef = useRef<HTMLDivElement | null>(null);
   const pillFlipRef = useRef<Flip.FlipState | null>(null);
   const prevPathRef = useRef<string>(pathname);
@@ -191,10 +192,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!moreOpen && !notifOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (moreOpen && moreWrapRef.current && !moreWrapRef.current.contains(e.target as Node)) {
-        setMoreOpen(false);
+      const target = e.target as Node;
+      if (moreOpen) {
+        const insideDesktopMore = moreWrapRef.current?.contains(target) ?? false;
+        const insideMobileMore = mobileMoreSheetRef.current?.contains(target) ?? false;
+        if (!insideDesktopMore && !insideMobileMore) {
+          setMoreOpen(false);
+        }
       }
-      if (notifOpen && notifWrapRef.current && !notifWrapRef.current.contains(e.target as Node)) {
+      if (notifOpen && notifWrapRef.current && !notifWrapRef.current.contains(target)) {
         setNotifOpen(false);
       }
     };
@@ -914,7 +920,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             if (e.target === e.currentTarget) setMoreOpen(false);
           }}
         >
-          <div className="arc-sheet-enter w-full rounded-t-[28px] arc-liquid-glass-panel p-5 pb-safe max-h-[85dvh] overflow-y-auto shadow-2xl">
+          <div
+            ref={mobileMoreSheetRef}
+            className="arc-sheet-enter w-full rounded-t-[28px] arc-liquid-glass-panel p-5 pb-safe max-h-[85dvh] overflow-y-auto shadow-2xl"
+          >
             <div className="mb-4 flex items-center justify-between border-b border-[var(--arc-border)] pb-3">
               <div>
                 <h2 className="font-editorial text-lg font-medium">ARC Modules</h2>
