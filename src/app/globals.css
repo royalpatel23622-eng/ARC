@@ -230,7 +230,438 @@ h1,
   background-color: var(--arc-surface-muted);
 }
 
-/* Accessible Calm Motion (opacity & tint; avoids dizzying 200-400ms transforms) */
+/* Accessible Calm Motion + Tactile Apple Liquid Glass Utilities
+ * Strictly derived from ARC's 4-color palette (#FAF3E1, #F5E7C6, #FF6D1F, #222222).
+ */
+.arc-liquid-glass {
+  background-color: color-mix(in srgb, var(--arc-surface) 74%, transparent);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid color-mix(in srgb, var(--arc-border-strong) 72%, rgba(250, 243, 225, 0.16));
+  box-shadow:
+    inset 0 1px 0 rgba(250, 243, 225, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.24),
+    0 18px 42px -18px rgba(0, 0, 0, 0.52),
+    0 4px 12px -4px rgba(0, 0, 0, 0.24);
+}
+
+.light-mode .arc-liquid-glass {
+  background-color: color-mix(in srgb, var(--arc-surface-elevated) 82%, transparent);
+  border-color: color-mix(in srgb, var(--arc-border-strong) 48%, rgba(255, 255, 255, 0.85));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(183, 166, 128, 0.28),
+    0 16px 36px -16px rgba(34, 34, 34, 0.2),
+    0 4px 12px -4px rgba(34, 34, 34, 0.08);
+}
+
+/* Higher-opacity frosted glass for popovers, modals, and sheets so underlying text stays crisp and never bleeds through */
+.arc-liquid-glass-panel {
+  background-color: color-mix(in srgb, var(--arc-surface) 92%, transparent);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid color-mix(in srgb, var(--arc-border-strong) 80%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(250, 243, 225, 0.16),
+    inset 0 -1px 0 rgba(34, 34, 34, 0.1),
+    0 20px 50px -18px rgba(0, 0, 0, 0.55);
+}
+
+.light-mode .arc-liquid-glass-panel {
+  background-color: color-mix(in srgb, var(--arc-surface-elevated) 95%, transparent);
+  border-color: color-mix(in srgb, var(--arc-border-strong) 65%, rgba(255, 255, 255, 0.85));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(183, 166, 128, 0.22),
+    0 22px 48px -18px rgba(34, 34, 34, 0.22);
+}
+
+.arc-liquid-glass-pill {
+  background-color: color-mix(in srgb, var(--arc-surface-elevated) 72%, transparent);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid color-mix(in srgb, var(--arc-border-strong) 65%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(250, 243, 225, 0.14),
+    0 8px 22px -10px rgba(0, 0, 0, 0.34);
+}
+
+.light-mode .arc-liquid-glass-pill {
+  background-color: color-mix(in srgb, var(--arc-surface-elevated) 86%, transparent);
+  border-color: color-mix(in srgb, var(--arc-border-strong) 55%, rgba(255, 255, 255, 0.85));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 8px 20px -10px rgba(34, 34, 34, 0.16);
+}
+
+.arc-liquid-glass-hover-lens {
+  background-color: color-mix(in srgb, var(--arc-sand) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--arc-ivory) 14%, transparent);
+  box-shadow: inset 0 1px 0 rgba(250, 243, 225, 0.12);
+}
+
+.light-mode .arc-liquid-glass-hover-lens {
+  background-color: color-mix(in srgb, var(--arc-sand) 58%, transparent);
+  border-color: color-mix(in srgb, var(--arc-border) 75%, rgba(255, 255, 255, 0.8));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+@keyframes arc-pill-sheen {
+  0%,
+  70% {
+    transform: translateX(-140%) skewX(-20deg);
+    opacity: 0;
+  }
+  80% {
+    opacity: 0.42;
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes arc-check-pop {
+  0% {
+    transform: scale(0.75);
+  }
+  55% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes arc-bar-grow {
+  from {
+    transform: scaleY(0);
+    opacity: 0.35;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.arc-check-pop {
+  animation: arc-check-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.arc-bar-grow {
+  transform-origin: bottom center;
+  animation: arc-bar-grow 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--bar-idx, 0) * 45ms);
+}
+
+.arc-bento-card {
+  background-color: var(--arc-surface);
+  border: 1px solid var(--arc-border);
+  border-radius: 22px;
+  box-shadow: var(--arc-shadow);
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.arc-bento-card:hover {
+  border-color: var(--arc-border-strong);
+  transform: translate3d(0, -1.5px, 0);
+  box-shadow: 0 12px 28px -18px rgba(34, 34, 34, 0.25);
+}
+
+.light-mode .arc-bento-card {
+  background-color: var(--arc-surface-elevated);
+  border-color: color-mix(in srgb, var(--arc-border) 82%, transparent);
+  box-shadow: 0 8px 24px -18px rgba(34, 34, 34, 0.16);
+}
+
+.light-mode .arc-bento-card:hover {
+  border-color: var(--arc-border-strong);
+  box-shadow: 0 14px 30px -18px rgba(34, 34, 34, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc-check-pop,
+  .arc-bar-grow {
+    animation: none !important;
+  }
+  .arc-bento-card:hover {
+    transform: none !important;
+  }
+}
+
+/* =====================================================================
+ * Apple Liquid Glass Buttons & Segmented Switches (Global ARC System)
+ * Strictly preserves ARC's 4-color palette in Charcoal & Warm Ivory.
+ * ===================================================================== */
+.arc-glass-btn-primary {
+  position: relative;
+  overflow: hidden;
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, #ff8f4d 90%, var(--arc-accent)) 0%,
+    var(--arc-accent) 52%,
+    color-mix(in srgb, #dc5206 88%, var(--arc-accent)) 100%
+  );
+  color: var(--arc-accent-ink);
+  border: 1px solid color-mix(in srgb, var(--arc-ivory) 32%, rgba(34, 34, 34, 0.25));
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 rgba(34, 34, 34, 0.2),
+    0 10px 22px -10px rgba(255, 109, 31, 0.65),
+    0 2px 5px -1px rgba(255, 109, 31, 0.28);
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease,
+    filter 160ms ease;
+}
+
+.arc-glass-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.04);
+  transform: translate3d(0, -1px, 0);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1px 0 rgba(34, 34, 34, 0.22),
+    0 14px 26px -10px rgba(255, 109, 31, 0.72),
+    0 3px 8px -1px rgba(255, 109, 31, 0.34);
+}
+
+.arc-glass-btn-secondary {
+  background-color: color-mix(in srgb, var(--arc-surface-elevated) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  color: var(--arc-text);
+  border: 1px solid color-mix(in srgb, var(--arc-border-strong) 68%, rgba(250, 243, 225, 0.14));
+  box-shadow:
+    inset 0 1px 0 rgba(250, 243, 225, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 6px 16px -10px rgba(0, 0, 0, 0.32);
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 180ms ease;
+}
+
+.light-mode .arc-glass-btn-secondary {
+  background-color: color-mix(in srgb, var(--arc-surface-elevated) 86%, transparent);
+  border-color: color-mix(in srgb, var(--arc-border-strong) 52%, rgba(255, 255, 255, 0.85));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(183, 166, 128, 0.2),
+    0 6px 16px -10px rgba(34, 34, 34, 0.16);
+}
+
+.arc-glass-btn-secondary:hover:not(:disabled) {
+  transform: translate3d(0, -1px, 0);
+  border-color: color-mix(in srgb, var(--arc-accent) 45%, var(--arc-border-strong));
+}
+
+.arc-glass-btn-ghost {
+  color: var(--arc-text-secondary);
+  border: 1px solid transparent;
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.arc-glass-btn-ghost:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--arc-surface-elevated) 72%, transparent);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  border-color: color-mix(in srgb, var(--arc-border) 80%, transparent);
+  color: var(--arc-text);
+}
+
+.arc-glass-btn-danger {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--arc-danger) 88%, #ffffff) 0%,
+    var(--arc-danger) 100%
+  );
+  color: #faf3e1;
+  border: 1px solid color-mix(in srgb, #faf3e1 22%, var(--arc-danger));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 8px 20px -10px color-mix(in srgb, var(--arc-danger) 70%, transparent);
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 160ms ease;
+}
+
+.arc-glass-btn-danger:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translate3d(0, -1px, 0);
+}
+
+.arc-glass-btn-primary:active:not(:disabled),
+.arc-glass-btn-secondary:active:not(:disabled),
+.arc-glass-btn-ghost:active:not(:disabled),
+.arc-glass-btn-danger:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Automatic Apple glass framing on segmented switch tablists across ARC */
+[role="tablist"] {
+  background-color: color-mix(in srgb, var(--arc-surface) 74%, transparent);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  border: 1px solid color-mix(in srgb, var(--arc-border-strong) 62%, rgba(250, 243, 225, 0.12));
+  box-shadow:
+    inset 0 1px 0 rgba(250, 243, 225, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.16),
+    0 6px 18px -12px rgba(0, 0, 0, 0.32);
+}
+
+.light-mode [role="tablist"] {
+  background-color: color-mix(in srgb, var(--arc-surface-elevated) 84%, transparent);
+  border-color: color-mix(in srgb, var(--arc-border-strong) 48%, rgba(255, 255, 255, 0.85));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(183, 166, 128, 0.18),
+    0 6px 18px -12px rgba(34, 34, 34, 0.16);
+}
+
+[role="tablist"] [role="tab"][aria-selected="true"] {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, #ff8f4d 90%, var(--arc-accent)) 0%,
+    var(--arc-accent) 52%,
+    color-mix(in srgb, #dc5206 88%, var(--arc-accent)) 100%
+  );
+  color: var(--arc-accent-ink);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
+    0 6px 14px -8px rgba(255, 109, 31, 0.65);
+}
+
+/* =====================================================================
+ * Calendar Stacked Card Fan & Collapse Spring Animations
+ * ===================================================================== */
+@keyframes arc-stack-fan-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.92) rotate(var(--fan-from-rot, -3deg));
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scale(1.015) rotate(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+.arc-stack-fan-item {
+  animation: arc-stack-fan-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--fan-idx, 0) * 48ms);
+}
+
+.arc-stack-deck {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.arc-stack-deck:hover .arc-stack-layer-0 {
+  transform: rotate(0deg) translate3d(0, -3px, 0) scale(1.03) !important;
+}
+
+.arc-stack-deck:hover .arc-stack-layer-1 {
+  transform: rotate(8deg) translate3d(10px, 4px, 0) !important;
+}
+
+.arc-stack-deck:hover .arc-stack-layer-2 {
+  transform: rotate(-8deg) translate3d(-8px, 6px, 0) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc-stack-fan-item {
+    animation: none !important;
+  }
+  .arc-stack-deck:hover .arc-stack-layer-0,
+  .arc-stack-deck:hover .arc-stack-layer-1,
+  .arc-stack-deck:hover .arc-stack-layer-2 {
+    transform: none !important;
+  }
+  .arc-glass-btn-primary:hover:not(:disabled),
+  .arc-glass-btn-secondary:hover:not(:disabled),
+  .arc-glass-btn-danger:hover:not(:disabled) {
+    transform: none !important;
+  }
+}
+
+.arc-liquid-glass-active {
+  overflow: hidden;
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, #ff8b47 92%, var(--arc-accent)) 0%,
+    var(--arc-accent) 52%,
+    color-mix(in srgb, #df5307 88%, var(--arc-accent)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--arc-ivory) 34%, transparent);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(34, 34, 34, 0.22),
+    0 10px 24px -8px rgba(255, 109, 31, 0.65),
+    0 2px 6px -1px rgba(255, 109, 31, 0.35);
+}
+
+.arc-liquid-glass-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+  animation: arc-pill-sheen 6.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc-liquid-glass-active::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+}
+
+/* Clean, minimal scrollbars instead of blocky native Windows chrome */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--arc-border-strong) 75%, transparent) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--arc-border-strong) 72%, transparent);
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--arc-accent);
+}
+
+.arc-card-interactive:hover {
+  border-color: var(--arc-border-strong);
+  transform: translate3d(0, -1px, 0);
+}
+
+.arc-card-interactive:active {
+  transform: translate3d(0, 0, 0) scale(0.992);
+}
+
+/* Smooth hover lift for floating cards on dashboard */
 @keyframes arc-fade-in {
   from {
     opacity: 0;
@@ -251,13 +682,24 @@ h1,
   }
 }
 
+@keyframes arc-stagger-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .arc-page-enter {
-  animation: arc-fade-in 160ms ease-out both;
+  animation: arc-fade-in 180ms ease-out both;
 }
 
 .arc-stagger-enter {
-  animation: arc-fade-in 180ms ease-out both;
-  animation-delay: calc(var(--stagger, 0) * 25ms);
+  animation: arc-stagger-up 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger, 0) * 45ms);
 }
 
 .arc-modal-enter {
@@ -416,6 +858,285 @@ h1,
   animation: arc-orb-rotate-rev 11s linear infinite;
 }
 
+/* =====================================================================
+ * ARC Companion Mascot CSS Animations (GPU-friendly transform/opacity)
+ * States: idle, thinking, speaking, success, error + natural blinking
+ * ===================================================================== */
+.arc-companion-body,
+.arc-companion-face,
+.arc-companion-left-eye,
+.arc-companion-right-eye,
+.arc-companion-brow-left,
+.arc-companion-brow-right,
+.arc-companion-smirk,
+.arc-companion-goatee {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease;
+}
+
+.arc-companion-body {
+  transform-origin: 50% 82%;
+}
+
+/* Blink override applied transiently via randomized React timer */
+.arc-companion[data-animate="true"][data-blinking="true"] .arc-companion-left-eye,
+.arc-companion[data-animate="true"][data-blinking="true"] .arc-companion-right-eye {
+  transform: scaleY(0.08) !important;
+  transition: transform 65ms ease-in;
+}
+
+@keyframes arc-comp-breathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) scale(1.018, 1.024);
+  }
+}
+
+@keyframes arc-comp-face-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -12px, 0);
+  }
+}
+
+@keyframes arc-comp-idle-brow-r {
+  0%,
+  72%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  82%,
+  90% {
+    transform: translate3d(0, -14px, 0) rotate(-3deg);
+  }
+}
+
+@keyframes arc-comp-think-body {
+  0%,
+  100% {
+    transform: rotate(-2.5deg) scale(1, 1);
+  }
+  50% {
+    transform: rotate(2.5deg) translate3d(0, -8px, 0) scale(1.01, 1.02);
+  }
+}
+
+@keyframes arc-comp-think-eyes {
+  0%,
+  100% {
+    transform: translate3d(10px, -12px, 0);
+  }
+  50% {
+    transform: translate3d(-10px, -10px, 0);
+  }
+}
+
+@keyframes arc-comp-think-brow-l {
+  0%,
+  100% {
+    transform: translate3d(0, 8px, 0) rotate(7deg);
+  }
+  50% {
+    transform: translate3d(0, 14px, 0) rotate(9deg);
+  }
+}
+
+@keyframes arc-comp-think-brow-r {
+  0%,
+  100% {
+    transform: translate3d(0, -18px, 0) rotate(-6deg);
+  }
+  50% {
+    transform: translate3d(0, -24px, 0) rotate(-8deg);
+  }
+}
+
+@keyframes arc-comp-speak-body {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  50% {
+    transform: translate3d(0, -12px, 0) scale(1.025, 0.985);
+  }
+}
+
+@keyframes arc-comp-speak-smirk {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 0.95);
+  }
+  25% {
+    transform: translate3d(0, 4px, 0) scale(1.06, 1.24);
+  }
+  55% {
+    transform: translate3d(0, -2px, 0) scale(0.95, 0.88);
+  }
+  80% {
+    transform: translate3d(0, 5px, 0) scale(1.08, 1.28);
+  }
+}
+
+@keyframes arc-comp-speak-goatee {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  25%,
+  80% {
+    transform: translate3d(0, 11px, 0);
+  }
+  55% {
+    transform: translate3d(0, -2px, 0);
+  }
+}
+
+@keyframes arc-comp-speak-brows {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+@keyframes arc-comp-success-body {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  28% {
+    transform: translate3d(0, -26px, 0) scale(1.03, 1.05);
+  }
+  56% {
+    transform: translate3d(0, 4px, 0) scale(1.04, 0.96);
+  }
+  78% {
+    transform: translate3d(0, -10px, 0) scale(1.01, 1.02);
+  }
+}
+
+@keyframes arc-comp-error-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  18% {
+    transform: translate3d(-18px, 0, 0) rotate(-3deg);
+  }
+  36% {
+    transform: translate3d(18px, 0, 0) rotate(3deg);
+  }
+  54% {
+    transform: translate3d(-12px, 0, 0) rotate(-2deg);
+  }
+  72% {
+    transform: translate3d(12px, 0, 0) rotate(2deg);
+  }
+}
+
+/* State: Idle */
+.arc-companion[data-animate="true"][data-companion-state="idle"] .arc-companion-body {
+  animation: arc-comp-breathe 3.8s ease-in-out infinite;
+}
+.arc-companion[data-animate="true"][data-companion-state="idle"] .arc-companion-face {
+  animation: arc-comp-face-float 3.8s ease-in-out infinite;
+}
+.arc-companion[data-animate="true"][data-companion-state="idle"] .arc-companion-brow-right {
+  animation: arc-comp-idle-brow-r 5.8s ease-in-out infinite;
+}
+
+/* State: Thinking */
+.arc-companion[data-animate="true"][data-companion-state="thinking"] .arc-companion-body,
+.arc-companion[data-animate="true"][data-companion-state="thinking"] .arc-companion-face {
+  animation: arc-comp-think-body 2.1s ease-in-out infinite;
+}
+.arc-companion[data-animate="true"][data-companion-state="thinking"] .arc-companion-left-eye,
+.arc-companion[data-animate="true"][data-companion-state="thinking"] .arc-companion-right-eye {
+  animation: arc-comp-think-eyes 2.4s ease-in-out infinite;
+}
+.arc-companion[data-animate="true"][data-companion-state="thinking"] .arc-companion-brow-left {
+  animation: arc-comp-think-brow-l 1.8s ease-in-out infinite;
+}
+.arc-companion[data-animate="true"][data-companion-state="thinking"] .arc-companion-brow-right {
+  animation: arc-comp-think-brow-r 1.8s ease-in-out infinite;
+}
+.arc-companion[data-companion-state="thinking"] .arc-companion-smirk {
+  transform: translate3d(-6px, 2px, 0) scaleX(0.84) rotate(-5deg);
+}
+.arc-companion[data-companion-state="thinking"] .arc-companion-goatee {
+  transform: translate3d(-4px, 4px, 0);
+}
+
+/* State: Speaking */
+.arc-companion[data-animate="true"][data-companion-state="speaking"] .arc-companion-body,
+.arc-companion[data-animate="true"][data-companion-state="speaking"] .arc-companion-face {
+  animation: arc-comp-speak-body 0.56s ease-in-out infinite;
+}
+.arc-companion[data-animate="true"][data-companion-state="speaking"] .arc-companion-smirk {
+  animation: arc-comp-speak-smirk 0.42s ease-in-out infinite;
+}
+.arc-companion[data-animate="true"][data-companion-state="speaking"] .arc-companion-goatee {
+  animation: arc-comp-speak-goatee 0.42s ease-in-out infinite;
+}
+.arc-companion[data-animate="true"][data-companion-state="speaking"] .arc-companion-brows {
+  animation: arc-comp-speak-brows 0.72s ease-in-out infinite;
+}
+
+/* State: Success */
+.arc-companion[data-animate="true"][data-companion-state="success"] .arc-companion-body,
+.arc-companion[data-animate="true"][data-companion-state="success"] .arc-companion-face {
+  animation: arc-comp-success-body 0.88s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.arc-companion[data-companion-state="success"] .arc-companion-brow-left {
+  transform: translate3d(0, -16px, 0) rotate(-6deg);
+}
+.arc-companion[data-companion-state="success"] .arc-companion-brow-right {
+  transform: translate3d(0, -18px, 0) rotate(6deg);
+}
+.arc-companion[data-companion-state="success"] .arc-companion-left-eye,
+.arc-companion[data-companion-state="success"] .arc-companion-right-eye {
+  transform: scale(1.06, 0.84) translate3d(0, -6px, 0);
+}
+.arc-companion[data-companion-state="success"] .arc-companion-smirk {
+  transform: translate3d(0, -8px, 0) scale(1.18, 1.12);
+}
+.arc-companion[data-companion-state="success"] .arc-companion-goatee {
+  transform: translate3d(0, -6px, 0);
+}
+
+/* State: Error */
+.arc-companion[data-animate="true"][data-companion-state="error"] .arc-companion-body,
+.arc-companion[data-animate="true"][data-companion-state="error"] .arc-companion-face {
+  animation: arc-comp-error-shake 0.58s ease-in-out;
+}
+.arc-companion[data-companion-state="error"] .arc-companion-brow-left {
+  transform: translate3d(6px, 18px, 0) rotate(14deg);
+}
+.arc-companion[data-companion-state="error"] .arc-companion-brow-right {
+  transform: translate3d(-6px, 24px, 0) rotate(-14deg);
+}
+.arc-companion[data-companion-state="error"] .arc-companion-smirk {
+  transform: translate3d(0, 12px, 0) scale(0.92, -0.78);
+}
+.arc-companion[data-companion-state="error"] .arc-companion-goatee {
+  transform: translate3d(0, 8px, 0) scale(0.94);
+}
+.arc-companion[data-companion-state="error"] .arc-companion-left-eye,
+.arc-companion[data-companion-state="error"] .arc-companion-right-eye {
+  transform: scale(0.96, 0.92) translate3d(0, 4px, 0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .arc-page-enter,
   .arc-stagger-enter,
@@ -431,11 +1152,24 @@ h1,
   .arc-orb-pulse,
   .arc-cable-flow,
   .arc-wink-eye,
-  .arc-charm-sway {
+  .arc-charm-sway,
+  .arc-companion-body,
+  .arc-companion-face,
+  .arc-companion-left-eye,
+  .arc-companion-right-eye,
+  .arc-companion-brow-left,
+  .arc-companion-brow-right,
+  .arc-companion-smirk,
+  .arc-companion-goatee {
     animation: none !important;
+    transition: none !important;
   }
   .arc-card,
   .arc-table tbody tr {
     transition: none !important;
+  }
+  .arc-card-interactive:hover,
+  .arc-card-interactive:active {
+    transform: none !important;
   }
 }

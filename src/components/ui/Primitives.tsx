@@ -112,14 +112,10 @@ export function Button({
   loading?: boolean;
 }) {
   const variants = {
-    primary:
-      'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] hover:bg-[var(--arc-accent-hover)] border border-[var(--arc-accent)] font-semibold',
-    secondary:
-      'bg-[var(--arc-surface-elevated)] text-[var(--arc-text)] hover:border-[var(--arc-border-strong)] border border-[var(--arc-border)]',
-    ghost:
-      'text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)] hover:text-[var(--arc-text)] border border-transparent',
-    danger:
-      'bg-[var(--arc-danger)] text-[#FAF3E1] hover:opacity-90 border border-[var(--arc-danger)]',
+    primary: 'arc-glass-btn-primary font-semibold',
+    secondary: 'arc-glass-btn-secondary',
+    ghost: 'arc-glass-btn-ghost',
+    danger: 'arc-glass-btn-danger',
   };
 
   const sizes = {
@@ -132,7 +128,7 @@ export function Button({
     <button
       disabled={disabled || loading}
       className={cn(
-        'inline-flex items-center justify-center gap-2 font-medium transition-colors duration-100 active:brightness-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--arc-accent)] disabled:opacity-50 disabled:pointer-events-none cursor-pointer',
+        'inline-flex items-center justify-center gap-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--arc-accent)] disabled:opacity-50 disabled:pointer-events-none cursor-pointer',
         variants[variant],
         sizes[size],
         className

@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   Circle,
   ListTodo,
   Pencil,
@@ -51,6 +52,32 @@ export function StudyTodoList({
 }: StudyTodoListProps) {
   const { showToast } = useToast();
   const trackerRef = useRef(new TaskMutationTracker());
+  const contentId = useId();
+
+  // Collapsed by default so the Focus & Pomodoro Timer stays visible without heavy scrolling
+  const [expanded, setExpanded] = useState(false);
+  const [completedExpanded, setCompletedExpanded] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('arc-study-todo-expanded');
+      if (saved === 'true') queueMicrotask(() => setExpanded(true));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleExpanded = () => {
+    setExpanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('arc-study-todo-expanded', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const [filter, setFilter] = useState<StudyTodoFilter>('all');
   const [title, setTitle] = useState('');
@@ -450,170 +477,222 @@ export function StudyTodoList({
   };
 
   return (
-    <Card className="space-y-4" data-testid="study-todo-section">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <ListTodo className="h-4 w-4 text-[var(--arc-accent-text)]" />
-            <h2 className="font-editorial text-xl font-medium tracking-tight">
-              Study To-Do List
-            </h2>
-            <Badge tone={pending.length > 0 ? 'accent' : 'green'}>
-              {pending.length} pending
-            </Badge>
-          </div>
-          <p className="mt-0.5 text-xs text-[var(--arc-text-muted)]">
-            Plan chapters, problem sets, and revision deliverables · Independent from Focus Timer
-          </p>
-        </div>
-
-        <div
-          role="tablist"
-          aria-label="Filter study tasks"
-          className="inline-flex self-start rounded-lg border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-0.5"
+    <Card className="p-4 sm:p-5" data-testid="study-todo-section">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={toggleExpanded}
+          aria-expanded={expanded}
+          aria-controls={contentId}
+          className="group flex flex-1 min-w-0 items-center justify-between gap-3 text-left cursor-pointer"
         >
-          {(
-            [
-              { id: 'all', label: `All (${pending.length + completed.length})` },
-              { id: 'pending', label: `Pending (${pending.length})` },
-              { id: 'completed', label: `Completed (${completed.length})` },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              role="tab"
-              aria-selected={filter === f.id}
-              onClick={() => setFilter(f.id)}
-              className={`min-h-[36px] rounded-md px-3 text-xs font-medium transition-colors cursor-pointer ${
-                filter === f.id
-                  ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
-                  : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <ListTodo className="h-4 w-4 shrink-0 text-[var(--arc-accent-text)]" />
+              <h2 className="font-editorial text-lg sm:text-xl font-medium tracking-tight">
+                Study To-Do List
+              </h2>
+              <Badge tone={pending.length > 0 ? 'accent' : 'green'}>
+                {pending.length} pending
+              </Badge>
+              {completed.length > 0 && (
+                <Badge tone="neutral">{completed.length} done</Badge>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--arc-text-muted)] truncate">
+              {expanded
+                ? 'Plan chapters, problem sets, and revision deliverables · Independent from Focus Timer'
+                : 'Collapsed for quick access to the Focus Timer · Click to expand'}
+            </p>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--arc-text-secondary)] transition-colors group-hover:border-[var(--arc-accent)]/50 group-hover:text-[var(--arc-text)]">
+            <span>{expanded ? 'Collapse' : 'Expand'}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                expanded ? 'rotate-180' : 'rotate-0'
               }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+            />
+          </span>
+        </button>
       </div>
 
-      {/* Quick Add Study To-Do Form */}
-      <form
-        onSubmit={(e) => void handleCreate(e)}
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5"
+      {/* Smooth animated collapsible body */}
+      <div
+        id={contentId}
+        aria-hidden={!expanded}
+        inert={!expanded}
+        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+          expanded ? 'grid-rows-[1fr] opacity-100 mt-4' : 'grid-rows-[0fr] opacity-0 mt-0 pointer-events-none'
+        }`}
       >
-        <div className="lg:col-span-5">
-          <Input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Add study task (e.g., Rotational Dynamics PYQs)..."
-            aria-label="New study task title"
-          />
-        </div>
-        <div className="lg:col-span-2">
-          <Select
-            value={subjectId}
-            onChange={(e) => {
-              setSubjectId(e.target.value);
-              setChapterId('');
-            }}
-            aria-label="Study task subject"
-          >
-            <option value="">General Study</option>
-            {subjects.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="lg:col-span-2">
-          <Select
-            value={chapterId}
-            onChange={(e) => setChapterId(e.target.value)}
-            aria-label="Study task chapter"
-          >
-            <option value="">Any chapter</option>
-            {chaptersForNewSubject.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="lg:col-span-2">
-          <Input
-            type="date"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-            aria-label="Study task due date"
-          />
-        </div>
-        <div className="lg:col-span-1">
-          <Button
-            type="submit"
-            loading={creating}
-            disabled={!title.trim()}
-            aria-label="Add study task"
-            className="w-full"
-          >
-            <Plus className="h-4 w-4" />
-            <span className="lg:hidden">Add Task</span>
-          </Button>
-        </div>
-      </form>
+        <div className="overflow-hidden space-y-4 min-h-0">
+          <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--arc-border)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
+              Filter tasks
+            </span>
+            <div
+              role="tablist"
+              aria-label="Filter study tasks"
+              className="inline-flex rounded-lg border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-0.5"
+            >
+              {(
+                [
+                  { id: 'all', label: `All (${pending.length + completed.length})` },
+                  { id: 'pending', label: `Pending (${pending.length})` },
+                  { id: 'completed', label: `Completed (${completed.length})` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === f.id}
+                  onClick={() => setFilter(f.id)}
+                  className={`min-h-[34px] rounded-md px-3 text-xs font-medium transition-colors cursor-pointer ${
+                    filter === f.id
+                      ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                      : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      {actionError && (
-        <div
-          role="alert"
-          className="rounded border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs text-[var(--arc-danger)]"
-        >
-          {actionError}
-        </div>
-      )}
+          {/* Quick Add Study To-Do Form */}
+          <form
+            onSubmit={(e) => void handleCreate(e)}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5"
+          >
+            <div className="lg:col-span-5">
+              <Input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Add study task (e.g., Rotational Dynamics PYQs)..."
+                aria-label="New study task title"
+              />
+            </div>
+            <div className="lg:col-span-2">
+              <Select
+                value={subjectId}
+                onChange={(e) => {
+                  setSubjectId(e.target.value);
+                  setChapterId('');
+                }}
+                aria-label="Study task subject"
+              >
+                <option value="">General Study</option>
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="lg:col-span-2">
+              <Select
+                value={chapterId}
+                onChange={(e) => setChapterId(e.target.value)}
+                aria-label="Study task chapter"
+              >
+                <option value="">Any chapter</option>
+                {chaptersForNewSubject.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="lg:col-span-2">
+              <Input
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                aria-label="Study task due date"
+              />
+            </div>
+            <div className="lg:col-span-1">
+              <Button
+                type="submit"
+                loading={creating}
+                disabled={!title.trim()}
+                aria-label="Add study task"
+                className="w-full"
+              >
+                <Plus className="h-4 w-4" />
+                <span className="lg:hidden">Add Task</span>
+              </Button>
+            </div>
+          </form>
 
-      {/* Pending & Completed Task Sections */}
-      {pending.length === 0 && completed.length === 0 ? (
-        <EmptyState
-          icon={<ListTodo className="h-5 w-5" />}
-          title="No study tasks yet"
-          description="Add your next chapter assignment, practice set, or revision deliverable above."
-        />
-      ) : (
-        <div className="space-y-4">
-          {filter !== 'completed' && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold text-[var(--arc-text-secondary)]">
-                <span>Pending Study Tasks</span>
-                <span className="arc-mono text-[11px]">{pending.length}</span>
-              </div>
-              {pending.length === 0 ? (
+          {actionError && (
+            <div
+              role="alert"
+              className="rounded border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs text-[var(--arc-danger)]"
+            >
+              {actionError}
+            </div>
+          )}
+
+          {/* Pending & Completed Task Sections */}
+          {pending.length === 0 && completed.length === 0 ? (
+            <EmptyState
+              icon={<ListTodo className="h-5 w-5" />}
+              title="No study tasks yet"
+              description="Add your next chapter assignment, practice set, or revision deliverable above."
+            />
+          ) : (
+            <div className="space-y-4 max-h-[420px] overflow-y-auto pr-1">
+              {filter !== 'completed' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[var(--arc-text-secondary)]">
+                    <span>Pending Study Tasks</span>
+                    <span className="arc-mono text-[11px]">{pending.length}</span>
+                  </div>
+                  {pending.length === 0 ? (
+                    <p className="rounded border border-dashed border-[var(--arc-border)] px-3 py-3 text-center text-xs text-[var(--arc-text-muted)]">
+                      All caught up — no pending study tasks right now.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">{pending.map(renderTaskRow)}</ul>
+                  )}
+                </div>
+              )}
+
+              {filter !== 'pending' && completed.length > 0 && (
+                <div className="space-y-2 border-t border-[var(--arc-border)] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setCompletedExpanded((v) => !v)}
+                    aria-expanded={filter === 'completed' || completedExpanded}
+                    className="flex w-full items-center justify-between text-xs font-semibold text-[var(--arc-text-muted)] hover:text-[var(--arc-text)] cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                          filter === 'completed' || completedExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                      Completed Study Tasks
+                    </span>
+                    <span className="arc-mono text-[11px]">{completed.length}</span>
+                  </button>
+                  {(filter === 'completed' || completedExpanded) && (
+                    <ul className="space-y-2">{completed.map(renderTaskRow)}</ul>
+                  )}
+                </div>
+              )}
+
+              {filter === 'completed' && completed.length === 0 && (
                 <p className="rounded border border-dashed border-[var(--arc-border)] px-3 py-3 text-center text-xs text-[var(--arc-text-muted)]">
-                  All caught up — no pending study tasks right now.
+                  No completed study tasks yet.
                 </p>
-              ) : (
-                <ul className="space-y-2">{pending.map(renderTaskRow)}</ul>
               )}
             </div>
           )}
-
-          {filter !== 'pending' && completed.length > 0 && (
-            <div className="space-y-2 border-t border-[var(--arc-border)] pt-3">
-              <div className="flex items-center justify-between text-xs font-semibold text-[var(--arc-text-muted)]">
-                <span>Completed Study Tasks</span>
-                <span className="arc-mono text-[11px]">{completed.length}</span>
-              </div>
-              <ul className="space-y-2">{completed.map(renderTaskRow)}</ul>
-            </div>
-          )}
-
-          {filter === 'completed' && completed.length === 0 && (
-            <p className="rounded border border-dashed border-[var(--arc-border)] px-3 py-3 text-center text-xs text-[var(--arc-text-muted)]">
-              No completed study tasks yet.
-            </p>
-          )}
         </div>
-      )}
+      </div>
     </Card>
   );
 }

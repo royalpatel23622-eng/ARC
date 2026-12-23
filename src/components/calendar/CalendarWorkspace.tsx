@@ -23,13 +23,16 @@ import {
   Search,
   Send,
   ShieldCheck,
-  Sparkles,
   Trash2,
   Users,
   WifiOff,
   X,
 } from 'lucide-react';
 import { FormattedChatMessage } from '@/components/ai/FormattedChatMessage';
+import {
+  FloatingScheduleCalendar,
+  type FloatingCalendarItem,
+} from '@/components/calendar/FloatingScheduleCalendar';
 import {
   GoogleCalendarModals,
   buildEditDraftFromEvent,
@@ -48,6 +51,7 @@ import {
   LoadingCards,
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
+import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
 import {
   addDaysToDateOnly,
   formatLocalDate,
@@ -77,8 +81,6 @@ interface BrowserSpeechRecognition {
   abort?: () => void;
 }
 
-const HOURS = Array.from({ length: 14 }, (_, i) => i + 7); // 7:00 .. 20:00
-
 const CALENDAR_ASSISTANT_PROMPTS = [
   'What do I have scheduled today?',
   'Am I free tomorrow afternoon?',
@@ -86,32 +88,6 @@ const CALENDAR_ASSISTANT_PROMPTS = [
   'What is my next meeting?',
   'Check my scheduling conflicts.',
 ];
-
-function buildMonthCells(anchorDate: string): Array<{ date: string; inMonth: boolean }> {
-  const dt = parseDateOnly(anchorDate);
-  const year = dt.getFullYear();
-  const month = dt.getMonth();
-  const first = new Date(year, month, 1, 0, 0, 0, 0);
-  const offset = (first.getDay() + 6) % 7; // Monday = 0
-  const startGrid = new Date(year, month, 1 - offset, 0, 0, 0, 0);
-  const cells: Array<{ date: string; inMonth: boolean }> = [];
-  for (let i = 0; i < 42; i += 1) {
-    const cell = new Date(
-      startGrid.getFullYear(),
-      startGrid.getMonth(),
-      startGrid.getDate() + i,
-      0,
-      0,
-      0,
-      0
-    );
-    cells.push({
-      date: formatLocalDate(cell),
-      inMonth: cell.getMonth() === month,
-    });
-  }
-  return cells;
-}
 
 function formatMonthHeading(dateStr: string): string {
   return parseDateOnly(dateStr).toLocaleDateString('en-US', {
@@ -127,12 +103,6 @@ function formatDayHeading(dateStr: string): string {
     day: 'numeric',
     year: 'numeric',
   });
-}
-
-function formatHourLabel(hour: number): string {
-  const ampm = hour >= 12 ? 'PM' : 'AM';
-  const h = hour % 12 === 0 ? 12 : hour % 12;
-  return `${h}:00 ${ampm}`;
 }
 
 export function CalendarWorkspace() {
@@ -153,6 +123,25 @@ export function CalendarWorkspace() {
   // Contextual Calendar Assistant state
   const [assistantInput, setAssistantInput] = useState('');
   const [assistantSending, setAssistantSending] = useState(false);
+  const [assistantCompanionState, setAssistantCompanionState] = useState<ArcCompanionState>('idle');
+  const assistantStateTimerRef = useRef<number | null>(null);
+  const flashAssistantState = useCallback((next: ArcCompanionState) => {
+    setAssistantCompanionState(next);
+    if (assistantStateTimerRef.current !== null) {
+      window.clearTimeout(assistantStateTimerRef.current);
+    }
+    assistantStateTimerRef.current = window.setTimeout(() => {
+      setAssistantCompanionState('idle');
+      assistantStateTimerRef.current = null;
+    }, 2400);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (assistantStateTimerRef.current !== null) {
+        window.clearTimeout(assistantStateTimerRef.current);
+      }
+    };
+  }, []);
   const [assistantConvId, setAssistantConvId] = useState<string | null>(null);
   const [assistantMessages, setAssistantMessages] = useState<AiMessage[]>([]);
   const [clarifyByMsg, setClarifyByMsg] = useState<
@@ -349,19 +338,117 @@ export function CalendarWorkspace() {
     );
   }, [includeArcItems, revisions, searchQuery, selectedCalendarId, tasks]);
 
+  const floatingCalendarItems = useMemo<FloatingCalendarItem[]>(() => {
+    const out: FloatingCalendarItem[] = [];
+    for (const ev of filteredGoogleEvents) {
+      out.push({
+        id: `gcal-${ev.occurrenceId}`,
+        kind: 'google',
+        title: ev.summary,
+        date: ev.startDate,
+        hour: ev.isAllDay ? 8 : ev.startHour,
+        timeLabel: ev.timeLabel,
+        subtitle: ev.location || ev.calendarName || 'Google Calendar',
+        tone: 'indigo',
+        isAllDay: ev.isAllDay,
+        isRecurring: ev.isRecurring,
+        calendarName: ev.calendarName,
+        location: ev.location,
+        eventRecordId: ev.eventRecordId,
+      });
+    }
+    if (includeArcItems && (selectedCalendarId === 'all' || selectedCalendarId === 'arc-local')) {
+      const q = searchQuery.trim().toLowerCase();
+      for (const t of tasks) {
+        if (!t.due_date || t.status === 'done') continue;
+        if (q && !`${t.title} task ${t.priority}`.toLowerCase().includes(q)) continue;
+        const startHour = t.start_time ? Number(t.start_time.split(':')[0]) : 12;
+        const h = Number.isFinite(startHour) ? startHour : 12;
+        const formattedHour = `${h > 12 ? h - 12 : h === 0 ? 12 : h}:00 ${h >= 12 ? 'PM' : 'AM'}`;
+        const timeLabel =
+          t.start_time && t.end_time
+            ? `${t.start_time} – ${t.end_time} · ${t.priority}`
+            : `${formattedHour} · ${t.priority}`;
+        out.push({
+          id: `task-${t.id}`,
+          kind: 'task',
+          title: t.title,
+          date: t.due_date,
+          hour: h,
+          timeLabel,
+          subtitle: t.priority.toUpperCase(),
+          priority: t.priority,
+          completed: false,
+          tone: t.priority === 'urgent' ? 'rose' : 'sky',
+        });
+      }
+      for (const r of revisions) {
+        if (r.status === 'completed') continue;
+        if (q && !`${r.title} revision study`.toLowerCase().includes(q)) continue;
+        out.push({
+          id: `rev-${r.id}`,
+          kind: 'revision',
+          title: r.title,
+          date: r.due_date,
+          hour: 18,
+          timeLabel: '6:00 PM · revision',
+          subtitle: 'Study revision',
+          tone: 'yellow',
+        });
+      }
+    }
+    return out;
+  }, [filteredGoogleEvents, includeArcItems, revisions, searchQuery, selectedCalendarId, tasks]);
+
+  const handleFloatingSelect = useCallback(
+    (item: FloatingCalendarItem) => {
+      if (item.kind === 'google' && item.eventRecordId) {
+        const found = filteredGoogleEvents.find(
+          (ev) => ev.eventRecordId === item.eventRecordId && ev.startDate === item.date
+        ) || filteredGoogleEvents.find((ev) => ev.eventRecordId === item.eventRecordId);
+        if (found) gcal.setSelectedGoogleEvent(found);
+      }
+    },
+    [filteredGoogleEvents, gcal]
+  );
+
+  const handleFloatingReschedule = useCallback(
+    async (item: FloatingCalendarItem, newDate: string) => {
+      if (item.kind === 'google') {
+        gcal.requestGoogleReschedule(item, newDate);
+        return;
+      }
+      if (item.kind === 'task') {
+        const rawId = item.id.replace(/^task-/, '');
+        const res = await fetch(`/api/tasks/${rawId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ due_date: newDate }),
+        });
+        if (res.ok) {
+          showToast({ title: 'Task rescheduled', description: `${item.title} → ${newDate}`, tone: 'green' });
+          window.dispatchEvent(new CustomEvent('arc:data-updated'));
+          await loadArcItems();
+        }
+      } else if (item.kind === 'revision') {
+        const rawId = item.id.replace(/^rev-/, '');
+        const res = await fetch('/api/study', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'update_revision', id: rawId, due_date: newDate }),
+        });
+        if (res.ok) {
+          showToast({ title: 'Revision moved', description: `${item.title} → ${newDate}`, tone: 'green' });
+          window.dispatchEvent(new CustomEvent('arc:data-updated'));
+          await loadArcItems();
+        }
+      }
+    },
+    [gcal, loadArcItems, showToast]
+  );
+
   const weekBounds = useMemo(
     () => (cursorDate ? getWeekBounds(cursorDate) : { start: '', end: '' }),
-    [cursorDate]
-  );
-  const weekDates = useMemo(
-    () =>
-      weekBounds.start
-        ? Array.from({ length: 7 }, (_, i) => addDaysToDateOnly(weekBounds.start, i))
-        : [],
-    [weekBounds.start]
-  );
-  const monthCells = useMemo(
-    () => (cursorDate ? buildMonthCells(cursorDate) : []),
     [cursorDate]
   );
 
@@ -438,6 +525,7 @@ export function CalendarWorkspace() {
       if (isVoiceShutdownCommand(msgText)) {
         stopAssistantMic();
         setVoiceNotice(VOICE_SESSION_ENDED_MESSAGE);
+        flashAssistantState('success');
         if (!rawText) setAssistantInput('');
         return;
       }
@@ -462,6 +550,7 @@ export function CalendarWorkspace() {
           clarificationOptions?: Array<{ label: string; resolvedCommand: string }>;
         };
         if (!res.ok || !json.assistantMessage) {
+          flashAssistantState('error');
           showToast({
             title: 'ARC Calendar assistant error',
             description: json.error || 'Could not process calendar command.',
@@ -486,7 +575,7 @@ export function CalendarWorkspace() {
         setAssistantSending(false);
       }
     },
-    [assistantConvId, assistantInput, assistantSending, showToast, stopAssistantMic]
+    [assistantConvId, assistantInput, assistantSending, flashAssistantState, showToast, stopAssistantMic]
   );
 
   const handleAssistantActionDecision = async (
@@ -856,283 +945,34 @@ export function CalendarWorkspace() {
           filteredGoogleEvents.length === 0 &&
           filteredArcDeadlines.length === 0 ? (
             <LoadingCards count={3} />
-          ) : view === 'month' ? (
-            <Card className="p-2.5 sm:p-4 overflow-hidden">
-              <div className="grid grid-cols-7 gap-1 pb-2 text-center text-[11px] font-mono uppercase text-[var(--arc-text-muted)]">
-                {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
-                  <div key={d}>{d}</div>
-                ))}
-              </div>
-              <div className="grid grid-cols-7 gap-1">
-                {monthCells.map((cell) => {
-                  const dayEvents = eventsByDate.get(cell.date) || [];
-                  const dayArc = arcByDate.get(cell.date) || [];
-                  const isToday = cell.date === todayStr;
-                  const isSelected = cell.date === cursorDate;
-                  return (
-                    <div
-                      key={cell.date}
-                      onClick={() => setCursorDate(cell.date)}
-                      className={`min-h-[76px] sm:min-h-[96px] rounded-lg border p-1 sm:p-1.5 transition-colors cursor-pointer min-w-0 ${
-                        isSelected
-                          ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)]/50'
-                          : isToday
-                            ? 'border-[var(--arc-accent)]/45 bg-[var(--arc-surface-elevated)]'
-                            : 'border-[var(--arc-border)] bg-[var(--arc-bg)]/50 hover:border-[var(--arc-border-strong)]'
-                      } ${!cell.inMonth ? 'opacity-45' : ''}`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span
-                          className={`text-[11px] font-mono ${
-                            isToday
-                              ? 'inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--arc-accent)] font-bold text-[var(--arc-accent-ink)]'
-                              : 'text-[var(--arc-text-secondary)]'
-                          }`}
-                        >
-                          {Number(cell.date.slice(8))}
-                        </span>
-                        {dayEvents.length + dayArc.length > 0 && (
-                          <span className="hidden sm:inline text-[9px] font-mono text-[var(--arc-text-muted)]">
-                            {dayEvents.length + dayArc.length}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="space-y-1">
-                        {dayEvents.slice(0, 2).map((ev) => {
-                          const hex = gcal.calendarColorsById[ev.googleCalendarId] || '#3B82F6';
-                          return (
-                            <button
-                              key={`${cell.date}-${ev.occurrenceId}`}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                gcal.setSelectedGoogleEvent(ev);
-                              }}
-                              className="w-full flex items-center gap-1 rounded px-1 py-0.5 text-left text-[10px] font-medium bg-[var(--arc-surface)] border border-[var(--arc-border)] hover:border-[var(--arc-accent)] truncate cursor-pointer"
-                            >
-                              <span
-                                className="h-2 w-2 rounded-full shrink-0"
-                                style={{ backgroundColor: hex }}
-                              />
-                              <span className="truncate text-[var(--arc-text)]">
-                                {ev.summary}
-                              </span>
-                            </button>
-                          );
-                        })}
-                        {dayArc.slice(0, Math.max(0, 3 - dayEvents.length)).map((item) => (
-                          <div
-                            key={`${cell.date}-${item.id}`}
-                            className="truncate rounded px-1 py-0.5 text-[10px] bg-[#3F9E6E]/15 text-[var(--arc-text)] border border-[#3F9E6E]/30"
-                          >
-                            {item.title}
-                          </div>
-                        ))}
-                        {dayEvents.length + dayArc.length > 3 && (
-                          <div className="text-[9px] font-mono text-[var(--arc-accent-text)] pl-0.5">
-                            +{dayEvents.length + dayArc.length - 3} more
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
-          ) : view === 'week' ? (
-            <Card className="p-0 overflow-hidden">
-              <div className="overflow-x-auto">
-                <div className="min-w-[680px]">
-                  <div className="grid grid-cols-8 border-b border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]">
-                    <div className="p-2 text-[10px] font-mono text-[var(--arc-text-muted)]">
-                      Time
-                    </div>
-                    {weekDates.map((d) => {
-                      const dt = parseDateOnly(d);
-                      const isToday = d === todayStr;
-                      return (
-                        <button
-                          key={d}
-                          type="button"
-                          onClick={() => setCursorDate(d)}
-                          className={`p-2 text-center border-l border-[var(--arc-border)] cursor-pointer ${
-                            isToday ? 'bg-[var(--arc-accent-soft)]/50' : ''
-                          }`}
-                        >
-                          <div className="text-[10px] font-mono uppercase text-[var(--arc-text-muted)]">
-                            {dt.toLocaleDateString('en-US', { weekday: 'short' })}
-                          </div>
-                          <div
-                            className={`text-sm font-semibold ${
-                              isToday ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text)]'
-                            }`}
-                          >
-                            {dt.getDate()}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* All-Day / ARC Deadlines Row */}
-                  <div className="grid grid-cols-8 border-b border-[var(--arc-border)] bg-[var(--arc-bg)]/40">
-                    <div className="p-2 text-[10px] font-mono text-[var(--arc-text-muted)]">
-                      All-day
-                    </div>
-                    {weekDates.map((d) => {
-                      const allDay = (eventsByDate.get(d) || []).filter((e) => e.isAllDay);
-                      const arc = arcByDate.get(d) || [];
-                      return (
-                        <div
-                          key={`allday-${d}`}
-                          className="p-1 border-l border-[var(--arc-border)] space-y-1 min-h-[36px]"
-                        >
-                          {allDay.map((ev) => (
-                            <button
-                              key={ev.occurrenceId}
-                              type="button"
-                              onClick={() => gcal.setSelectedGoogleEvent(ev)}
-                              className="w-full text-left truncate rounded px-1.5 py-0.5 text-[10px] font-medium border border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-accent)] cursor-pointer"
-                            >
-                              {ev.summary}
-                            </button>
-                          ))}
-                          {arc.map((item) => (
-                            <div
-                              key={item.id}
-                              className="truncate rounded px-1.5 py-0.5 text-[10px] bg-[#3F9E6E]/15 border border-[#3F9E6E]/35"
-                            >
-                              {item.title}
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Hourly Rows */}
-                  {HOURS.map((hr) => (
-                    <div
-                      key={hr}
-                      className="grid grid-cols-8 border-b border-[var(--arc-border)] last:border-b-0"
-                    >
-                      <div className="p-2 text-[10px] font-mono text-[var(--arc-text-muted)]">
-                        {formatHourLabel(hr)}
-                      </div>
-                      {weekDates.map((d) => {
-                        const slotEvs = (eventsByDate.get(d) || []).filter(
-                          (e) => !e.isAllDay && e.startHour === hr
-                        );
-                        return (
-                          <div
-                            key={`${d}-${hr}`}
-                            className="p-1 border-l border-[var(--arc-border)] min-h-[46px] space-y-1"
-                          >
-                            {slotEvs.map((ev) => {
-                              const hex =
-                                gcal.calendarColorsById[ev.googleCalendarId] || '#3B82F6';
-                              return (
-                                <button
-                                  key={ev.occurrenceId}
-                                  type="button"
-                                  onClick={() => gcal.setSelectedGoogleEvent(ev)}
-                                  className="w-full text-left rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface)] p-1.5 hover:border-[var(--arc-accent)] cursor-pointer"
-                                  style={{ borderLeftWidth: '3px', borderLeftColor: hex }}
-                                >
-                                  <div className="text-[11px] font-semibold truncate text-[var(--arc-text)]">
-                                    {ev.summary}
-                                  </div>
-                                  <div className="text-[10px] text-[var(--arc-text-muted)] truncate">
-                                    {ev.timeLabel}
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </Card>
-          ) : view === 'day' ? (
-            <Card className="p-0 overflow-hidden">
-              <div className="border-b border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-4 py-3 flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold">{formatDayHeading(cursorDate)}</span>
-                <span className="arc-mono text-[11px] text-[var(--arc-text-muted)]">
-                  {(eventsByDate.get(cursorDate) || []).length} event(s) ·{' '}
-                  {(arcByDate.get(cursorDate) || []).length} ARC item(s)
-                </span>
-              </div>
-              <div className="divide-y divide-[var(--arc-border)]">
-                {((eventsByDate.get(cursorDate) || []).some((e) => e.isAllDay) ||
-                  (arcByDate.get(cursorDate) || []).length > 0) && (
-                  <div className="p-3 bg-[var(--arc-bg)]/40 space-y-1.5">
-                    <div className="arc-mono text-[10px] uppercase text-[var(--arc-text-muted)]">
-                      All-Day &amp; ARC Deadlines
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {(eventsByDate.get(cursorDate) || [])
-                        .filter((e) => e.isAllDay)
-                        .map((ev) => (
-                          <button
-                            key={ev.occurrenceId}
-                            type="button"
-                            onClick={() => gcal.setSelectedGoogleEvent(ev)}
-                            className="rounded-lg border border-[var(--arc-border)] bg-[var(--arc-surface)] px-3 py-1.5 text-xs font-medium hover:border-[var(--arc-accent)] cursor-pointer"
-                          >
-                            {ev.summary}
-                          </button>
-                        ))}
-                      {(arcByDate.get(cursorDate) || []).map((item) => (
-                        <Badge key={item.id} tone="green">
-                          {item.kind}: {item.title}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {HOURS.map((hr) => {
-                  const slotEvs = (eventsByDate.get(cursorDate) || []).filter(
-                    (e) => !e.isAllDay && e.startHour === hr
-                  );
-                  return (
-                    <div key={hr} className="grid grid-cols-12 min-h-[54px]">
-                      <div className="col-span-3 sm:col-span-2 p-2.5 text-[11px] font-mono text-[var(--arc-text-muted)] border-r border-[var(--arc-border)]">
-                        {formatHourLabel(hr)}
-                      </div>
-                      <div className="col-span-9 sm:col-span-10 p-2 space-y-1.5">
-                        {slotEvs.map((ev) => {
-                          const hex = gcal.calendarColorsById[ev.googleCalendarId] || '#3B82F6';
-                          return (
-                            <button
-                              key={ev.occurrenceId}
-                              type="button"
-                              onClick={() => gcal.setSelectedGoogleEvent(ev)}
-                              className="w-full text-left rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2 hover:border-[var(--arc-accent)] cursor-pointer flex items-center justify-between gap-2"
-                              style={{ borderLeftWidth: '4px', borderLeftColor: hex }}
-                            >
-                              <div className="min-w-0">
-                                <div className="text-sm font-semibold truncate">{ev.summary}</div>
-                                <div className="text-xs text-[var(--arc-text-secondary)] truncate">
-                                  {ev.timeLabel}
-                                  {ev.endTimeLabel ? ` – ${ev.endTimeLabel}` : ''}
-                                  {ev.location ? ` · ${ev.location}` : ''}
-                                </div>
-                              </div>
-                              <Badge tone="neutral">{ev.calendarName || 'Google Calendar'}</Badge>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
+          ) : view !== 'agenda' ? (
+            <FloatingScheduleCalendar
+              key={view}
+              items={floatingCalendarItems}
+              defaultView={view}
+              cursorDate={cursorDate}
+              onCursorDateChange={setCursorDate}
+              hideToolbarNav
+              hideSyncBanner
+              title="Unified Schedule"
+              loading={gcal.calLoading || arcLoading}
+              onSelectItem={handleFloatingSelect}
+              onReschedule={handleFloatingReschedule}
+              onQuickAdd={
+                gcal.writeGranted ? (d) => gcal.openCreateGoogleModal(d) : undefined
+              }
+              syncState={{
+                connected: gcal.connected,
+                readGranted: gcal.readGranted,
+                syncGranted: gcal.syncGranted,
+                writeGranted: gcal.writeGranted,
+                syncing: gcal.syncing,
+                lastSyncedAt: gcal.lastSyncedAt,
+                error: gcal.calError,
+                onSync: () => void gcal.syncGoogleCalendar(),
+                onNewGoogleEvent: gcal.writeGranted ? gcal.openCreateGoogleModal : undefined,
+              }}
+            />
           ) : (
             /* Agenda / List View */
             <Card className="space-y-4">
@@ -1378,7 +1218,10 @@ export function CalendarWorkspace() {
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-[#FF6D1F]" />
+                <ArcCompanion
+                  state={assistantSending ? 'thinking' : assistantCompanionState}
+                  className="h-7 w-7"
+                />
                 <span className="text-sm font-semibold">ARC Calendar Assistant</span>
               </div>
               {assistantMessages.length > 0 && (

@@ -163,7 +163,7 @@ export function ChatSessionSidebar({
         <aside
           data-arc-sidebar
           aria-label="Session history"
-          className="hidden lg:flex w-72 shrink-0 min-h-0 flex-col rounded-[24px] border border-[var(--arc-border)] bg-[var(--arc-surface)]/90 backdrop-blur-md shadow-[var(--arc-shadow)] overflow-hidden"
+          className="hidden lg:flex w-72 shrink-0 min-h-0 flex-col rounded-[28px] arc-liquid-glass overflow-hidden"
         >
           <SidebarContent
             conversations={conversations}

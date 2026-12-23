@@ -1,8 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import gsap from 'gsap';
+import { Flip } from 'gsap/Flip';
+import { useGSAP } from '@gsap/react';
 import {
   Bell,
   BookOpen,
@@ -18,13 +21,13 @@ import {
   Download,
   FileText,
   Film,
+  Grid2x2,
   History,
   Home,
   Library,
   LogOut,
   MessageSquare,
   Moon,
-  MoreHorizontal,
   Plus,
   Quote as QuoteIcon,
   Search,
@@ -45,6 +48,8 @@ import { useTheme } from '@/components/theme/ThemeProvider';
 import { Badge, Input, cn } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
 
+gsap.registerPlugin(useGSAP, Flip);
+
 interface NavItem {
   href: string;
   label: string;
@@ -53,103 +58,57 @@ interface NavItem {
   matchPrefixes?: string[];
 }
 
-const MOBILE_PRIMARY_NAV: NavItem[] = [
-  { href: '/', label: 'Home', icon: Home },
+/**
+ * Only the 5 highest-frequency destinations stay in the primary floating glass menu.
+ */
+const PRIMARY_NAV: NavItem[] = [
+  { href: '/', label: 'Today', icon: Home },
   { href: '/study', label: 'Study', icon: BookOpen },
-  {
-    href: '/business',
-    label: 'Business',
-    shortLabel: 'Biz',
-    icon: Briefcase,
-    matchPrefixes: ['/business', '/plan', '/network', '/content'],
-  },
-  {
-    href: '/progress',
-    label: 'Progress',
-    shortLabel: 'Stats',
-    icon: TrendingUp,
-    matchPrefixes: ['/progress', '/personal', '/quotes'],
-  },
-  { href: '/arc', label: 'ARC Intelligence', shortLabel: 'ARC', icon: Command },
+  { href: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { href: '/plan', label: 'Tasks', icon: CheckSquare },
+  { href: '/arc', label: 'ARC AI', shortLabel: 'ARC', icon: Command },
 ];
 
-const TABLET_RAIL_EXTRA: NavItem[] = [
-  { href: '/briefings', label: 'Briefings', shortLabel: 'Briefs', icon: FileText },
-  { href: '/calendar', label: 'Calendar', shortLabel: 'Cal', icon: CalendarDays },
-  { href: '/finance', label: 'Finance', shortLabel: 'Capital', icon: Wallet },
-  { href: '/vault', label: 'Vault', shortLabel: 'Vault', icon: Library },
-];
-
-const MORE_MODULES: NavItem[] = [
-  { href: '/agent', label: 'Live Agent OS', icon: Bot },
-  { href: '/tasks', label: 'OS Task History', icon: History },
-  { href: '/approvals', label: 'Approval Center', icon: ShieldCheck },
-  { href: '/memory', label: 'Memory Manager', icon: Brain },
-  { href: '/messaging', label: 'WhatsApp & IG Hub', icon: MessageSquare },
-  { href: '/settings/models', label: 'Model Providers', icon: Cpu },
-  { href: '/settings/agent', label: 'Wake, Orb & Guard', icon: Sliders },
-  { href: '/briefings', label: 'Executive Briefings', icon: FileText },
-  { href: '/calendar', label: 'Calendar Workspace', icon: CalendarDays },
-  { href: '/finance', label: 'Capital Room (Finance)', icon: Wallet },
-  { href: '/plan', label: 'Tasks & Planner', icon: CheckSquare },
-  { href: '/network', label: 'Network CRM', icon: Users },
-  { href: '/content', label: 'Startup Diaries', icon: Film },
-  { href: '/vault', label: 'Knowledge Vault', icon: Library },
-  { href: '/personal', label: 'Personal Dev', icon: Compass },
-  { href: '/quotes', label: 'Quote Library', icon: QuoteIcon },
-  { href: '/search', label: 'Search Page', icon: Search },
-  { href: '/settings', label: 'Settings & Backup', icon: Settings },
-];
-
-const DESKTOP_GROUPS: Array<{ title: string; items: NavItem[] }> = [
+/**
+ * All remaining modules live neatly grouped inside the frosted-glass App Switcher ("More").
+ */
+const MORE_GROUPS: Array<{ title: string; items: NavItem[] }> = [
   {
-    title: 'Command',
+    title: 'Command & OS',
     items: [
-      { href: '/', label: 'Mission Control', icon: Home },
       { href: '/agent', label: 'Live Agent OS', icon: Bot },
       { href: '/briefings', label: 'Daily Briefings', icon: FileText },
-      { href: '/arc', label: 'ARC Intelligence', icon: Command },
-    ],
-  },
-  {
-    title: 'ARC OS',
-    items: [
       { href: '/tasks', label: 'Task History', icon: History },
       { href: '/approvals', label: 'Approval Center', icon: ShieldCheck },
       { href: '/memory', label: 'Memory Manager', icon: Brain },
       { href: '/messaging', label: 'Communication Hub', icon: MessageSquare },
-      { href: '/settings/models', label: 'Model Providers', icon: Cpu },
-      { href: '/settings/agent', label: 'Wake, Orb & Guard', icon: Sliders },
     ],
   },
   {
     title: 'Workspaces',
     items: [
-      { href: '/calendar', label: 'Calendar', icon: CalendarDays },
-      { href: '/study', label: 'Study · Focus Lab', icon: BookOpen },
       { href: '/business', label: 'Business · Desk', icon: Briefcase },
       { href: '/progress', label: 'Progress · Ledger', icon: TrendingUp },
       { href: '/finance', label: 'Finance · Capital', icon: Wallet },
-    ],
-  },
-  {
-    title: 'Operations',
-    items: [
-      { href: '/plan', label: 'Tasks & Planner', icon: CheckSquare },
       { href: '/network', label: 'Network CRM', icon: Users },
       { href: '/content', label: 'Startup Diaries', icon: Film },
       { href: '/vault', label: 'Knowledge Vault', icon: Library },
     ],
   },
   {
-    title: 'System',
+    title: 'System & Personal',
     items: [
       { href: '/personal', label: 'Personal Dev', icon: Compass },
       { href: '/quotes', label: 'Quote Library', icon: QuoteIcon },
+      { href: '/search', label: 'Search Page', icon: Search },
+      { href: '/settings/models', label: 'Model Providers', icon: Cpu },
+      { href: '/settings/agent', label: 'Wake, Orb & Guard', icon: Sliders },
       { href: '/settings', label: 'Settings & Backup', icon: Settings },
     ],
   },
 ];
+
+const MORE_ITEMS_FLAT = MORE_GROUPS.flatMap((g) => g.items);
 
 interface ReminderItem {
   id: string;
@@ -190,6 +149,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const navPillRef = useRef<HTMLDivElement | null>(null);
+  const hoverLensRef = useRef<HTMLSpanElement | null>(null);
+  const moreWrapRef = useRef<HTMLDivElement | null>(null);
+  const notifWrapRef = useRef<HTMLDivElement | null>(null);
+  const pillFlipRef = useRef<Flip.FlipState | null>(null);
+  const prevPathRef = useRef<string>(pathname);
+
+  const isFullViewportChat = pathname === '/arc' || pathname.startsWith('/arc/');
+  const isMoreRouteActive =
+    !PRIMARY_NAV.some((item) => isNavItemActive(pathname, item)) &&
+    MORE_ITEMS_FLAT.some((item) => pathname.startsWith(item.href));
+
   const loadNotifications = async () => {
     try {
       const res = await fetch('/api/notifications');
@@ -214,6 +186,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener('arc:data-updated', onUpdated);
     };
   }, []);
+
+  // Outside click closing for More & Notifications frosted glass popovers
+  useEffect(() => {
+    if (!moreOpen && !notifOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (moreOpen && moreWrapRef.current && !moreWrapRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+      if (notifOpen && notifWrapRef.current && !notifWrapRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [moreOpen, notifOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -255,6 +242,133 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [searchQuery, searchOpen]);
 
+  // GSAP entrance for floating liquid-glass top bar on initial mount
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.from('[data-arc-topnav]', {
+          y: -12,
+          opacity: 0,
+          duration: 0.36,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+        });
+      });
+      return () => mm.revert();
+    },
+    { scope: shellRef }
+  );
+
+  // GSAP Flip springy sliding active glass pill + icon pop when switching primary routes
+  useGSAP(
+    () => {
+      if (prevPathRef.current !== pathname && pillFlipRef.current) {
+        const mm = gsap.matchMedia();
+        mm.add('(prefers-reduced-motion: no-preference)', () => {
+          Flip.from(pillFlipRef.current!, {
+            duration: 0.42,
+            ease: 'back.out(1.25)',
+            absolute: false,
+            scale: true,
+          });
+          gsap.fromTo(
+            '[data-arc-nav-icon-active]',
+            { scale: 0.78, rotate: -6 },
+            { scale: 1, rotate: 0, duration: 0.38, ease: 'back.out(2)', clearProps: 'transform' }
+          );
+        });
+      }
+      pillFlipRef.current = null;
+      prevPathRef.current = pathname;
+    },
+    { scope: navPillRef, dependencies: [pathname] }
+  );
+
+  // Magnetic sliding hover lens inside the floating glass capsule
+  const moveHoverLens = (target: HTMLElement | null) => {
+    const nav = navPillRef.current;
+    const lens = hoverLensRef.current;
+    if (!nav || !lens) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!target) {
+      gsap.to(lens, { opacity: 0, scale: 0.96, duration: 0.18, ease: 'power2.out' });
+      return;
+    }
+    const navRect = nav.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const x = targetRect.left - navRect.left;
+    const y = targetRect.top - navRect.top;
+    const currentOpacity = Number(gsap.getProperty(lens, 'opacity'));
+    if (currentOpacity < 0.05) {
+      gsap.set(lens, {
+        x,
+        y,
+        width: targetRect.width,
+        height: targetRect.height,
+        scale: 0.94,
+      });
+      gsap.to(lens, {
+        opacity: 1,
+        scale: 1,
+        duration: 0.22,
+        ease: 'power2.out',
+        overwrite: 'auto',
+      });
+    } else {
+      gsap.to(lens, {
+        x,
+        y,
+        width: targetRect.width,
+        height: targetRect.height,
+        opacity: 1,
+        scale: 1,
+        duration: 0.28,
+        ease: 'power3.out',
+        overwrite: 'auto',
+      });
+    }
+  };
+
+  // GSAP pop-in animation for More App Switcher popover
+  useGSAP(
+    () => {
+      if (!moreOpen) return;
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.from('[data-arc-more-panel]', {
+          y: -8,
+          scale: 0.96,
+          opacity: 0,
+          duration: 0.22,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+        });
+        gsap.from('[data-arc-more-item]', {
+          y: 6,
+          opacity: 0,
+          duration: 0.2,
+          stagger: 0.015,
+          delay: 0.04,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+        });
+      });
+      return () => mm.revert();
+    },
+    { scope: shellRef, dependencies: [moreOpen] }
+  );
+
+  const captureNavPillFlip = () => {
+    if (
+      typeof window !== 'undefined' &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      navPillRef.current?.querySelector('[data-flip-id="arc-nav-active-pill"]')
+    ) {
+      pillFlipRef.current = Flip.getState('[data-flip-id="arc-nav-active-pill"]');
+    }
+  };
+
   const handleSignOut = async () => {
     await fetch('/api/auth/logout', { method: 'POST' });
     showToast({ title: 'Session locked', tone: 'neutral' });
@@ -272,354 +386,380 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const activeMobileIndex = MOBILE_PRIMARY_NAV.findIndex((item) =>
-    isNavItemActive(pathname, item)
-  );
+  const activeMobileIndex = PRIMARY_NAV.findIndex((item) => isNavItemActive(pathname, item));
 
-  // Group search results cleanly by module
   const groupedResults = searchResults.reduce<Record<string, SearchResultItem[]>>((acc, item) => {
     if (!acc[item.module]) acc[item.module] = [];
     acc[item.module].push(item);
     return acc;
   }, {});
 
-  const isFullViewportChat = pathname === '/arc' || pathname.startsWith('/arc/');
-
   return (
     <div
+      ref={shellRef}
       className={cn(
-        'flex bg-[var(--arc-bg)] text-[var(--arc-text)] relative',
+        'flex flex-col bg-[var(--arc-bg)] text-[var(--arc-text)] relative',
         isFullViewportChat ? 'h-dvh overflow-hidden' : 'min-h-dvh'
       )}
     >
-      {/* Desktop Full Editorial Sidebar (>=1280px) */}
-      <aside className="hidden xl:flex xl:w-64 xl:flex-col xl:fixed xl:inset-y-0 border-r arc-nav-bar z-30">
-        <div className="flex items-center justify-between px-5 pt-5 pb-4">
-          <Link href="/" className="group block">
-            <ArcLogo variant="lockup" subtitle="Command System" />
-          </Link>
-        </div>
+      {/* Subtle warm ambient washes derived strictly from ARC Orange & Soft Sand so glass blurs beautifully */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden z-0">
+        <div
+          className="absolute -top-32 left-[18%] h-80 w-96 rounded-full opacity-[0.11]"
+          style={{
+            background: 'radial-gradient(circle, var(--arc-accent) 0%, transparent 72%)',
+            filter: 'blur(64px)',
+          }}
+        />
+        <div
+          className="absolute -top-24 right-[14%] h-72 w-80 rounded-full opacity-[0.09]"
+          style={{
+            background: 'radial-gradient(circle, var(--arc-sand) 0%, transparent 72%)',
+            filter: 'blur(64px)',
+          }}
+        />
+      </div>
 
-        <div className="px-4 pb-3 space-y-2">
-          <button
-            type="button"
-            onClick={() => setQuickOpen(true)}
-            className="w-full min-h-[42px] flex items-center justify-center gap-2 rounded-md bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] text-[var(--arc-accent-ink)] text-sm font-semibold transition-colors active:scale-[0.985] cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            Quick Capture
-          </button>
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            className="w-full min-h-[38px] flex items-center justify-between rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 text-xs text-[var(--arc-text-muted)] hover:border-[var(--arc-border-strong)] hover:text-[var(--arc-text)] cursor-pointer transition-colors"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Search className="h-3.5 w-3.5" />
-              Command Search
-            </span>
-            <kbd className="arc-mono text-[10px] border border-[var(--arc-border)] px-1.5 py-0.5 rounded">
-              Ctrl K
-            </kbd>
-          </button>
-        </div>
+      {/* Pinned Liquid-Glass Overlay: Brand Pill + Centered Navigation ONLY */}
+      <div
+        data-arc-topnav
+        className={cn(
+          'z-50 w-full shrink-0 pt-safe px-3 sm:px-6 pointer-events-none',
+          isFullViewportChat
+            ? 'fixed top-0 inset-x-0 pt-3'
+            : 'fixed top-0 inset-x-0 pt-3 sm:pt-4'
+        )}
+      >
+        <div className="mx-auto flex md:grid md:grid-cols-[1fr_auto_1fr] h-14 max-w-[1440px] items-center justify-between gap-2 sm:gap-3 pointer-events-none">
+          {/* Left: Always-Visible Brand Mark Pill Overlay */}
+          <div className="flex items-center gap-2 shrink-0 md:justify-self-start pointer-events-auto">
+            <Link
+              href="/"
+              onClick={captureNavPillFlip}
+              className="group arc-liquid-glass-pill flex h-11 items-center gap-2 rounded-full px-3 sm:px-3.5 hover:border-[var(--arc-border-strong)] transition-all duration-200 hover:-translate-y-[1px] active:scale-[0.96]"
+            >
+              <ArcLogo variant="mark" markClassName="h-7 w-7 transition-transform duration-300 group-hover:scale-110" />
+              <span className="font-editorial text-[15px] font-medium tracking-tight text-[var(--arc-text)]">
+                ARC
+              </span>
+            </Link>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-5" aria-label="Main navigation">
-          {DESKTOP_GROUPS.map((group) => (
-            <div key={group.title}>
-              <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--arc-text-muted)]">
-                {group.title}
-              </div>
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = isNavItemActive(pathname, item);
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className={cn(
-                        'relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-100',
-                        active
-                          ? 'bg-[var(--arc-surface-elevated)] text-[var(--arc-text)] border border-[var(--arc-border-strong)]'
-                          : 'text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)]/60 hover:text-[var(--arc-text)] border border-transparent'
-                      )}
-                    >
-                      <Icon
-                        className={cn(
-                          'h-4 w-4 shrink-0',
-                          active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
-                        )}
-                      />
-                      <span className="truncate">{item.label}</span>
-                      {active && (
-                        <span
-                          aria-hidden="true"
-                          className="ml-auto h-1.5 w-1.5 rounded-full bg-[var(--arc-accent)]"
-                        />
-                      )}
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
-
-        <div className="border-t border-[var(--arc-border)] p-3 space-y-2">
-          {canInstall && (
-            <button
-              type="button"
-              onClick={triggerInstall}
-              className="w-full min-h-[38px] flex items-center justify-center gap-2 rounded-md border border-[var(--arc-accent)]/35 bg-[var(--arc-accent-soft)] text-xs font-medium text-[var(--arc-accent-text)] cursor-pointer hover:opacity-90 transition-opacity"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Install ARC App
-            </button>
-          )}
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="flex-1 min-h-[38px] flex items-center justify-center gap-1.5 rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-xs font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)] cursor-pointer transition-colors"
-              aria-label="Toggle theme"
-            >
-              {resolvedTheme === 'dark' ? (
-                <>
-                  <Sun className="h-3.5 w-3.5 text-[var(--arc-warning)]" /> Ivory
-                </>
-              ) : (
-                <>
-                  <Moon className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" /> Charcoal
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="flex-1 min-h-[38px] flex items-center justify-center gap-1.5 rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-xs font-medium text-[var(--arc-danger)] hover:bg-[var(--arc-danger-soft)] cursor-pointer transition-colors"
-            >
-              <LogOut className="h-3.5 w-3.5" /> Lock
-            </button>
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--arc-warning)]/40 bg-[var(--arc-warning-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--arc-warning)]">
+                <CloudOff className="h-3 w-3" />
+                Offline{queuedCount > 0 ? ` (${queuedCount})` : ''}
+              </span>
+            )}
+            {isOnline && queuedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void syncOfflineQueue()}
+                className="rounded-full border border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--arc-accent-text)] cursor-pointer"
+              >
+                Sync {queuedCount}
+              </button>
+            )}
           </div>
-        </div>
-      </aside>
 
-      {/* Tablet Compact Left Rail (640px – 1279px) */}
-      <aside className="hidden sm:flex xl:hidden sm:w-20 sm:flex-col sm:fixed sm:inset-y-0 border-r arc-nav-bar z-30 items-center py-4 justify-between">
-        <div className="flex flex-col items-center gap-3 w-full px-2">
-          <Link href="/" aria-label="ARC Home" className="mb-1">
-            <ArcLogo variant="mark" markClassName="h-9 w-9" />
-          </Link>
-          <button
-            type="button"
-            onClick={() => setQuickOpen(true)}
-            aria-label="Quick Capture"
-            className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] hover:bg-[var(--arc-accent-hover)] cursor-pointer"
+          {/* Center: Mathematically Centered Floating Liquid Glass Pill Navigation */}
+          <nav
+            ref={navPillRef}
+            aria-label="Primary navigation"
+            onMouseLeave={() => moveHoverLens(null)}
+            className="hidden md:flex relative items-center gap-1 rounded-full p-1.5 arc-liquid-glass md:justify-self-center pointer-events-auto"
           >
-            <Plus className="h-5 w-5" />
-          </button>
+            {/* Magnetic sliding glass hover lens */}
+            <span
+              ref={hoverLensRef}
+              aria-hidden="true"
+              className="arc-liquid-glass-hover-lens pointer-events-none absolute top-0 left-0 rounded-full opacity-0 z-0"
+              style={{ width: 0, height: 0 }}
+            />
 
-          <nav className="flex flex-col items-center gap-1.5 w-full mt-2" aria-label="Tablet navigation">
-            {[...MOBILE_PRIMARY_NAV, ...TABLET_RAIL_EXTRA].map((item) => {
+            {PRIMARY_NAV.map((item) => {
               const Icon = item.icon;
               const active = isNavItemActive(pathname, item);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  onClick={captureNavPillFlip}
+                  onMouseEnter={(e) => moveHoverLens(active ? null : e.currentTarget)}
+                  onFocus={(e) => moveHoverLens(active ? null : e.currentTarget)}
+                  onBlur={() => moveHoverLens(null)}
                   className={cn(
-                    'flex w-full flex-col items-center justify-center gap-0.5 rounded-md py-2 text-[10px] font-medium transition-colors border',
+                    'group relative isolate flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-medium transition-all duration-200 whitespace-nowrap active:scale-[0.95]',
                     active
-                      ? 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text)]'
-                      : 'border-transparent text-[var(--arc-text-muted)] hover:text-[var(--arc-text)]'
+                      ? 'text-[var(--arc-accent-ink)] font-semibold'
+                      : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
                   )}
                 >
+                  {active && (
+                    <span
+                      data-flip-id="arc-nav-active-pill"
+                      aria-hidden="true"
+                      className="arc-liquid-glass-active absolute inset-0 rounded-full z-0"
+                    />
+                  )}
                   <Icon
+                    data-arc-nav-icon-active={active ? 'true' : undefined}
                     className={cn(
-                      'h-4 w-4',
-                      active ? 'text-[var(--arc-accent-text)]' : ''
+                      'relative z-10 h-4 w-4 shrink-0 transition-transform duration-200',
+                      active ? 'stroke-[2.2]' : 'group-hover:scale-110 group-hover:-translate-y-[0.5px]'
                     )}
                   />
-                  <span>{item.shortLabel || item.label}</span>
+                  <span className="relative z-10">{item.label}</span>
                 </Link>
               );
             })}
-          </nav>
-        </div>
 
-        <div className="flex flex-col items-center gap-1.5 w-full px-2">
-          <button
-            type="button"
-            onClick={() => setMoreOpen(true)}
-            aria-label="More modules"
-            className="flex h-10 w-full flex-col items-center justify-center gap-0.5 rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[10px] text-[var(--arc-text-secondary)] cursor-pointer"
-          >
-            <MoreHorizontal className="h-4 w-4" />
-            <span>More</span>
-          </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-            className="flex h-10 w-10 items-center justify-center rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] cursor-pointer"
-          >
-            {resolvedTheme === 'dark' ? (
-              <Sun className="h-4 w-4 text-[var(--arc-warning)]" />
-            ) : (
-              <Moon className="h-4 w-4 text-[var(--arc-accent-text)]" />
-            )}
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <div
-        className={cn(
-          'flex-1 flex flex-col min-w-0 sm:pl-20 xl:pl-64',
-          isFullViewportChat && 'h-dvh min-h-0 overflow-hidden'
-        )}
-      >
-        {/* Top Utility Header */}
-        <header
-          className={cn(
-            'sticky top-0 z-30 pt-safe border-b arc-nav-bar shrink-0',
-            isFullViewportChat && 'relative'
-          )}
-        >
-          <div
-            className={cn(
-              'mx-auto flex items-center justify-between gap-2 px-4 sm:px-6',
-              isFullViewportChat ? 'h-12 max-w-none' : 'h-14 max-w-6xl'
-            )}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Link href="/" className="flex sm:hidden items-center shrink-0">
-                <ArcLogo variant="lockup" markClassName="h-8 w-8" />
-              </Link>
-              {!isOnline && (
-                <span className="inline-flex items-center gap-1 rounded border border-[var(--arc-warning)]/40 bg-[var(--arc-warning-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--arc-warning)]">
-                  <CloudOff className="h-3 w-3" />
-                  Offline {queuedCount > 0 ? `(${queuedCount} queued)` : ''}
-                </span>
-              )}
-              {isOnline && queuedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void syncOfflineQueue()}
-                  className="rounded border border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--arc-accent-text)] cursor-pointer"
-                >
-                  Sync {queuedCount} queued
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5">
+            {/* More / App Switcher Popover Trigger */}
+            <div ref={moreWrapRef} className="relative">
               <button
                 type="button"
-                onClick={() => setSearchOpen(true)}
-                aria-label="Open Universal Search"
-                className="flex h-10 w-10 items-center justify-center rounded-md text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)] hover:text-[var(--arc-text)] cursor-pointer transition-colors"
+                onClick={() => {
+                  setNotifOpen(false);
+                  setMoreOpen((v) => !v);
+                }}
+                onMouseEnter={(e) => moveHoverLens(moreOpen || isMoreRouteActive ? null : e.currentTarget)}
+                onFocus={(e) => moveHoverLens(moreOpen || isMoreRouteActive ? null : e.currentTarget)}
+                onBlur={() => moveHoverLens(null)}
+                aria-expanded={moreOpen}
+                aria-label="More ARC modules"
+                className={cn(
+                  'group relative z-10 flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-medium transition-all duration-200 whitespace-nowrap cursor-pointer active:scale-[0.95]',
+                  moreOpen || isMoreRouteActive
+                    ? 'bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)] border border-[var(--arc-accent)]/35'
+                    : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)] border border-transparent'
+                )}
               >
-                <Search className="h-5 w-5" />
+                <Grid2x2
+                  className={cn(
+                    'h-4 w-4 shrink-0 transition-transform duration-300',
+                    moreOpen ? 'rotate-90 scale-105' : 'group-hover:rotate-12 group-hover:scale-110'
+                  )}
+                />
+                <span>More</span>
               </button>
 
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setNotifOpen((v) => !v)}
-                  aria-label="Notifications"
-                  className="relative flex h-10 w-10 items-center justify-center rounded-md text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)] hover:text-[var(--arc-text)] cursor-pointer transition-colors"
+              {moreOpen && (
+                <div
+                  data-arc-more-panel
+                  role="dialog"
+                  aria-label="All ARC modules"
+                  className="hidden md:block absolute left-1/2 -translate-x-1/2 mt-3 w-[min(44rem,calc(100vw-2rem))] rounded-[24px] arc-liquid-glass-panel p-4 z-50"
                 >
-                  <Bell className="h-5 w-5" />
-                  {unreadCount > 0 && (
-                    <span className="arc-mono absolute top-1.5 right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded bg-[var(--arc-accent)] px-1 text-[10px] font-bold text-[var(--arc-accent-ink)]">
-                      {unreadCount > 9 ? '9+' : unreadCount}
-                    </span>
-                  )}
-                </button>
-
-                {notifOpen && (
-                  <div className="arc-notif-enter absolute right-0 mt-2 w-72 sm:w-80 rounded border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] p-4 shadow-2xl z-50">
-                    <div className="mb-2 flex items-center justify-between border-b border-[var(--arc-border)] pb-2">
-                      <span className="text-xs font-semibold">Reminders &amp; Alerts</span>
+                  <div className="mb-3 flex items-center justify-between border-b border-[var(--arc-border)]/70 pb-2.5">
+                    <div>
+                      <div className="font-editorial text-base font-medium text-[var(--arc-text)]">
+                        More Workspaces &amp; Tools
+                      </div>
+                      <p className="text-[11px] text-[var(--arc-text-muted)]">
+                        Keep primary navigation lean; jump anywhere here.
+                      </p>
+                    </div>
+                    {canInstall && (
                       <button
                         type="button"
-                        onClick={() => setNotifOpen(false)}
-                        className="text-xs text-[var(--arc-text-muted)] hover:text-[var(--arc-text)] cursor-pointer"
+                        onClick={() => {
+                          void triggerInstall();
+                          setMoreOpen(false);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--arc-accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--arc-accent-ink)] cursor-pointer hover:opacity-90"
                       >
-                        Close
+                        <Download className="h-3.5 w-3.5" /> Install App
                       </button>
-                    </div>
-                    {reminders.length === 0 ? (
-                      <p className="py-4 text-center text-xs text-[var(--arc-text-muted)]">
-                        All clear. No overdue tasks, revisions, or follow-ups.
-                      </p>
-                    ) : (
-                      <div className="space-y-2 max-h-72 overflow-y-auto">
-                        {reminders.map((r) => (
-                          <Link
-                            key={r.id}
-                            href={r.link_url}
-                            onClick={() => setNotifOpen(false)}
-                            className="block rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 hover:border-[var(--arc-accent)]/50 transition-colors"
-                          >
-                            <div className="text-xs font-semibold">{r.title}</div>
-                            {r.body && (
-                              <div className="mt-0.5 text-[11px] text-[var(--arc-text-secondary)] line-clamp-2">
-                                {r.body}
-                              </div>
-                            )}
-                          </Link>
-                        ))}
-                      </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label="Toggle theme"
-                className="flex sm:hidden h-10 w-10 items-center justify-center rounded-md text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)] cursor-pointer transition-colors"
-              >
-                {resolvedTheme === 'dark' ? (
-                  <Sun className="h-5 w-5 text-[var(--arc-warning)]" />
-                ) : (
-                  <Moon className="h-5 w-5 text-[var(--arc-accent-text)]" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMoreOpen(true)}
-                aria-label="More modules"
-                className="flex sm:hidden h-10 w-10 items-center justify-center rounded-md bg-[var(--arc-surface-elevated)] border border-[var(--arc-border)] text-[var(--arc-text)] cursor-pointer active:scale-95 transition-transform"
-              >
-                <MoreHorizontal className="h-5 w-5" />
-              </button>
+                  <div className="grid grid-cols-3 gap-4">
+                    {MORE_GROUPS.map((group) => (
+                      <div key={group.title} className="space-y-1.5">
+                        <div className="px-2 text-[10px] font-semibold uppercase tracking-widest text-[var(--arc-text-muted)]">
+                          {group.title}
+                        </div>
+                        <div className="space-y-0.5">
+                          {group.items.map((item) => {
+                            const Icon = item.icon;
+                            const active = pathname.startsWith(item.href);
+                            return (
+                              <Link
+                                key={item.href}
+                                href={item.href}
+                                data-arc-more-item
+                                onClick={() => setMoreOpen(false)}
+                                className={cn(
+                                  'flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium transition-colors border',
+                                  active
+                                    ? 'border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] text-[var(--arc-text)]'
+                                    : 'border-transparent text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)]/80 hover:border-[var(--arc-border)] hover:text-[var(--arc-text)]'
+                                )}
+                              >
+                                <Icon
+                                  className={cn(
+                                    'h-3.5 w-3.5 shrink-0',
+                                    active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
+                                  )}
+                                />
+                                <span className="truncate">{item.label}</span>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        </header>
+          </nav>
 
-        {/* Page Container */}
-        <main
-          className={cn(
-            'flex-1 w-full',
-            isFullViewportChat
-              ? 'min-h-0 overflow-hidden px-2 sm:px-4 pt-2 pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:pb-3'
-              : 'mx-auto max-w-6xl px-4 sm:px-6 pt-5 pb-28 sm:pb-12'
-          )}
-        >
-          <PageTransition
-            routeKey={pathname}
-            className={isFullViewportChat ? 'h-full min-h-0 flex flex-col overflow-hidden' : undefined}
-          >
-            {children}
-          </PageTransition>
-        </main>
+          {/* Right spacer column in the fixed overlay grid so center nav stays mathematically dead-center */}
+          <div className="hidden md:block" aria-hidden="true" />
+        </div>
       </div>
+
+      {/* Scrollable Top Utility Row (Capture, Search, Alerts, Theme, Lock) — does NOT overlay on scroll */}
+      <header
+        className={cn(
+          'relative z-40 w-full shrink-0 pt-safe px-3 sm:px-6 pointer-events-none',
+          isFullViewportChat ? 'pt-3' : 'pt-3 sm:pt-4'
+        )}
+      >
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-end gap-2 sm:gap-3">
+          {/* Right: Compact Liquid Glass Utility Pills */}
+          <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => setQuickOpen(true)}
+              aria-label="Quick Capture"
+              title="Quick Capture (Alt+N)"
+              className="arc-glass-btn-primary hidden sm:flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="h-4 w-4 stroke-[2.3]" />
+              <span className="hidden xl:inline">Capture</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Open Universal Search"
+              title="Command Search (Ctrl+K)"
+              className="arc-liquid-glass-pill flex h-10 w-10 items-center justify-center rounded-full text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)] hover:border-[var(--arc-border-strong)] transition-all active:scale-[0.95] cursor-pointer"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+
+            <div ref={notifWrapRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setNotifOpen((v) => !v);
+                }}
+                aria-label="Notifications"
+                className="arc-liquid-glass-pill relative flex h-10 w-10 items-center justify-center rounded-full text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)] hover:border-[var(--arc-border-strong)] transition-all active:scale-[0.95] cursor-pointer"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="arc-mono absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--arc-accent)] px-1 text-[9px] font-bold text-[var(--arc-accent-ink)]">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="arc-notif-enter absolute right-0 mt-2.5 w-72 sm:w-80 rounded-2xl arc-liquid-glass-panel p-4 z-50">
+                  <div className="mb-2 flex items-center justify-between border-b border-[var(--arc-border)] pb-2">
+                    <span className="text-xs font-semibold">Reminders &amp; Alerts</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-xs text-[var(--arc-text-muted)] hover:text-[var(--arc-text)] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  {reminders.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-[var(--arc-text-muted)]">
+                      All clear. No overdue tasks, revisions, or follow-ups.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-72 overflow-y-auto">
+                      {reminders.map((r) => (
+                        <Link
+                          key={r.id}
+                          href={r.link_url}
+                          onClick={() => setNotifOpen(false)}
+                          className="block rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/85 p-3 hover:border-[var(--arc-accent)]/50 transition-colors"
+                        >
+                          <div className="text-xs font-semibold">{r.title}</div>
+                          {r.body && (
+                            <div className="mt-0.5 text-[11px] text-[var(--arc-text-secondary)] line-clamp-2">
+                              {r.body}
+                            </div>
+                          )}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              title={resolvedTheme === 'dark' ? 'Switch to Warm Ivory' : 'Switch to Charcoal'}
+              className="arc-liquid-glass-pill flex h-10 w-10 items-center justify-center rounded-full text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)] hover:border-[var(--arc-border-strong)] transition-all active:scale-[0.95] cursor-pointer"
+            >
+              {resolvedTheme === 'dark' ? (
+                <Sun className="h-4 w-4 text-[var(--arc-warning)]" />
+              ) : (
+                <Moon className="h-4 w-4 text-[var(--arc-accent-text)]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              aria-label="Lock ARC"
+              title="Lock session"
+              className="arc-liquid-glass-pill hidden sm:flex h-10 w-10 items-center justify-center rounded-full text-[var(--arc-danger)] hover:bg-[var(--arc-danger-soft)] transition-all active:scale-[0.95] cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+
+            {/* Mobile More Button */}
+            <button
+              type="button"
+              onClick={() => setMoreOpen(true)}
+              aria-label="More modules"
+              className="arc-liquid-glass-pill flex md:hidden h-10 w-10 items-center justify-center rounded-full text-[var(--arc-text)] active:scale-[0.95] cursor-pointer"
+            >
+              <Grid2x2 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Area (Full Width!) */}
+      <main
+        className={cn(
+          'relative z-10 flex-1 w-full',
+          isFullViewportChat
+            ? 'min-h-0 overflow-hidden px-2.5 sm:px-5 pt-2.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-3'
+            : 'mx-auto max-w-[1440px] px-3 sm:px-5 pt-4 pb-28 md:pb-12'
+        )}
+      >
+        <PageTransition
+          routeKey={pathname}
+          className={isFullViewportChat ? 'h-full min-h-0 flex flex-col overflow-hidden' : undefined}
+        >
+          {children}
+        </PageTransition>
+      </main>
 
       {/* Mobile Floating Quick Capture Button (<640px) — hidden on /arc so composer stays clear */}
       <button
@@ -634,24 +774,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Plus className="h-5 w-5 stroke-[2.4]" />
       </button>
 
-      {/* Mobile Icons-Only Floating Capsule Bottom Dock (<640px) */}
+      {/* Mobile Liquid Glass Floating Capsule Bottom Dock (<768px) */}
       <nav
         aria-label="Mobile primary navigation"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-30 px-4 pb-[max(0.65rem,env(safe-area-inset-bottom))] pointer-events-none"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 px-4 pb-[max(0.65rem,env(safe-area-inset-bottom))] pointer-events-none"
       >
-        <div className="arc-dock pointer-events-auto relative mx-auto max-w-sm rounded-full p-1.5">
+        <div className="arc-liquid-glass pointer-events-auto relative mx-auto max-w-sm rounded-full p-1.5">
           <div className="relative grid grid-cols-5 h-12 items-center">
             {activeMobileIndex >= 0 && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 w-1/5 transition-transform duration-150 ease-out"
+                className="pointer-events-none absolute inset-y-0 left-0 w-1/5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{ transform: `translateX(${activeMobileIndex * 100}%)` }}
               >
-                <div className="arc-dock-lens h-full w-full rounded-full" />
+                <div className="arc-liquid-glass-active h-full w-full rounded-full" />
               </div>
             )}
 
-            {MOBILE_PRIMARY_NAV.map((item) => {
+            {PRIMARY_NAV.map((item) => {
               const Icon = item.icon;
               const active = isNavItemActive(pathname, item);
               return (
@@ -661,10 +801,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   aria-label={item.label}
                   title={item.label}
                   className={cn(
-                    'relative z-10 flex h-full items-center justify-center transition-colors duration-100',
+                    'relative z-10 flex h-full items-center justify-center transition-colors duration-150',
                     active
-                      ? 'text-[var(--arc-accent)]'
-                      : 'text-[#ADA38D] hover:text-[#FAF3E1]'
+                      ? 'text-[var(--arc-accent-ink)]'
+                      : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
                   )}
                 >
                   <Icon className={cn('h-5 w-5', active && 'stroke-[2.3]')} />
@@ -676,10 +816,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {/* Full-Screen Universal Search Overlay (Cmd/Ctrl + K) */}
+      {/* Full-Screen Frosted Glass Universal Search Overlay (Cmd/Ctrl + K) */}
       {searchOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 p-4 pt-12 sm:pt-20"
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 backdrop-blur-xs p-4 pt-12 sm:pt-20"
           role="dialog"
           aria-modal="true"
           aria-label="Universal Search"
@@ -687,7 +827,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             if (e.target === e.currentTarget) setSearchOpen(false);
           }}
         >
-          <div className="arc-modal-enter w-full max-w-2xl rounded border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] shadow-2xl overflow-hidden">
+          <div className="arc-modal-enter w-full max-w-2xl rounded-[24px] arc-liquid-glass-panel shadow-2xl overflow-hidden">
             <div className="flex items-center gap-2 border-b border-[var(--arc-border)] px-4 py-3">
               <Search className="h-4 w-4 text-[var(--arc-accent-text)] shrink-0" />
               <Input
@@ -701,7 +841,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setSearchOpen(false)}
                 aria-label="Close search"
-                className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-elevated)] cursor-pointer"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-elevated)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -744,7 +884,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         key={`${r.module}-${r.id}`}
                         href={r.href}
                         onClick={() => setSearchOpen(false)}
-                        className="flex items-center justify-between gap-3 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2.5 hover:border-[var(--arc-accent)] transition-colors"
+                        className="flex items-center justify-between gap-3 rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/85 px-3 py-2.5 hover:border-[var(--arc-accent)] transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="text-sm font-medium truncate">{r.title}</div>
@@ -763,10 +903,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Overflow Modules Sheet (Mobile + Tablet More) */}
+      {/* Mobile Overflow Modules Sheet (< md) */}
       {moreOpen && (
         <div
-          className="xl:hidden fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-black/65"
+          className="md:hidden fixed inset-0 z-50 flex items-end bg-black/55 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-label="More modules"
@@ -774,50 +914,59 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             if (e.target === e.currentTarget) setMoreOpen(false);
           }}
         >
-          <div className="arc-sheet-enter w-full sm:max-w-lg rounded-t sm:rounded border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] p-5 pb-safe max-h-[85dvh] overflow-y-auto shadow-2xl">
+          <div className="arc-sheet-enter w-full rounded-t-[28px] arc-liquid-glass-panel p-5 pb-safe max-h-[85dvh] overflow-y-auto shadow-2xl">
             <div className="mb-4 flex items-center justify-between border-b border-[var(--arc-border)] pb-3">
               <div>
                 <h2 className="font-editorial text-lg font-medium">ARC Modules</h2>
                 <p className="text-xs text-[var(--arc-text-muted)]">
-                  Your Personal Command System
+                  All workspaces &amp; system tools
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setMoreOpen(false)}
                 aria-label="Close menu"
-                className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--arc-surface-elevated)] border border-[var(--arc-border)] cursor-pointer"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--arc-surface-elevated)] border border-[var(--arc-border)] cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {MORE_MODULES.map((item) => {
-                const Icon = item.icon;
-                const active = pathname.startsWith(item.href);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMoreOpen(false)}
-                    className={cn(
-                      'flex items-center gap-3 rounded-md border p-3 min-h-[48px] text-sm font-medium transition-colors',
-                      active
-                        ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-text)]'
-                        : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
-                    )}
-                  >
-                    <Icon
-                      className={cn(
-                        'h-4 w-4 shrink-0',
-                        active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
-                      )}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </Link>
-                );
-              })}
+            <div className="space-y-4">
+              {MORE_GROUPS.map((group) => (
+                <div key={group.title} className="space-y-2">
+                  <div className="px-1 text-[10px] font-semibold uppercase tracking-widest text-[var(--arc-text-muted)]">
+                    {group.title}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = pathname.startsWith(item.href);
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          onClick={() => setMoreOpen(false)}
+                          className={cn(
+                            'flex items-center gap-3 rounded-xl border px-3 py-2.5 min-h-[44px] text-sm font-medium transition-colors',
+                            active
+                              ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-text)]'
+                              : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/80 text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
+                          )}
+                        >
+                          <Icon
+                            className={cn(
+                              'h-4 w-4 shrink-0',
+                              active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
+                            )}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
 
             <div className="mt-4 flex flex-col gap-2">
@@ -828,7 +977,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     void triggerInstall();
                     setMoreOpen(false);
                   }}
-                  className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-md bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] text-sm font-semibold cursor-pointer"
+                  className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-full bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] text-sm font-semibold cursor-pointer"
                 >
                   <Download className="h-4 w-4" />
                   Install ARC PWA
@@ -837,7 +986,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-md border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] text-[var(--arc-danger)] text-sm font-medium cursor-pointer"
+                className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-full border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] text-sm font-semibold text-[var(--arc-danger)] cursor-pointer"
               >
                 <LogOut className="h-4 w-4" />
                 Lock Session
@@ -847,6 +996,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
+      {/* Quick Capture Modal (Alt+N / Capture button) */}
       <QuickCaptureModal open={quickOpen} onClose={() => setQuickOpen(false)} />
     </div>
   );

@@ -1,63 +1,97 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowDown,
-  ArrowUp,
+  BarChart2,
   BookOpen,
   Calendar,
   Check,
   CheckCircle2,
-  Circle,
-  Command,
+  Clock,
   Copy,
-  Eye,
-  EyeOff,
-  FolderKanban,
-  Library,
+  GraduationCap,
+  Layers,
   ListTodo,
+  Play,
   Plus,
   Quote as QuoteIcon,
-  SlidersHorizontal,
-  Users,
+  Sparkles,
+  Target,
+  TrendingUp,
 } from 'lucide-react';
 import { QuickCaptureModal } from '@/components/QuickCaptureModal';
+import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
 import {
-  FloatingCommandCapsule,
-  WinkCharacter,
-} from '@/components/brand/ArcCharacters';
-import {
-  AnimatedNumber,
-  ReadinessGauge,
-  StaggerItem,
-} from '@/components/motion/MotionPrimitives';
-import {
-  Badge,
-  Button,
-  Card,
-  CornerActionLink,
-  EmptyState,
-  HatchedBar,
-  LoadingCards,
-  Modal,
-} from '@/components/ui/Primitives';
+  CommandTickGauge,
+  formatMinutesCompact,
+  StudyProgressRing,
+} from '@/components/dashboard/HomeGauges';
+import { Badge, Button, Card, cn } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
 import { TaskMutationTracker } from '@/lib/domain/task-optimistic';
-import type {
-  Contact,
-  DashboardWidgetConfig,
-  Note,
-  Profile,
-  Project,
-  Quote,
-  Task,
-  TaskStatus,
-} from '@/lib/types';
+import type { Profile, Quote, Task, TaskStatus } from '@/lib/types';
+
+interface TimelineItem {
+  id: string;
+  kind: 'session' | 'task' | 'revision';
+  timeLabel: string;
+  sortMinutes: number;
+  title: string;
+  status: 'completed' | 'active' | 'upcoming' | 'overdue';
+  href: string;
+  meta: string;
+}
+
+interface SubjectBreakdownItem {
+  subjectId: string;
+  name: string;
+  code: string;
+  color: string;
+  minutesToday: number;
+  targetMinutesPerDay: number;
+  syllabusPercent: number;
+}
+
+interface MomentumDay {
+  date: string;
+  label: string;
+  studyMinutes: number;
+  completedTasks: number;
+  percent: number;
+  isToday: boolean;
+  hasActivity: boolean;
+}
+
+interface RadarItem {
+  id: string;
+  title: string;
+  date: string;
+  daysRemaining: number;
+  urgency: 'overdue' | 'today' | 'soon' | 'upcoming';
+  kind: string;
+  href: string;
+}
+
+interface ActiveExamSummary {
+  id: string;
+  name: string;
+  examDate: string | null;
+  daysRemaining: number | null;
+  targetScore: number | null;
+  maxScore: number | null;
+  syllabusPercent: number;
+  completedItems: number;
+  totalItems: number;
+  nextRevisionTitle: string | null;
+  nextMockName: string | null;
+  nextMockDate: string | null;
+}
 
 interface DashboardPayload {
   greeting: string;
   todayStr: string;
+  timeZone: string;
   profile: Profile;
   runtime: {
     mode: 'supabase' | 'local';
@@ -72,35 +106,90 @@ interface DashboardPayload {
     revisionsDueCount: number;
     dailyProgressPercent: number;
   };
+  commandScore: {
+    score: number;
+    studyScore: number;
+    taskScore: number;
+    consistencyScore: number;
+    activeDaysLast7: number;
+    hasActivity: boolean;
+  };
+  activeSession: {
+    id: string;
+    mode: string;
+    status: string;
+    startedAt: string;
+    plannedMinutes: number;
+    actualMinutes: number;
+    subjectName: string | null;
+    taskTitle: string | null;
+  } | null;
+  hasPinnedPriorities: boolean;
   topThreeTasks: Task[];
   todayTasks: Task[];
-  studyTodos?: {
-    pending: Task[];
-    pendingCount: number;
-    completedCount: number;
-  };
-  upcomingDeadlines: Array<{
-    id: string;
-    title: string;
-    date: string;
-    kind: string;
-    href: string;
-  }>;
-  projectSummaries: Array<
-    Project & {
-      progress: {
-        percent: number;
-        completedMilestones: number;
-        totalMilestones: number;
-        completedTasks: number;
-        totalTasks: number;
-      };
-    }
-  >;
-  followUpsDue: Contact[];
-  recentContacts: Contact[];
-  recentNotes: Note[];
+  subjectStudyBreakdown: SubjectBreakdownItem[];
+  todayTimeline: TimelineItem[];
+  dailyMomentum: MomentumDay[];
+  streakDays: number;
+  activeExam: ActiveExamSummary | null;
+  radarItems: RadarItem[];
   dailyQuote: Quote | null;
+}
+
+function getCurrentMinutesInTimezone(timeZone: string): number {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date());
+    const h = Number(parts.find((p) => p.type === 'hour')?.value ?? '0') % 24;
+    const m = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+    return h * 60 + m;
+  } catch {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  }
+}
+
+function formatShortDate(dateStr: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(`${dateStr}T12:00:00`));
+  } catch {
+    return dateStr;
+  }
+}
+
+function HomeSkeleton() {
+  return (
+    <div className="space-y-5 animate-pulse" aria-label="Loading Today command center">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="space-y-2.5">
+          <div className="h-5 w-52 rounded-full bg-[var(--arc-surface-muted)]" />
+          <div className="h-10 w-72 rounded-xl bg-[var(--arc-surface-muted)]" />
+          <div className="h-4 w-56 rounded bg-[var(--arc-surface-muted)]" />
+        </div>
+        <div className="h-24 w-64 rounded-2xl bg-[var(--arc-surface-muted)]" />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-4 h-60 rounded-[22px] bg-[var(--arc-surface)] border border-[var(--arc-border)]" />
+        <div className="lg:col-span-4 h-60 rounded-[22px] bg-[var(--arc-surface)] border border-[var(--arc-border)]" />
+        <div className="lg:col-span-4 h-60 rounded-[22px] bg-[var(--arc-surface)] border border-[var(--arc-border)]" />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="h-48 rounded-[22px] bg-[var(--arc-surface)] border border-[var(--arc-border)]"
+          />
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function HomeCommandCenterPage() {
@@ -108,13 +197,28 @@ export default function HomeCommandCenterPage() {
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [customizeOpen, setCustomizeOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
-  const [widgetsDraft, setWidgetsDraft] = useState<DashboardWidgetConfig[]>([]);
-  const [savingWidgets, setSavingWidgets] = useState(false);
   const [copiedQuote, setCopiedQuote] = useState(false);
-  const [layoutDensity, setLayoutDensity] = useState<'compact' | 'expanded'>('expanded');
+  const [mascotReaction, setMascotReaction] = useState<ArcCompanionState | null>(null);
+  const [recentlyDoneIds, setRecentlyDoneIds] = useState<Set<string>>(new Set());
+  const [nowMinutes, setNowMinutes] = useState<number>(0);
   const taskTrackerRef = useRef(new TaskMutationTracker());
+  const reactionTimerRef = useRef<number | null>(null);
+
+  const flashMascot = useCallback((state: ArcCompanionState, durationMs = 2200) => {
+    setMascotReaction(state);
+    if (reactionTimerRef.current !== null) window.clearTimeout(reactionTimerRef.current);
+    reactionTimerRef.current = window.setTimeout(() => {
+      setMascotReaction(null);
+      reactionTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (reactionTimerRef.current !== null) window.clearTimeout(reactionTimerRef.current);
+    };
+  }, []);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -125,21 +229,7 @@ export default function HomeCommandCenterPage() {
       }
       const json = (await res.json()) as DashboardPayload;
       setData(json);
-      const rawWidgets = [...(json.profile.dashboard_widgets || [])].sort(
-        (a, b) => a.order - b.order
-      );
-      const hasStudyTodos = rawWidgets.some((w) => w.id === 'study_todos');
-      if (!hasStudyTodos) {
-        const studyIdx = rawWidgets.findIndex((w) => w.id === 'study');
-        const insertAt = studyIdx >= 0 ? studyIdx + 1 : 2;
-        rawWidgets.splice(insertAt, 0, {
-          id: 'study_todos',
-          label: 'Study To-Do',
-          visible: true,
-          order: insertAt,
-        });
-      }
-      setWidgetsDraft(rawWidgets);
+      setNowMinutes(getCurrentMinutesInTimezone(json.timeZone || 'Asia/Kolkata'));
       setError('');
     } catch {
       setError('Network error while loading dashboard.');
@@ -158,6 +248,15 @@ export default function HomeCommandCenterPage() {
     };
   }, [loadDashboard]);
 
+  // Keep current-time timeline indicator live without reloading
+  useEffect(() => {
+    const tz = data?.timeZone || 'Asia/Kolkata';
+    const interval = window.setInterval(() => {
+      setNowMinutes(getCurrentMinutesInTimezone(tz));
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [data?.timeZone]);
+
   const toggleTaskDone = async (task: Task) => {
     if (!data) return;
     const tracker = taskTrackerRef.current;
@@ -169,11 +268,22 @@ export default function HomeCommandCenterPage() {
     const prevSnapshot = {
       topThreeTasks: data.topThreeTasks,
       todayTasks: data.todayTasks,
-      studyTodos: data.studyTodos,
       metrics: data.metrics,
+      commandScore: data.commandScore,
     };
 
-    // Optimistic state update across matching dashboard slices (no full refetch blocking)
+    if (nextStatus === 'done') {
+      flashMascot('success', 2200);
+      setRecentlyDoneIds((prev) => new Set(prev).add(task.id));
+      window.setTimeout(() => {
+        setRecentlyDoneIds((prev) => {
+          const next = new Set(prev);
+          next.delete(task.id);
+          return next;
+        });
+      }, 650);
+    }
+
     setData((prev) => {
       if (!prev) return prev;
       const updateRow = (row: Task) =>
@@ -187,38 +297,33 @@ export default function HomeCommandCenterPage() {
           : prev.todayTasks.some((t) => t.id === task.id)
             ? prev.todayTasks.map(updateRow)
             : prev.todayTasks;
-
-      let nextStudyTodos = prev.studyTodos;
-      if (prev.studyTodos) {
-        const wasPendingStudy = prev.studyTodos.pending.some((t) => t.id === task.id);
-        if (wasPendingStudy && nextStatus === 'done') {
-          nextStudyTodos = {
-            pending: prev.studyTodos.pending.filter((t) => t.id !== task.id),
-            pendingCount: Math.max(0, prev.studyTodos.pendingCount - 1),
-            completedCount: prev.studyTodos.completedCount + 1,
-          };
-        }
-      }
-
       const deltaDone = nextStatus === 'done' ? 1 : -1;
-      const nextCompletedToday = Math.max(0, prev.metrics.completedTodayCount + deltaDone);
-      const nextOpenCount = Math.max(0, prev.metrics.openTasksCount - deltaDone);
+      const completedTodayCount = Math.max(0, prev.metrics.completedTodayCount + deltaDone);
+      const openTasksCount = Math.max(0, prev.metrics.openTasksCount - deltaDone);
+      const totalToday = nextToday.length + completedTodayCount;
+      const taskRatio = totalToday > 0 ? completedTodayCount / totalToday : 0;
+      const taskScore = Math.round(taskRatio * 30);
 
       return {
         ...prev,
         topThreeTasks: nextTopThree,
         todayTasks: nextToday,
-        studyTodos: nextStudyTodos,
         metrics: {
           ...prev.metrics,
-          completedTodayCount: nextCompletedToday,
-          openTasksCount: nextOpenCount,
+          completedTodayCount,
+          openTasksCount,
+        },
+        commandScore: {
+          ...prev.commandScore,
+          taskScore,
+          score: prev.commandScore.studyScore + taskScore + prev.commandScore.consistencyScore,
+          hasActivity: true,
         },
       };
     });
 
     showToast({
-      title: nextStatus === 'done' ? 'Task completed' : 'Task reopened',
+      title: nextStatus === 'done' ? 'Mission checked off' : 'Task reopened',
       description: task.title,
       tone: nextStatus === 'done' ? 'green' : 'neutral',
       durationMs: 1800,
@@ -235,932 +340,845 @@ export default function HomeCommandCenterPage() {
         if (shouldRollback) {
           setData((prev) => (prev ? { ...prev, ...prevSnapshot } : prev));
         }
-        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-        showToast({
-          title: 'Could not update task — reverted',
-          description: errJson.error || 'Server rejected task update.',
-          tone: 'red',
-        });
+        flashMascot('error', 2000);
+        showToast({ title: 'Update failed — reverted', tone: 'red' });
         return;
       }
-
-      const json = (await res.json().catch(() => ({}))) as { task?: Task };
-      if (tracker.finishSuccess(task.id, 'toggle', beg.seq) && json.task) {
-        setData((prev) => {
-          if (!prev) return prev;
-          const syncRow = (row: Task) => (row.id === task.id ? json.task! : row);
-          return {
-            ...prev,
-            topThreeTasks: prev.topThreeTasks.map(syncRow),
-          };
-        });
-      }
+      tracker.finishSuccess(task.id, 'toggle', beg.seq);
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
     } catch {
       const { shouldRollback } = tracker.finishError(task.id, 'toggle', beg.seq);
       if (shouldRollback) {
         setData((prev) => (prev ? { ...prev, ...prevSnapshot } : prev));
       }
-      showToast({
-        title: 'Network error — reverted',
-        description: `Restored "${task.title}" to previous state.`,
-        tone: 'red',
-      });
+      flashMascot('error', 2000);
+      showToast({ title: 'Network error — reverted', tone: 'red' });
     }
   };
 
-  const saveWidgets = async () => {
-    setSavingWidgets(true);
-    try {
-      const normalized = widgetsDraft.map((w, idx) => ({ ...w, order: idx + 1 }));
-      const res = await fetch('/api/profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dashboard_widgets: normalized }),
-      });
-      if (res.ok) {
-        setCustomizeOpen(false);
-        showToast({ title: 'Home layout updated', tone: 'green' });
-        await loadDashboard();
-      }
-    } finally {
-      setSavingWidgets(false);
+  // Real contextual briefing derived purely from actual ARC data (no invented facts, no AI call)
+  const contextualBrief = useMemo(() => {
+    if (!data) return '';
+    if (data.activeSession) {
+      const who = data.activeSession.subjectName || data.activeSession.taskTitle || 'Deep focus';
+      return `${who} session is ${data.activeSession.status === 'paused' ? 'paused' : 'live'} right now.`;
     }
-  };
+    const parts: string[] = [];
+    if (data.metrics.overdueTasksCount > 0) {
+      parts.push(`${data.metrics.overdueTasksCount} overdue`);
+    }
+    if (data.todayTasks.length > 0) {
+      parts.push(`${data.todayTasks.length} due today`);
+    }
+    if (data.metrics.revisionsDueCount > 0) {
+      parts.push(`${data.metrics.revisionsDueCount} revision${data.metrics.revisionsDueCount === 1 ? '' : 's'} ready`);
+    }
+    if (parts.length > 0) return `Today's board: ${parts.join(' · ')}.`;
+    if (data.metrics.studyMinutesToday > 0) {
+      return `${formatMinutesCompact(data.metrics.studyMinutesToday)} logged so far — momentum is building.`;
+    }
+    return 'Your mission is ready. Pin priorities or launch a focus block.';
+  }, [data]);
 
-  const moveWidget = (index: number, dir: -1 | 1) => {
-    const next = [...widgetsDraft];
-    const target = index + dir;
-    if (target < 0 || target >= next.length) return;
-    [next[index], next[target]] = [next[target], next[index]];
-    setWidgetsDraft(next);
-  };
-
-  const toggleWidgetVisibility = (id: DashboardWidgetConfig['id']) => {
-    setWidgetsDraft((prev) =>
-      prev.map((w) => (w.id === id ? { ...w, visible: !w.visible } : w))
+  const statusBubbleText = useMemo(() => {
+    if (!data) return 'Loading…';
+    if (data.activeSession) {
+      const name = data.activeSession.subjectName || 'Focus';
+      return data.activeSession.status === 'paused'
+        ? `Paused: ${name}`
+        : `Live: ${name}`;
+    }
+    const nextUpcoming = data.todayTimeline.find(
+      (i) => i.status === 'upcoming' && i.sortMinutes >= nowMinutes - 15
     );
-  };
+    if (nextUpcoming) {
+      return `Next up: ${nextUpcoming.title.split('·')[0].trim()} · ${nextUpcoming.timeLabel}`;
+    }
+    if (data.topThreeTasks[0]) {
+      return `Next: ${data.topThreeTasks[0].title.slice(0, 26)}`;
+    }
+    if (data.metrics.revisionsDueCount > 0) {
+      return `${data.metrics.revisionsDueCount} revision${data.metrics.revisionsDueCount === 1 ? '' : 's'} due`;
+    }
+    return 'All clear today';
+  }, [data, nowMinutes]);
 
-  if (loading) return <LoadingCards count={6} />;
+  const mascotState: ArcCompanionState = useMemo(() => {
+    if (mascotReaction) return mascotReaction;
+    if (error) return 'error';
+    if (data?.activeSession?.status === 'active') return 'speaking';
+    if (data && data.metrics.overdueTasksCount > 0 && data.metrics.studyMinutesToday === 0) {
+      return 'error';
+    }
+    return 'idle';
+  }, [data, error, mascotReaction]);
+
+  if (loading) return <HomeSkeleton />;
 
   if (!data) {
     return (
-      <Card>
-        <p className="text-sm text-[var(--arc-danger)]">{error || 'Error loading ARC.'}</p>
-        <Button className="mt-3" onClick={() => void loadDashboard()}>
-          Retry
-        </Button>
+      <Card className="p-6 flex flex-col items-center text-center gap-3 max-w-md mx-auto mt-12">
+        <ArcCompanion state="error" className="h-20 w-20" />
+        <h1 className="font-editorial text-2xl font-medium">Couldn&apos;t load Today</h1>
+        <p className="text-sm text-[var(--arc-text-muted)]">
+          {error || 'Connection error while fetching your command center.'}
+        </p>
+        <Button onClick={() => void loadDashboard()}>Retry</Button>
       </Card>
     );
   }
-
-  const baseWidgets = [...(data.profile.dashboard_widgets || [])].sort(
-    (a, b) => a.order - b.order
-  );
-  const widgetsWithStudyTodos = baseWidgets.some((w) => w.id === 'study_todos')
-    ? baseWidgets
-    : (() => {
-        const copy = [...baseWidgets];
-        const studyIdx = copy.findIndex((w) => w.id === 'study');
-        copy.splice(studyIdx >= 0 ? studyIdx + 1 : 2, 0, {
-          id: 'study_todos',
-          label: 'Study To-Do',
-          visible: true,
-          order: 2,
-        });
-        return copy;
-      })();
-  const orderedWidgets = widgetsWithStudyTodos.filter((w) => w.visible);
 
   const formattedDate = new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
-    year: 'numeric',
-  }).format(new Date(`${data.todayStr}T12:00:00`));
+  })
+    .format(new Date(`${data.todayStr}T12:00:00`))
+    .toUpperCase();
 
-  const studyPct =
-    data.metrics.studyTargetMinutes > 0
-      ? Math.min(
-          100,
-          Math.round((data.metrics.studyMinutesToday / data.metrics.studyTargetMinutes) * 100)
-        )
-      : 0;
+  const missionDoneCount = data.topThreeTasks.filter((t) => t.status === 'done').length;
+  const missionTotalCount = data.topThreeTasks.length;
+  const missionPct =
+    missionTotalCount > 0 ? Math.round((missionDoneCount / missionTotalCount) * 100) : 0;
 
-  const renderWidget = (id: DashboardWidgetConfig['id'], index: number) => {
-    const wrap = (node: React.ReactNode) => (
-      <StaggerItem key={id} index={index}>
-        {node}
-      </StaggerItem>
-    );
+  const primaryCta = data.activeSession
+    ? { label: 'Resume focus', href: '/study?tab=focus', icon: Play }
+    : data.topThreeTasks.length > 0 || data.metrics.revisionsDueCount > 0
+      ? { label: 'Start focus', href: '/study?tab=focus', icon: Play }
+      : { label: 'Plan my day', href: '/arc', icon: Sparkles };
+  const PrimaryIcon = primaryCta.icon;
 
-    switch (id) {
-      case 'priorities':
-        return wrap(
-          <Card interactive>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">Today&apos;s Top 3 Priorities</h2>
-              <CornerActionLink href="/plan" label="Manage priorities" />
+  // Determine which timeline slot is "Now"
+  const activeTimelineId =
+    data.todayTimeline.find((i) => i.status === 'active')?.id ||
+    data.todayTimeline.find((i) => i.status !== 'completed' && i.sortMinutes >= nowMinutes - 45)
+      ?.id ||
+    null;
+
+  const nextFocusItem =
+    data.todayTimeline.find((i) => i.status === 'active' || i.status === 'upcoming') || null;
+
+  return (
+    <div className="space-y-4 pb-4">
+      {/* ==================== 1. HERO & LIVING MASCOT ==================== */}
+      <section className="arc-stagger-enter flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-1 pb-1">
+        <div className="space-y-1.5 min-w-0">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] px-3 py-1">
+            <span className="h-2 w-2 rounded-full bg-[var(--arc-accent)]" aria-hidden="true" />
+            <span className="arc-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--arc-text-secondary)]">
+              Mission Control · {formattedDate}
+            </span>
+          </div>
+
+          <h1 className="font-editorial text-3xl sm:text-4xl lg:text-[42px] font-medium tracking-tight leading-[1.08] text-[var(--arc-text)]">
+            {data.greeting}, Boss.
+          </h1>
+
+          <p className="text-sm sm:text-[15px] text-[var(--arc-text-secondary)] max-w-xl">
+            {contextualBrief}
+          </p>
+        </div>
+
+        {/* Living Mascot + Speech Bubble + Prominent Primary CTA */}
+        <div className="flex items-center gap-3 sm:gap-5 shrink-0 self-start lg:self-center">
+          <div className="relative flex items-center">
+            {/* Subtle warm spark rays matching the hero companion motif */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 32 36"
+              className="pointer-events-none absolute -top-1 -left-4 h-8 w-7 text-[var(--arc-accent)]"
+              fill="none"
+            >
+              <path d="M22 10 L10 3" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+              <path d="M18 19 L5 18" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+              <path d="M22 27 L11 33" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+            </svg>
+            <ArcCompanion
+              state={mascotState}
+              className="h-22 w-22 sm:h-28 sm:w-28 drop-shadow-[0_14px_24px_rgba(238,89,81,0.28)]"
+            />
+          </div>
+
+          <div className="flex flex-col items-center gap-3 min-w-0">
+            {/* Rounded speech bubble with curved comic tail pointing at the mascot */}
+            <div className="relative rounded-full border border-[var(--arc-border-strong)]/70 bg-[var(--arc-surface-elevated)] px-5 py-2.5 shadow-[0_6px_18px_-12px_rgba(34,34,34,0.22)]">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 18 14"
+                className="pointer-events-none absolute -left-[6px] bottom-[2px] h-3.5 w-4.5"
+              >
+                <path
+                  d="M16 1 Q6 4 2 12 Q10 11 16 7 Z"
+                  fill="var(--arc-surface-elevated)"
+                  stroke="color-mix(in srgb, var(--arc-border-strong) 70%, transparent)"
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                />
+                <path d="M14 0 L18 0 L18 8 L14 8 Z" fill="var(--arc-surface-elevated)" />
+              </svg>
+              <span className="relative font-editorial text-[14px] sm:text-[15px] font-medium text-[var(--arc-text)] whitespace-nowrap">
+                {statusBubbleText}
+              </span>
             </div>
-            {data.topThreeTasks.length === 0 ? (
-              <EmptyState
-                icon={<WinkCharacter mood="focus" size={38} />}
-                title="No Top 3 priorities pinned"
-                description="Pin up to 3 high-impact tasks in Plan to keep today laser-focused."
-                action={
+
+            <Link
+              href={primaryCta.href}
+              onMouseEnter={() => setMascotReaction('speaking')}
+              onMouseLeave={() => setMascotReaction(null)}
+              className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] px-6 font-editorial text-[15px] font-semibold tracking-tight text-[var(--arc-accent-ink)] shadow-[0_12px_26px_-10px_rgba(255,109,31,0.75)] transition-all duration-150 hover:-translate-y-[1px] active:scale-[0.97]"
+            >
+              <PrimaryIcon className="h-4 w-4 fill-current" />
+              <span>{primaryCta.label}</span>
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 2. UPPER 3-COLUMN BENTO ==================== */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Card 1: Daily Mission */}
+        <section
+          className="arc-bento-card arc-stagger-enter lg:col-span-4 p-5 flex flex-col justify-between gap-4"
+          style={{ '--stagger': 1 } as React.CSSProperties}
+        >
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Target className="h-4 w-4 shrink-0 text-[var(--arc-accent-text)]" />
+                <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)] truncate">
+                  Daily Mission
+                </h2>
+                {!data.hasPinnedPriorities && missionTotalCount > 0 && (
+                  <span className="rounded-full bg-[var(--arc-surface-muted)] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
+                    Suggested
+                  </span>
+                )}
+              </div>
+              <span className="arc-mono text-xs font-semibold text-[var(--arc-text-muted)]">
+                {missionDoneCount} / {missionTotalCount}
+              </span>
+            </div>
+
+            {/* Smooth progress bar */}
+            <div className="flex items-center gap-2.5">
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--arc-accent)]/15">
+                <div
+                  className="h-full rounded-full bg-[var(--arc-accent)] transition-[width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{ width: `${missionPct}%` }}
+                />
+              </div>
+              <span className="arc-mono text-xs font-bold text-[var(--arc-accent-text)] w-9 text-right">
+                {missionPct}%
+              </span>
+            </div>
+
+            {missionTotalCount === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[var(--arc-border)] bg-[var(--arc-bg)]/40 px-4 py-6 text-center space-y-2.5">
+                <p className="text-xs font-medium text-[var(--arc-text-secondary)]">
+                  Pin your top three priorities for today.
+                </p>
+                <div className="flex items-center justify-center gap-2">
                   <Link href="/plan">
                     <Button size="sm" variant="secondary">
                       Open Planner
                     </Button>
                   </Link>
-                }
-              />
+                  <Button size="sm" onClick={() => setQuickOpen(true)}>
+                    <Plus className="h-3.5 w-3.5" /> Add
+                  </Button>
+                </div>
+              </div>
             ) : (
               <ul className="space-y-2">
-                {data.topThreeTasks.map((task) => (
-                  <li
-                    key={task.id}
-                    className="flex items-center gap-3 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 transition-colors hover:border-[var(--arc-border-strong)]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void toggleTaskDone(task)}
-                      aria-label={`Complete ${task.title}`}
-                      className="text-[var(--arc-accent-text)] cursor-pointer shrink-0 transition-transform active:scale-90"
-                    >
-                      {task.status === 'done' ? (
-                        <CheckCircle2 className="h-5 w-5 text-[var(--arc-success)]" />
-                      ) : (
-                        <Circle className="h-5 w-5" />
-                      )}
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium truncate">{task.title}</div>
-                      {task.due_date && (
-                        <div className="arc-mono text-[11px] text-[var(--arc-text-muted)]">
-                          Due {task.due_date}
-                        </div>
-                      )}
-                    </div>
-                    <Badge
-                      withStatusIcon
-                      tone={task.priority === 'urgent' ? 'red' : 'accent'}
-                    >
-                      {task.priority}
-                    </Badge>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        );
-
-      case 'study':
-        return wrap(
-          <Card interactive>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <BookOpen className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                <h2 className="text-sm font-semibold">Study Allocation</h2>
-              </div>
-              <CornerActionLink href="/study" label="Open Study Center" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <div className="text-2xl font-bold tracking-tight">
-                <AnimatedNumber
-                  value={Number((data.metrics.studyMinutesToday / 60).toFixed(1))}
-                  decimals={1}
-                  suffix="h"
-                />
-                <span className="ml-1.5 text-xs font-normal text-[var(--arc-text-muted)]">
-                  / {(data.metrics.studyTargetMinutes / 60).toFixed(1)}h target
-                </span>
-              </div>
-              <Badge tone={studyPct >= 75 ? 'green' : 'accent'}>{studyPct}%</Badge>
-            </div>
-            <div className="mt-3">
-              <HatchedBar
-                percent={studyPct}
-                color={studyPct >= 75 ? 'green' : 'accent'}
-                heightClass="h-3"
-              />
-            </div>
-            <div className="mt-3 flex items-center justify-between text-xs text-[var(--arc-text-muted)]">
-              <span className="arc-mono">{data.metrics.studyMinutesToday}m logged today</span>
-              <span className="arc-mono">{data.metrics.revisionsDueCount} revisions due</span>
-            </div>
-          </Card>
-        );
-
-      case 'study_todos': {
-        const pendingStudy = data.studyTodos?.pending || [];
-        const pendingStudyCount = data.studyTodos?.pendingCount ?? pendingStudy.length;
-        const completedStudyCount = data.studyTodos?.completedCount ?? 0;
-
-        return wrap(
-          <Card interactive data-testid="home-study-todo-widget">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ListTodo className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                <h2 className="text-sm font-semibold">Study To-Do</h2>
-                <Badge tone={pendingStudyCount > 0 ? 'accent' : 'green'}>
-                  {pendingStudyCount}
-                </Badge>
-              </div>
-              <CornerActionLink href="/study" label="Open Study Center" />
-            </div>
-
-            {pendingStudy.length === 0 ? (
-              <EmptyState
-                icon={<ListTodo className="h-5 w-5" />}
-                title="No pending study tasks"
-                description="Add chapters or practice assignments in Study to track them here."
-                action={
-                  <Link href="/study">
-                    <Button size="sm" variant="secondary">
-                      Add Study Task
-                    </Button>
-                  </Link>
-                }
-              />
-            ) : (
-              <ul className="space-y-2">
-                {pendingStudy.slice(0, 5).map((task) => {
-                  const overdue = Boolean(task.due_date && task.due_date < data.todayStr);
+                {data.topThreeTasks.map((task) => {
+                  const isDone = task.status === 'done';
+                  const isPopping = recentlyDoneIds.has(task.id);
                   return (
                     <li
                       key={task.id}
-                      className="flex items-center gap-2.5 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2 transition-colors hover:border-[var(--arc-border-strong)]"
+                      className={cn(
+                        'group flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-colors',
+                        isDone
+                          ? 'border-[var(--arc-border)]/70 bg-[var(--arc-bg)]/40 opacity-75'
+                          : 'border-[var(--arc-border)] bg-[var(--arc-bg)]/60 hover:border-[var(--arc-border-strong)]'
+                      )}
                     >
                       <button
                         type="button"
                         onClick={() => void toggleTaskDone(task)}
-                        aria-label={`Complete study task ${task.title}`}
-                        className="flex h-10 w-10 -my-1.5 -ml-1.5 shrink-0 items-center justify-center rounded-lg text-[var(--arc-accent-text)] hover:bg-[var(--arc-surface)] cursor-pointer transition-transform active:scale-90"
-                      >
-                        <Circle className="h-5 w-5" />
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-medium truncate">{task.title}</div>
-                        {task.due_date && (
-                          <div
-                            className={`arc-mono text-[11px] ${
-                              overdue ? 'text-[var(--arc-danger)]' : 'text-[var(--arc-text-muted)]'
-                            }`}
-                          >
-                            {overdue ? `Overdue (${task.due_date})` : `Due ${task.due_date}`}
-                          </div>
+                        aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
+                        className={cn(
+                          'flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors cursor-pointer',
+                          isDone
+                            ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-[#FAF3E1]'
+                            : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-accent)]',
+                          isPopping && 'arc-check-pop'
                         )}
-                      </div>
+                      >
+                        {isDone && <Check className="h-3.5 w-3.5 stroke-[2.8]" />}
+                      </button>
+
+                      <Link
+                        href="/plan"
+                        className={cn(
+                          'min-w-0 flex-1 text-[13px] font-medium truncate hover:text-[var(--arc-accent-text)] transition-colors',
+                          isDone && 'line-through text-[var(--arc-text-muted)]'
+                        )}
+                      >
+                        {task.title}
+                      </Link>
+
+                      <span className="shrink-0 rounded-full bg-[var(--arc-surface-muted)] px-2 py-0.5 arc-mono text-[10px] font-medium text-[var(--arc-text-secondary)]">
+                        {task.estimated_minutes
+                          ? `~ ${formatMinutesCompact(task.estimated_minutes)}`
+                          : task.start_time
+                            ? task.start_time
+                            : task.priority}
+                      </span>
                     </li>
                   );
                 })}
               </ul>
             )}
+          </div>
 
-            <div className="mt-3 flex items-center justify-between border-t border-[var(--arc-border)] pt-2.5 text-xs text-[var(--arc-text-muted)]">
-              <span className="arc-mono">
-                {pendingStudyCount} pending · {completedStudyCount} completed
+          <div className="flex items-center justify-between text-[11px] text-[var(--arc-text-muted)] pt-1 border-t border-[var(--arc-border)]/70">
+            <span>{data.metrics.openTasksCount} total in backlog</span>
+            <Link
+              href="/plan"
+              className="font-semibold text-[var(--arc-accent-text)] hover:underline"
+            >
+              Manage tasks →
+            </Link>
+          </div>
+        </section>
+
+        {/* Card 2: Study Today (Ring + Subject Breakdown) */}
+        <section
+          className="arc-bento-card arc-stagger-enter lg:col-span-4 p-5 flex flex-col justify-between gap-4"
+          style={{ '--stagger': 2 } as React.CSSProperties}
+        >
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BookOpen className="h-4 w-4 shrink-0 text-[var(--arc-accent-text)]" />
+                <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)]">
+                  Study Today
+                </h2>
+              </div>
+              <span className="arc-mono text-xs font-medium text-[var(--arc-text-muted)]">
+                {formatMinutesCompact(data.metrics.studyMinutesToday)} /{' '}
+                {formatMinutesCompact(data.metrics.studyTargetMinutes)}
               </span>
-              <Link href="/study" className="text-[var(--arc-accent-text)] font-medium hover:underline">
-                Manage in Study
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center gap-4">
+              <StudyProgressRing
+                minutesToday={data.metrics.studyMinutesToday}
+                targetMinutes={data.metrics.studyTargetMinutes}
+              />
+
+              <div className="w-full min-w-0 flex-1 space-y-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-muted)]">
+                  Subject Progress
+                </p>
+                {data.subjectStudyBreakdown.length === 0 ? (
+                  <p className="text-xs text-[var(--arc-text-muted)]">
+                    Add subjects in Study to track daily subject splits.
+                  </p>
+                ) : (
+                  data.subjectStudyBreakdown.slice(0, 3).map((subj) => {
+                    const pct =
+                      subj.targetMinutesPerDay > 0
+                        ? Math.min(100, Math.round((subj.minutesToday / subj.targetMinutesPerDay) * 100))
+                        : subj.syllabusPercent;
+                    return (
+                      <div key={subj.subjectId} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-[var(--arc-text)] truncate">
+                            {subj.name}
+                          </span>
+                          <span className="arc-mono text-[10px] text-[var(--arc-text-muted)] shrink-0">
+                            {subj.targetMinutesPerDay > 0
+                              ? `${formatMinutesCompact(subj.minutesToday)} / ${formatMinutesCompact(subj.targetMinutesPerDay)}`
+                              : `${subj.syllabusPercent}%`}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--arc-accent)]/15">
+                          <div
+                            className="h-full rounded-full bg-[var(--arc-accent)] transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                            style={{ width: `${Math.max(pct, subj.minutesToday > 0 ? 6 : 0)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--arc-border)]/70 text-[11px]">
+            <Link
+              href="/study?tab=focus"
+              className="inline-flex items-center gap-1.5 text-[var(--arc-text-secondary)] hover:text-[var(--arc-accent-text)] truncate"
+            >
+              <Target className="h-3.5 w-3.5 text-[var(--arc-accent-text)] shrink-0" />
+              <span className="truncate">
+                {nextFocusItem
+                  ? `Next: ${nextFocusItem.title.split('·')[0].trim()} (${nextFocusItem.timeLabel})`
+                  : 'Launch focus session'}
+              </span>
+            </Link>
+            <Link
+              href="/study?tab=revisions"
+              className="inline-flex items-center gap-1 shrink-0 font-semibold text-[var(--arc-accent-text)] hover:underline"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              Revisions: {data.metrics.revisionsDueCount}
+            </Link>
+          </div>
+        </section>
+
+        {/* Card 3: Today's Timeline */}
+        <section
+          className="arc-bento-card arc-stagger-enter lg:col-span-4 p-5 flex flex-col justify-between gap-3"
+          style={{ '--stagger': 3 } as React.CSSProperties}
+        >
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 shrink-0 text-[var(--arc-accent-text)]" />
+                <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)]">
+                  Today&apos;s Timeline
+                </h2>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--arc-success-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--arc-success)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--arc-success)]" />
+                {data.metrics.overdueTasksCount > 0 ? `${data.metrics.overdueTasksCount} overdue` : 'On track'}
+              </span>
+            </div>
+
+            {data.todayTimeline.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[var(--arc-border)] bg-[var(--arc-bg)]/40 px-4 py-7 text-center space-y-2">
+                <Clock className="h-5 w-5 mx-auto text-[var(--arc-text-muted)]" />
+                <p className="text-xs font-medium text-[var(--arc-text-secondary)]">
+                  No blocks scheduled today yet.
+                </p>
+                <Link
+                  href="/calendar"
+                  className="inline-block text-xs font-semibold text-[var(--arc-accent-text)] hover:underline"
+                >
+                  Open Calendar →
+                </Link>
+              </div>
+            ) : (
+              <ol className="relative space-y-1.5 pl-4 max-h-[210px] overflow-y-auto pr-1">
+                <span
+                  aria-hidden="true"
+                  className="absolute left-[5px] top-2 bottom-2 w-[1.5px] bg-[var(--arc-border)]"
+                />
+                {data.todayTimeline.map((item) => {
+                  const isNow = item.id === activeTimelineId;
+                  const isDone = item.status === 'completed';
+                  return (
+                    <li key={item.id} className="relative">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'absolute -left-[15px] top-3 h-2.5 w-2.5 rounded-full border-2',
+                          isNow
+                            ? 'border-[var(--arc-accent)] bg-[var(--arc-surface-elevated)] ring-2 ring-[var(--arc-accent)]/30'
+                            : isDone
+                              ? 'border-[var(--arc-success)] bg-[var(--arc-success)]'
+                              : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)]'
+                        )}
+                      />
+                      <Link
+                        href={item.href}
+                        className={cn(
+                          'flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors',
+                          isNow
+                            ? 'bg-[var(--arc-accent-soft)]/70 border border-[var(--arc-accent)]/25'
+                            : 'hover:bg-[var(--arc-bg)]/70 border border-transparent'
+                        )}
+                      >
+                        <span className="arc-mono text-[11px] font-semibold text-[var(--arc-text-secondary)] w-11 shrink-0">
+                          {item.timeLabel}
+                        </span>
+                        <span
+                          className={cn(
+                            'min-w-0 flex-1 text-xs font-medium truncate',
+                            isDone
+                              ? 'line-through text-[var(--arc-text-muted)]'
+                              : 'text-[var(--arc-text)]'
+                          )}
+                        >
+                          {item.title}
+                        </span>
+                        {isNow ? (
+                          <span className="shrink-0 rounded-full bg-[var(--arc-accent)] px-2 py-0.5 text-[9px] font-bold text-[var(--arc-accent-ink)]">
+                            Now
+                          </span>
+                        ) : isDone ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--arc-success)]" />
+                        ) : (
+                          <span className="shrink-0 arc-mono text-[10px] text-[var(--arc-text-muted)]">
+                            {item.meta}
+                          </span>
+                        )}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] text-[var(--arc-text-muted)] pt-1 border-t border-[var(--arc-border)]/70">
+            <span className="arc-mono">
+              {String(Math.floor(nowMinutes / 60)).padStart(2, '0')}:
+              {String(nowMinutes % 60).padStart(2, '0')} live
+            </span>
+            <Link
+              href="/calendar"
+              className="font-semibold text-[var(--arc-accent-text)] hover:underline"
+            >
+              Full calendar →
+            </Link>
+          </div>
+        </section>
+      </div>
+
+      {/* ==================== 3. LOWER 4-COLUMN BENTO ==================== */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+        {/* Card 4: Command Score */}
+        <section
+          className="arc-bento-card arc-stagger-enter p-5 flex flex-col justify-between gap-2"
+          style={{ '--stagger': 4 } as React.CSSProperties}
+        >
+          <div className="flex items-center gap-2">
+            <BarChart2 className="h-4 w-4 text-[var(--arc-accent-text)]" />
+            <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)]">
+              Command Score
+            </h2>
+          </div>
+
+          <CommandTickGauge score={data.commandScore.score} />
+
+          <div className="flex items-center justify-center gap-2 text-[10px] font-medium text-[var(--arc-text-muted)]">
+            <span title="Study minutes vs daily goal">Study {data.commandScore.studyScore}/50</span>
+            <span>·</span>
+            <span title="Tasks completed today">Tasks {data.commandScore.taskScore}/30</span>
+            <span>·</span>
+            <span title="Active days in last 7 days">
+              Streak {data.commandScore.consistencyScore}/20
+            </span>
+          </div>
+        </section>
+
+        {/* Card 5: Executive Radar */}
+        <section
+          className="arc-bento-card arc-stagger-enter p-5 flex flex-col justify-between gap-3"
+          style={{ '--stagger': 5 } as React.CSSProperties}
+        >
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-[var(--arc-accent-text)]" />
+                <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)]">
+                  Executive Radar
+                </h2>
+              </div>
+              <Link
+                href="/calendar"
+                className="text-[10px] font-semibold text-[var(--arc-accent-text)] hover:underline"
+              >
+                View all
               </Link>
             </div>
-          </Card>
-        );
-      }
 
-      case 'tasks':
-        return wrap(
-          <Card interactive>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">Today&apos;s Tasks</h2>
-              <button
-                type="button"
-                onClick={() => setQuickOpen(true)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--arc-accent-text)] cursor-pointer hover:underline"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add
-              </button>
-            </div>
-            {data.todayTasks.length === 0 ? (
-              <EmptyState
-                icon={<CheckCircle2 className="h-5 w-5" />}
-                title="No tasks scheduled for today"
-                description="Capture a task or schedule work for today in Plan."
-              />
-            ) : (
-              <ul className="space-y-2">
-                {data.todayTasks.slice(0, 6).map((task) => (
-                  <li
-                    key={task.id}
-                    className="flex items-center gap-3 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 transition-colors hover:border-[var(--arc-border-strong)]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void toggleTaskDone(task)}
-                      aria-label={`Toggle ${task.title}`}
-                      className="text-[var(--arc-text-muted)] hover:text-[var(--arc-accent-text)] cursor-pointer shrink-0 transition-transform active:scale-90"
-                    >
-                      <Circle className="h-5 w-5" />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium truncate">{task.title}</div>
-                      {task.due_date && task.due_date < data.todayStr && (
-                        <div className="arc-mono text-[11px] text-[var(--arc-danger)]">
-                          Overdue ({task.due_date})
-                        </div>
-                      )}
-                    </div>
-                    <Badge
-                      withStatusIcon
-                      tone={
-                        task.priority === 'urgent'
-                          ? 'red'
-                          : task.priority === 'high'
-                          ? 'amber'
-                          : 'neutral'
-                      }
-                    >
-                      {task.priority}
-                    </Badge>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        );
-
-      case 'deadlines':
-        return wrap(
-          <Card interactive>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Calendar className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                <h2 className="text-sm font-semibold">Upcoming Deadlines</h2>
-              </div>
-              <Badge tone="neutral">{data.upcomingDeadlines.length}</Badge>
-            </div>
-            {data.upcomingDeadlines.length === 0 ? (
-              <p className="py-4 text-center text-xs text-[var(--arc-text-muted)]">
-                No upcoming tasks, project deadlines, or exam dates in the next 7 days.
+            {data.radarItems.length === 0 ? (
+              <p className="py-5 text-center text-xs text-[var(--arc-text-muted)]">
+                No urgent deadlines or follow-ups in the next 7 days.
               </p>
             ) : (
               <ul className="space-y-2">
-                {data.upcomingDeadlines.slice(0, 6).map((d) => (
-                  <li key={`${d.kind}-${d.id}`}>
+                {data.radarItems.slice(0, 3).map((item) => (
+                  <li key={item.id}>
                     <Link
-                      href={d.href}
-                      className="flex items-center justify-between gap-2 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 hover:border-[var(--arc-border-strong)] transition-colors"
+                      href={item.href}
+                      className="flex items-center justify-between gap-2 rounded-lg px-1.5 py-1 hover:bg-[var(--arc-bg)]/70 transition-colors"
                     >
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{d.title}</div>
-                        <div className="text-[11px] text-[var(--arc-text-muted)]">{d.kind}</div>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Calendar className="h-3.5 w-3.5 shrink-0 text-[var(--arc-text-muted)]" />
+                        <span className="text-xs font-medium truncate text-[var(--arc-text)]">
+                          {item.title}
+                        </span>
                       </div>
-                      <Badge withStatusIcon tone="amber">
-                        {d.date}
-                      </Badge>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        );
-
-      case 'projects':
-        return wrap(
-          <Card interactive>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <FolderKanban className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                <h2 className="text-sm font-semibold">Active Ventures</h2>
-              </div>
-              <CornerActionLink href="/business" label="Open Business Command" />
-            </div>
-            {data.projectSummaries.length === 0 ? (
-              <EmptyState
-                icon={<FolderKanban className="h-5 w-5" />}
-                title="No project workspaces yet"
-                description="Create LeadSense, Startup Diaries, or your next venture in Business."
-                action={
-                  <Link href="/plan?tab=projects">
-                    <Button size="sm" variant="secondary">
-                      Create Project
-                    </Button>
-                  </Link>
-                }
-              />
-            ) : (
-              <div className="space-y-3">
-                {data.projectSummaries.map((p) => (
-                  <Link
-                    key={p.id}
-                    href="/plan?tab=projects"
-                    className="block rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 hover:border-[var(--arc-border-strong)] transition-colors"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold truncate">{p.name}</span>
-                      <span className="arc-mono text-xs font-semibold text-[var(--arc-accent-text)]">
-                        {p.progress.percent}%
+                      <span
+                        className={cn(
+                          'arc-mono text-[10px] font-bold shrink-0',
+                          item.urgency === 'overdue'
+                            ? 'text-[var(--arc-danger)]'
+                            : item.urgency === 'today' || item.urgency === 'soon'
+                              ? 'text-[var(--arc-accent-text)]'
+                              : 'text-[var(--arc-text-muted)]'
+                        )}
+                      >
+                        {item.daysRemaining < 0
+                          ? `${Math.abs(item.daysRemaining)}d late`
+                          : item.daysRemaining === 0
+                            ? 'Today'
+                            : formatShortDate(item.date)}
                       </span>
-                    </div>
-                    <div className="mt-2">
-                      <HatchedBar
-                        percent={p.progress.percent}
-                        color={p.progress.percent >= 75 ? 'green' : 'accent'}
-                        heightClass="h-2"
-                      />
-                    </div>
-                    <div className="mt-1.5 arc-mono text-[11px] text-[var(--arc-text-muted)]">
-                      {p.progress.completedTasks}/{p.progress.totalTasks} tasks ·{' '}
-                      {p.progress.completedMilestones}/{p.progress.totalMilestones} milestones
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </Card>
-        );
-
-      case 'network':
-        return wrap(
-          <Card interactive>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                <h2 className="text-sm font-semibold">Contacts &amp; Follow-ups</h2>
-              </div>
-              <CornerActionLink href="/network" label="Open Network CRM" />
-            </div>
-            {data.followUpsDue.length === 0 && data.recentContacts.length === 0 ? (
-              <EmptyState
-                icon={<Users className="h-5 w-5" />}
-                title="Network CRM is empty"
-                description="Add founders, mentors, or Startup Diaries guests to track interactions."
-              />
-            ) : (
-              <div className="space-y-2">
-                {(data.followUpsDue.length > 0 ? data.followUpsDue : data.recentContacts).map(
-                  (c) => (
-                    <Link
-                      key={c.id}
-                      href="/network"
-                      className="flex items-center justify-between gap-2 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 hover:border-[var(--arc-border-strong)] transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{c.name}</div>
-                        <div className="text-[11px] text-[var(--arc-text-muted)] truncate">
-                          {c.company || c.category}
-                        </div>
-                      </div>
-                      {c.next_follow_up_date && (
-                        <Badge
-                          withStatusIcon={c.next_follow_up_date <= data.todayStr}
-                          tone={c.next_follow_up_date <= data.todayStr ? 'amber' : 'neutral'}
-                        >
-                          {c.next_follow_up_date}
-                        </Badge>
-                      )}
-                    </Link>
-                  )
-                )}
-              </div>
-            )}
-          </Card>
-        );
-
-      case 'notes':
-        return wrap(
-          <Card interactive>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Library className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                <h2 className="text-sm font-semibold">Recent Vault Notes</h2>
-              </div>
-              <CornerActionLink href="/vault" label="Open Knowledge Vault" />
-            </div>
-            {data.recentNotes.length === 0 ? (
-              <EmptyState
-                icon={<Library className="h-5 w-5" />}
-                title="No notes in Vault"
-                description="Store technical notes, founder lessons, decisions, and bookmarks."
-              />
-            ) : (
-              <ul className="space-y-2">
-                {data.recentNotes.map((n) => (
-                  <li key={n.id}>
-                    <Link
-                      href="/vault"
-                      className="block rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 hover:border-[var(--arc-border-strong)] transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium truncate">{n.title}</span>
-                        <Badge tone="neutral">{n.record_type.replace(/_/g, ' ')}</Badge>
-                      </div>
-                      {n.content && (
-                        <p className="mt-1 text-xs text-[var(--arc-text-secondary)] line-clamp-1">
-                          {n.content}
-                        </p>
-                      )}
                     </Link>
                   </li>
                 ))}
               </ul>
             )}
-          </Card>
-        );
+          </div>
 
-      case 'quote':
-        return wrap(
-          <Card interactive>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--arc-accent-text)]">
-                <QuoteIcon className="h-3.5 w-3.5" />
-                Daily Quote
-              </div>
-              <div className="flex items-center gap-2">
-                {data.dailyQuote && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const text = `"${data.dailyQuote!.quote_text}" — ${data.dailyQuote!.author}`;
-                      await navigator.clipboard.writeText(text).catch(() => {});
-                      setCopiedQuote(true);
-                      showToast({ title: 'Quote copied', tone: 'green', durationMs: 1800 });
-                      window.setTimeout(() => setCopiedQuote(false), 1500);
-                    }}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)] cursor-pointer"
-                  >
-                    {copiedQuote ? (
-                      <>
-                        <Check className="h-3 w-3 text-[var(--arc-success)]" /> Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" /> Copy
-                      </>
-                    )}
-                  </button>
-                )}
-                <CornerActionLink href="/quotes" label="Open Quote Library" />
-              </div>
+          <div className="pt-2 border-t border-[var(--arc-border)]/70 text-[10px] text-[var(--arc-text-muted)]">
+            {data.radarItems.length} item{data.radarItems.length === 1 ? '' : 's'} inside 7-day window
+          </div>
+        </section>
+
+        {/* Card 6: Daily Momentum (Real 7-day bars + streak) */}
+        <section
+          className="arc-bento-card arc-stagger-enter p-5 flex flex-col justify-between gap-3"
+          style={{ '--stagger': 6 } as React.CSSProperties}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="h-4 w-4 text-[var(--arc-accent-text)]" />
+              <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)]">
+                Daily Momentum
+              </h2>
             </div>
-            {data.dailyQuote ? (
-              <div className="rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-4">
-                <blockquote className="font-editorial text-base sm:text-lg leading-relaxed text-[var(--arc-text)]">
-                  &ldquo;{data.dailyQuote.quote_text}&rdquo;
-                </blockquote>
-                <div className="mt-2.5 text-xs text-[var(--arc-text-secondary)]">
-                  — <strong className="text-[var(--arc-text)]">{data.dailyQuote.author}</strong>
-                  {data.dailyQuote.source ? ` · ${data.dailyQuote.source}` : ''}
-                </div>
-              </div>
-            ) : (
-              <Link href="/quotes">
-                <Button size="sm" variant="secondary">
-                  Open Quote Library
-                </Button>
-              </Link>
-            )}
-          </Card>
-        );
-    }
-  };
-
-  return (
-    <div className="space-y-5">
-      {/* Playful Executive Masthead (Ref 7 Winkfold headline + Ref 6 Resize Capsule) */}
-      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5 border-b border-[var(--arc-border)] pb-5">
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-1 text-[11px] font-medium text-[var(--arc-text-secondary)]">
-            <WinkCharacter
-              mood={data.metrics.dailyProgressPercent >= 70 ? 'happy' : 'chill'}
-              size={18}
-            />
-            <span className="arc-mono uppercase tracking-[0.12em]">
-              Mission Control · {formattedDate}
+            <span className="arc-mono text-[10px] font-semibold text-[var(--arc-text-muted)]">
+              {data.streakDays > 0 ? `${data.streakDays}d streak` : '7-day'}
             </span>
           </div>
-          <h1 className="font-editorial text-3xl sm:text-[42px] font-medium leading-[1.12] tracking-tight flex flex-wrap items-center gap-2.5">
-            <span>
-              {data.greeting}, {data.profile.display_name}. One
-            </span>
-            <WinkCharacter
-              mood={
-                data.metrics.dailyProgressPercent >= 70
-                  ? 'happy'
-                  : data.metrics.dailyProgressPercent > 0
-                    ? 'wink'
-                    : 'focus'
-              }
-              size={44}
-              label="ARC daily execution mood"
-              className="mx-0.5 align-middle"
-            />
-            <span>step at a time.</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-[var(--arc-text-secondary)]">
-            {data.profile.tagline}
-          </p>
-        </div>
 
-        <FloatingCommandCapsule
-          label={layoutDensity === 'expanded' ? 'Resize' : 'Compact'}
-          subLabel="arc / mission-control"
-          density={layoutDensity}
-          onToggleDensity={() =>
-            setLayoutDensity((d) => (d === 'expanded' ? 'compact' : 'expanded'))
-          }
-          onQuickCapture={() => setQuickOpen(true)}
-          className="self-start lg:self-auto"
-        />
-      </div>
-
-      {/* Signature Bento Command Grid (adapts smoothly to Resize capsule) */}
-      <div
-        className={`grid gap-4 ${
-          layoutDensity === 'compact'
-            ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4'
-            : 'grid-cols-1 md:grid-cols-2'
-        }`}
-      >
-        {/* Top-Left: Primary ARC Orange Priority Focal Card (#FF6D1F background, #222222 ink = 5.66:1 WCAG AA) */}
-        <StaggerItem index={0}>
-          <Card accent className="flex flex-col justify-between h-full">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="arc-mono text-[11px] font-semibold uppercase tracking-wider text-[#222222]/85">
-                  Daily Priorities
-                </span>
-                <CornerActionLink href="/plan" label="Manage daily priorities" onAccent />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2.5">
-                <span className="font-editorial text-4xl font-semibold tracking-tight text-[#222222]">
-                  <AnimatedNumber value={data.metrics.dailyProgressPercent} suffix="%" />
-                </span>
-                <span className="text-xs font-medium text-[#222222]/80">
-                  {data.metrics.completedTodayCount} completed · {data.metrics.openTasksCount} open
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-4 space-y-1.5 border-t border-[#222222]/20 pt-3">
-              {data.topThreeTasks.length === 0 ? (
-                <div className="flex items-center justify-between text-xs font-medium text-[#222222]/85">
-                  <span>No Top 3 priorities pinned yet</span>
-                  <Link href="/plan" className="underline font-semibold text-[#222222]">
-                    Pin in Plan
-                  </Link>
-                </div>
-              ) : (
-                data.topThreeTasks.slice(0, 3).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => void toggleTaskDone(t)}
-                    className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs font-semibold text-[#222222] hover:bg-[#222222]/10 cursor-pointer transition-colors"
-                  >
-                    {t.status === 'done' ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    ) : (
-                      <Circle className="h-4 w-4 shrink-0" />
+          <div className="grid grid-cols-7 items-end gap-1.5 h-[108px] pt-2">
+            {data.dailyMomentum.map((day, idx) => {
+              const barH = Math.max(8, day.percent);
+              return (
+                <div
+                  key={day.date}
+                  title={`${day.label}: ${formatMinutesCompact(day.studyMinutes)} · ${day.completedTasks} task${day.completedTasks === 1 ? '' : 's'}`}
+                  className="flex flex-col items-center justify-end gap-1 h-full"
+                >
+                  <span className="arc-mono text-[9px] font-semibold text-[var(--arc-text-muted)]">
+                    {day.percent}%
+                  </span>
+                  <div className="w-full flex-1 flex items-end">
+                    <div
+                      className={cn(
+                        'arc-bar-grow w-full rounded-t-md rounded-b-sm transition-colors',
+                        day.isToday
+                          ? 'bg-[var(--arc-accent)]'
+                          : day.percent > 0
+                            ? 'bg-[var(--arc-accent)]/35'
+                            : 'bg-[var(--arc-surface-muted)]'
+                      )}
+                      style={
+                        {
+                          height: `${barH}%`,
+                          '--bar-idx': idx,
+                        } as React.CSSProperties
+                      }
+                    />
+                  </div>
+                  <span
+                    className={cn(
+                      'text-[9px] font-semibold',
+                      day.isToday ? 'text-[var(--arc-text)]' : 'text-[var(--arc-text-muted)]'
                     )}
-                    <span className="truncate">{t.title}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          </Card>
-        </StaggerItem>
-
-        {/* Top-Right: Command Score Semicircular Gauge */}
-        <StaggerItem index={1}>
-          <Card interactive className="flex flex-col justify-between h-full">
-            <div className="flex items-center justify-between gap-2">
-              <span className="arc-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
-                Command Score
-              </span>
-              <CornerActionLink href="/progress" label="Open Performance Ledger" />
-            </div>
-            <div className="my-2 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="text-center sm:text-left">
-                <div className="font-editorial text-3xl font-medium">
-                  <AnimatedNumber value={data.metrics.dailyProgressPercent} />
-                  <span className="text-sm text-[var(--arc-text-muted)]"> / 100</span>
-                </div>
-                <p className="mt-1 text-xs text-[var(--arc-text-secondary)]">
-                  Calculated strictly from logged study time &amp; completed tasks.
-                </p>
-              </div>
-              <ReadinessGauge
-                value={data.metrics.dailyProgressPercent}
-                label={
-                  data.metrics.dailyProgressPercent === 0
-                    ? 'Awaiting today activity'
-                    : 'Live execution score'
-                }
-                tone={
-                  data.metrics.dailyProgressPercent >= 70
-                    ? 'green'
-                    : data.metrics.dailyProgressPercent >= 35
-                    ? 'amber'
-                    : 'accent'
-                }
-              />
-            </div>
-          </Card>
-        </StaggerItem>
-
-        {/* Bottom-Left: Study Today Hatched Allocation Bar */}
-        <StaggerItem index={2}>
-          <Card interactive className="flex flex-col justify-between h-full">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <BookOpen className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                <span className="arc-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
-                  Study Today
-                </span>
-              </div>
-              <CornerActionLink href="/study" label="Open Study Focus Lab" />
-            </div>
-
-            <div className="mt-3 space-y-2.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="font-editorial text-3xl font-medium">
-                  <AnimatedNumber value={data.metrics.studyMinutesToday} suffix="m" />
-                  <span className="ml-1.5 font-sans text-xs text-[var(--arc-text-muted)]">
-                    / {data.metrics.studyTargetMinutes}m daily goal
+                  >
+                    {day.label}
                   </span>
                 </div>
-                <Badge withStatusIcon tone={studyPct >= 75 ? 'green' : 'accent'}>
-                  {studyPct}%
-                </Badge>
-              </div>
-              <HatchedBar
-                percent={studyPct}
-                color={studyPct >= 75 ? 'green' : 'accent'}
-                heightClass="h-3"
-              />
-            </div>
-
-            <div className="mt-4 flex items-center justify-between border-t border-[var(--arc-border)] pt-2.5 text-xs text-[var(--arc-text-secondary)]">
-              <span>{data.metrics.revisionsDueCount} revisions due today</span>
-              <Link href="/study" className="text-[var(--arc-accent-text)] hover:underline">
-                Start focus session
-              </Link>
-            </div>
-          </Card>
-        </StaggerItem>
-
-        {/* Bottom-Right: Executive Radar */}
-        <StaggerItem index={3}>
-          <Card interactive className="flex flex-col justify-between h-full">
-            <div className="flex items-center justify-between gap-2">
-              <span className="arc-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
-                Executive Radar
-              </span>
-              <CornerActionLink href="/business" label="Open Business Command Desk" />
-            </div>
-
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              <Link
-                href="/plan"
-                className="rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-2.5 hover:border-[var(--arc-border-strong)] transition-colors"
-              >
-                <div className="text-[11px] text-[var(--arc-text-muted)]">Deadlines</div>
-                <div className="arc-mono mt-1 text-lg font-semibold">
-                  {data.upcomingDeadlines.length}
-                </div>
-              </Link>
-              <Link
-                href="/network"
-                className="rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-2.5 hover:border-[var(--arc-border-strong)] transition-colors"
-              >
-                <div className="text-[11px] text-[var(--arc-text-muted)]">Follow-ups</div>
-                <div className="arc-mono mt-1 text-lg font-semibold">
-                  {data.followUpsDue.length}
-                </div>
-              </Link>
-              <Link
-                href="/business"
-                className="rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-2.5 hover:border-[var(--arc-border-strong)] transition-colors"
-              >
-                <div className="text-[11px] text-[var(--arc-text-muted)]">Ventures</div>
-                <div className="arc-mono mt-1 text-lg font-semibold">
-                  {data.projectSummaries.length}
-                </div>
-              </Link>
-            </div>
-
-            <div className="mt-3 flex items-center justify-between border-t border-[var(--arc-border)] pt-2.5 text-xs">
-              <span className="text-[var(--arc-text-secondary)]">
-                {data.metrics.overdueTasksCount > 0
-                  ? `${data.metrics.overdueTasksCount} overdue items require triage`
-                  : 'All deadlines currently inside window'}
-              </span>
-              <Link
-                href="/arc"
-                className="inline-flex items-center gap-1 font-medium text-[var(--arc-accent-text)] hover:underline"
-              >
-                Brief <Command className="h-3 w-3" />
-              </Link>
-            </div>
-          </Card>
-        </StaggerItem>
-      </div>
-
-      {/* Dashboard Toolbar */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--arc-text-secondary)]">
-          <Badge withStatusIcon tone={data.runtime.mode === 'supabase' ? 'green' : 'amber'}>
-            {data.runtime.mode === 'supabase' ? 'Supabase Cloud' : 'Local Private Store'}
-          </Badge>
-          {data.metrics.overdueTasksCount > 0 && (
-            <Badge withStatusIcon tone="red">
-              {data.metrics.overdueTasksCount} overdue
-            </Badge>
-          )}
-        </div>
-        <Button size="sm" variant="ghost" onClick={() => setCustomizeOpen(true)}>
-          <SlidersHorizontal className="h-4 w-4" />
-          Customize Home
-        </Button>
-      </div>
-
-      {/* Configured Widgets Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {orderedWidgets.map((w, idx) => renderWidget(w.id, idx))}
-      </div>
-
-      <Modal
-        open={customizeOpen}
-        onClose={() => setCustomizeOpen(false)}
-        title="Customize Command Center Widgets"
-      >
-        <div className="space-y-2.5">
-          <p className="text-xs text-[var(--arc-text-secondary)]">
-            Show, hide, or reorder your Home Command Center widgets.
-          </p>
-          {widgetsDraft.map((w, idx) => (
-            <div
-              key={w.id}
-              className="flex items-center justify-between gap-2 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3"
-            >
-              <span className="text-sm font-medium">{w.label}</span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => moveWidget(idx, -1)}
-                  disabled={idx === 0}
-                  aria-label={`Move ${w.label} up`}
-                  className="flex h-9 w-9 items-center justify-center rounded-md border border-[var(--arc-border)] disabled:opacity-40 cursor-pointer"
-                >
-                  <ArrowUp className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => moveWidget(idx, 1)}
-                  disabled={idx === widgetsDraft.length - 1}
-                  aria-label={`Move ${w.label} down`}
-                  className="flex h-9 w-9 items-center justify-center rounded-md border border-[var(--arc-border)] disabled:opacity-40 cursor-pointer"
-                >
-                  <ArrowDown className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleWidgetVisibility(w.id)}
-                  aria-label={`Toggle ${w.label} visibility`}
-                  className="flex h-9 w-9 items-center justify-center rounded-md border border-[var(--arc-border)] cursor-pointer"
-                >
-                  {w.visible ? (
-                    <Eye className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                  ) : (
-                    <EyeOff className="h-4 w-4 text-[var(--arc-text-muted)]" />
-                  )}
-                </button>
-              </div>
-            </div>
-          ))}
-          <div className="flex justify-end gap-2 pt-3">
-            <Button variant="secondary" onClick={() => setCustomizeOpen(false)}>
-              Cancel
-            </Button>
-            <Button loading={savingWidgets} onClick={() => void saveWidgets()}>
-              Save Layout
-            </Button>
+              );
+            })}
           </div>
-        </div>
-      </Modal>
+        </section>
 
-      <QuickCaptureModal
-        open={quickOpen}
-        onClose={() => setQuickOpen(false)}
-        onCaptured={() => {
-          showToast({ title: 'Captured into ARC', tone: 'green' });
-          void loadDashboard();
-        }}
-      />
+        {/* Card 7: Active Goal / JEE Mission */}
+        <section
+          className="arc-bento-card arc-stagger-enter p-5 flex flex-col justify-between gap-3"
+          style={{ '--stagger': 7 } as React.CSSProperties}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <GraduationCap className="h-4 w-4 shrink-0 text-[var(--arc-accent-text)]" />
+              <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)] truncate">
+                {data.activeExam ? data.activeExam.name : 'Active Goal'}
+              </h2>
+            </div>
+            <Link
+              href="/study"
+              className="text-[10px] font-semibold text-[var(--arc-accent-text)] hover:underline shrink-0"
+            >
+              Open
+            </Link>
+          </div>
+
+          {!data.activeExam ? (
+            <div className="space-y-2 py-2">
+              <p className="text-xs text-[var(--arc-text-muted)]">
+                Set up your JEE or exam profile in Study to track syllabus progress and countdown.
+              </p>
+              <Link href="/study">
+                <Button size="sm" variant="secondary">
+                  Configure Exam
+                </Button>
+              </Link>
+            </div>
+          ) : (
+            <>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[var(--arc-text-secondary)]">Syllabus progress</span>
+                  <span className="arc-mono font-bold text-[var(--arc-accent-text)]">
+                    {data.activeExam.syllabusPercent}%
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--arc-accent)]/15">
+                  <div
+                    className="h-full rounded-full bg-[var(--arc-accent)] transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    style={{ width: `${data.activeExam.syllabusPercent}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--arc-border)]/70">
+                <div className="min-w-0">
+                  <p className="text-[10px] text-[var(--arc-text-muted)]">Exam date</p>
+                  {data.activeExam.examDate && data.activeExam.daysRemaining !== null ? (
+                    <>
+                      <p className="arc-mono text-base font-bold text-[var(--arc-text)] leading-tight">
+                        {data.activeExam.daysRemaining}d
+                      </p>
+                      <p className="text-[10px] text-[var(--arc-text-muted)] truncate">
+                        {formatShortDate(data.activeExam.examDate)}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-base font-bold text-[var(--arc-text)] leading-tight">
+                        pending
+                      </p>
+                      <p className="text-[10px] text-[var(--arc-text-muted)] truncate">
+                        Confirm date in Study
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <p className="text-[10px] text-[var(--arc-text-muted)]">
+                    {data.activeExam.nextMockName ? 'Next mock' : 'Next revision'}
+                  </p>
+                  <p className="text-xs font-semibold text-[var(--arc-text)] truncate mt-0.5">
+                    {data.activeExam.nextMockName ||
+                      data.activeExam.nextRevisionTitle ||
+                      (data.activeExam.targetScore
+                        ? `Target: ${data.activeExam.targetScore}`
+                        : 'On deck')}
+                  </p>
+                  {data.activeExam.nextMockDate && (
+                    <p className="arc-mono text-[10px] text-[var(--arc-text-muted)]">
+                      {formatShortDate(data.activeExam.nextMockDate)}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+
+      {/* ==================== 4. DAILY QUOTE ==================== */}
+      {data.dailyQuote && (
+        <section
+          className="arc-bento-card arc-stagger-enter p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+          style={{ '--stagger': 8 } as React.CSSProperties}
+        >
+          <div className="min-w-0 space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--arc-accent-text)]">
+              <QuoteIcon className="h-3.5 w-3.5" />
+              Daily Quote
+            </div>
+            <blockquote className="font-editorial text-base sm:text-lg leading-relaxed text-[var(--arc-text)]">
+              &ldquo;{data.dailyQuote.quote_text}&rdquo;
+            </blockquote>
+            <p className="text-xs text-[var(--arc-text-muted)]">
+              — <strong className="text-[var(--arc-text-secondary)]">{data.dailyQuote.author}</strong>
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                const text = `"${data.dailyQuote!.quote_text}" — ${data.dailyQuote!.author}`;
+                await navigator.clipboard.writeText(text).catch(() => {});
+                setCopiedQuote(true);
+                showToast({ title: 'Quote copied', tone: 'green', durationMs: 1800 });
+                window.setTimeout(() => setCopiedQuote(false), 1500);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)]/60 px-3 py-1.5 text-xs font-medium text-[var(--arc-text-secondary)] hover:border-[var(--arc-accent)] hover:text-[var(--arc-text)] transition-colors cursor-pointer"
+            >
+              {copiedQuote ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[var(--arc-success)]" /> Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" /> Copy
+                </>
+              )}
+            </button>
+            <Link
+              href="/quotes"
+              className="inline-flex items-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)]/60 px-3 py-1.5 text-xs font-semibold text-[var(--arc-accent-text)] hover:border-[var(--arc-accent)] transition-colors"
+            >
+              Quotes →
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {/* Compact Utility Footer Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[var(--arc-text-muted)]">
+        <div className="flex flex-wrap items-center gap-2">
+          {data.runtime.mode === 'local' && (
+            <Badge tone="amber">Local Private Store</Badge>
+          )}
+          <span className="inline-flex items-center gap-1.5">
+            <ListTodo className="h-3.5 w-3.5" />
+            {data.metrics.completedTodayCount} completed today
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setQuickOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] px-3 py-1.5 text-xs font-medium text-[var(--arc-text-secondary)] hover:border-[var(--arc-accent)] hover:text-[var(--arc-text)] transition-colors cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" /> Quick Capture
+          </button>
+          <Link
+            href="/arc"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] px-3 py-1.5 text-xs font-medium text-[var(--arc-text-secondary)] hover:border-[var(--arc-accent)] hover:text-[var(--arc-text)] transition-colors"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" /> Ask ARC
+          </Link>
+        </div>
+      </div>
+
+      <QuickCaptureModal open={quickOpen} onClose={() => setQuickOpen(false)} />
     </div>
   );
 }

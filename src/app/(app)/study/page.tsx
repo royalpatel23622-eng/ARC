@@ -8,7 +8,6 @@ import {
   BookOpen,
   CalendarClock,
   CheckCircle2,
-  Clock,
   Layers,
   Pause,
   Play,
@@ -36,6 +35,7 @@ import {
 import { GoogleCalendarModals } from '@/components/calendar/GoogleCalendarModals';
 import { useGoogleCalendarData } from '@/components/calendar/useGoogleCalendarData';
 import { FocusRingProgress, ReadinessGauge } from '@/components/motion/MotionPrimitives';
+import { ArcCompanion } from '@/components/brand/ArcCompanion';
 import { StudyTodoList } from '@/components/study/StudyTodoList';
 import {
   Badge,
@@ -1017,23 +1017,63 @@ function StudyCenterInner() {
       {tab === 'focus' && (
         <div className="space-y-5">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                  <h2 className="text-sm font-semibold">Focus &amp; Pomodoro Timer</h2>
-                  <Badge tone="neutral">{plannedMins} min block</Badge>
+          <Card className="arc-liquid-glass relative overflow-hidden space-y-4 rounded-[24px] p-5 sm:p-6">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-20 -right-16 h-48 w-48 rounded-full opacity-[0.14]"
+              style={{
+                background: 'radial-gradient(circle, var(--arc-accent) 0%, transparent 72%)',
+                filter: 'blur(36px)',
+              }}
+            />
+            <div className="relative flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <ArcCompanion
+                  state={
+                    breakBanner
+                      ? 'success'
+                      : timerStatus === 'running'
+                        ? 'thinking'
+                        : 'idle'
+                  }
+                  animate={timerStatus !== 'paused'}
+                  className="h-12 w-12 shrink-0 drop-shadow-[0_8px_16px_rgba(238,89,81,0.28)]"
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-editorial text-lg font-medium tracking-tight">
+                      Focus &amp; Pomodoro
+                    </h2>
+                    <Badge tone={timerStatus === 'running' ? 'accent' : 'neutral'}>
+                      {timerStatus === 'running'
+                        ? 'Live'
+                        : timerStatus === 'paused'
+                          ? 'Paused'
+                          : `${plannedMins}m block`}
+                    </Badge>
+                  </div>
+                  <p className="text-[11px] text-[var(--arc-text-muted)] truncate">
+                    {timerStatus === 'running'
+                      ? 'Deep focus in progress — ARC is watching the clock'
+                      : timerStatus === 'paused'
+                        ? 'Paused — resume whenever you are ready'
+                        : breakBanner
+                          ? 'Great block! Take a quick breather'
+                          : 'Standalone focus timer · Independent of Study To-Do'}
+                  </p>
                 </div>
-                <p className="text-[11px] text-[var(--arc-text-muted)]">
-                  Standalone focus timer · Independent of Study To-Do completion
-                </p>
               </div>
-              <div className="flex gap-1.5">
+              <div
+                role="tablist"
+                aria-label="Focus timer mode"
+                className="inline-flex items-center gap-1 rounded-full p-1"
+              >
                 {(['focus', 'pomodoro'] as const).map((mode) => (
                   <button
                     key={mode}
                     type="button"
+                    role="tab"
+                    aria-selected={timerMode === mode}
                     disabled={timerStatus !== 'idle'}
                     onClick={() =>
                       setTimerState((prev) => ({
@@ -1041,10 +1081,10 @@ function StudyCenterInner() {
                         mode,
                       }))
                     }
-                    className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-medium capitalize cursor-pointer disabled:opacity-50 ${
+                    className={`min-h-[34px] rounded-full px-3.5 py-1 text-xs font-medium capitalize transition-all cursor-pointer disabled:opacity-50 ${
                       timerMode === mode
-                        ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
-                        : 'bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)]'
+                        ? 'font-semibold'
+                        : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
                     }`}
                   >
                     {mode}
@@ -1065,7 +1105,7 @@ function StudyCenterInner() {
               </div>
             )}
 
-            <div className="flex flex-col items-center justify-center rounded-2xl bg-[var(--arc-surface-muted)]/60 py-3">
+            <div className="relative flex flex-col items-center justify-center rounded-[22px] border border-[var(--arc-border)]/80 bg-[var(--arc-bg)]/55 py-5 px-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
               <FocusRingProgress
                 progressPercent={liveTick.progressPercent}
                 active={timerStatus === 'running'}
@@ -1103,10 +1143,10 @@ function StudyCenterInner() {
                     type="button"
                     disabled={timerStatus !== 'idle'}
                     onClick={() => selectPresetDuration(mins)}
-                    className={`min-h-[36px] rounded-md border px-2.5 text-xs font-medium arc-mono transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    className={`min-h-[36px] rounded-full px-3 text-xs font-medium arc-mono cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                       plannedMins === mins && !durationError
-                        ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)] font-semibold'
-                        : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)]'
+                        ? 'arc-glass-btn-primary font-semibold'
+                        : 'arc-glass-btn-secondary text-[var(--arc-text-secondary)]'
                     }`}
                   >
                     {mins}m

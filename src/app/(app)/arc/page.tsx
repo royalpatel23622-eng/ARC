@@ -163,6 +163,25 @@ export default function ArcAssistantPage() {
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [textError, setTextError] = useState('');
   const [micError, setMicError] = useState('');
+  const [aiSuccessFlash, setAiSuccessFlash] = useState(false);
+  const successFlashTimerRef = useRef<number | null>(null);
+  const triggerAiSuccess = useCallback(() => {
+    setAiSuccessFlash(true);
+    if (successFlashTimerRef.current !== null) {
+      window.clearTimeout(successFlashTimerRef.current);
+    }
+    successFlashTimerRef.current = window.setTimeout(() => {
+      setAiSuccessFlash(false);
+      successFlashTimerRef.current = null;
+    }, 2400);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (successFlashTimerRef.current !== null) {
+        window.clearTimeout(successFlashTimerRef.current);
+      }
+    };
+  }, []);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const autoResizeTextarea = useCallback((el?: HTMLTextAreaElement | null) => {
     const target = el ?? textareaRef.current;
@@ -722,6 +741,7 @@ export default function ArcAssistantPage() {
         const assistantMsg = json.assistantMessage;
         if (assistantMsg && !assistantMsg.pending_action) {
           setState(prev => prev && ({ ...prev, messages: prev.messages.map(m => m.id === assistantMsg.id ? assistantMsg : m) }));
+          triggerAiSuccess();
         }
         if (assistantMsg && Array.isArray(json.clarificationOptions) && json.clarificationOptions.length > 0) {
           setClarifyOptionsByMsg((prev) => ({
@@ -807,6 +827,7 @@ export default function ArcAssistantPage() {
       showToast,
       speakCleanText,
       speechSupported,
+      triggerAiSuccess,
       activeConversationId,
       stopListening,
       stopSpeaking,
@@ -1450,7 +1471,11 @@ export default function ArcAssistantPage() {
         ? micError
           ? 'error'
           : 'idle'
-        : consoleState;
+        : textError && consoleState === 'idle'
+          ? 'error'
+          : aiSuccessFlash && consoleState === 'idle'
+            ? 'success'
+            : consoleState;
 
   const hasConversation = state.messages.length > 0;
   const isOverLimit = prompt.length > CHAT_MESSAGE_MAX_CHARS;
@@ -1483,11 +1508,11 @@ export default function ArcAssistantPage() {
       : [{ id: state.model, label: state.model }, ...modelOptions];
 
   return (
-    <div ref={pageScopeRef} className="h-full min-h-0 flex flex-col gap-2 overflow-hidden">
+    <div ref={pageScopeRef} className="mx-auto w-full max-w-[1440px] h-full min-h-0 flex flex-col gap-2.5 overflow-hidden">
       {/* Compact One-Line Header */}
       <header
         data-arc-header
-        className="shrink-0 flex items-center justify-between gap-2 rounded-2xl border border-[var(--arc-border)] bg-[var(--arc-surface)]/90 px-3 py-1.5 sm:px-4 backdrop-blur-md shadow-[var(--arc-shadow)]"
+        className="shrink-0 flex items-center justify-between gap-2 rounded-full arc-liquid-glass px-3.5 py-1.5 sm:px-4"
       >
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="font-editorial text-lg sm:text-xl font-medium tracking-tight text-[var(--arc-text)] whitespace-nowrap truncate">
@@ -1546,7 +1571,7 @@ export default function ArcAssistantPage() {
       {/* Main 2-Column Workspace: Chat + Collapsible Right History Sidebar */}
       <div className="flex-1 min-h-0 flex gap-3 overflow-hidden">
         {/* Main Soft-Glass Chat Panel */}
-        <section className="relative flex-1 min-w-0 min-h-0 flex flex-col rounded-[24px] border border-[var(--arc-border)] bg-[var(--arc-surface)]/92 text-[var(--arc-text)] overflow-hidden shadow-[var(--arc-shadow)]">
+        <section className="relative flex-1 min-w-0 min-h-0 flex flex-col rounded-[28px] arc-liquid-glass text-[var(--arc-text)] overflow-hidden">
           {/* Subtle theme-aware ambient glow */}
           <div
             aria-hidden="true"
@@ -1578,7 +1603,9 @@ export default function ArcAssistantPage() {
                 />
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-[var(--arc-text)] truncate">
-                    {getOrbStatusLabel(orbVisualState, continuousMode, interimCaption)}
+                    {orbVisualState === 'error' && !micError
+                      ? 'Request failed · Check message below'
+                      : getOrbStatusLabel(orbVisualState, continuousMode, interimCaption)}
                   </p>
                   <p className="text-[10px] text-[var(--arc-text-muted)] truncate">
                     {state.configured ? state.model : 'Provider not configured'}

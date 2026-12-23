@@ -1,8 +1,36 @@
-<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect x="1.5" y="1.5" width="61" height="61" rx="6" fill="#222222" stroke="#363532" stroke-width="1.5"/>
-  <path d="M15.2 46.2 A22 22 0 0 1 26.5 10.7" stroke="#FAF3E1" stroke-width="4" stroke-linecap="round"/>
-  <path d="M37.5 10.7 A22 22 0 0 1 48.8 46.2" stroke="#FAF3E1" stroke-width="4" stroke-linecap="round"/>
-  <path d="M22.2 46.5 L32 20.5 L41.8 46.5" stroke="#FAF3E1" stroke-width="4" stroke-linecap="round" stroke-linejoin="miter"/>
-  <path d="M26.2 38.6 Q32 34.4 37.8 38.6" stroke="#FF6D1F" stroke-width="3.8" stroke-linecap="round"/>
-  <circle cx="32" cy="10" r="2.8" fill="#FF6D1F"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 768 768" role="img" aria-labelledby="title desc">
+<title id="title">ARC AI companion</title>
+<desc id="desc">Coral-red arch-shaped mascot with glossy eyes, raised brow, smirk and goatee.</desc>
+<defs>
+  <path id="silhouette" d="M384 94C236 94 130 238 81 401C39 541 53 625 149 658C224 685 294 665 339 611C357 591 370 581 384 581C398 581 411 591 429 611C474 665 544 685 619 658C715 625 729 541 687 401C638 238 532 94 384 94Z"/>
+  <clipPath id="bodyClip"><use href="#silhouette"/></clipPath>
+  <radialGradient id="body" cx="37%" cy="20%" r="84%">
+    <stop offset="0" stop-color="#ff8a7d"/>
+    <stop offset=".48" stop-color="#ee5951"/>
+    <stop offset=".78" stop-color="#db403b"/>
+    <stop offset="1" stop-color="#992925"/>
+  </radialGradient>
+  <radialGradient id="notch" cx="50%" cy="83%" r="28%">
+    <stop offset="0" stop-color="#6d161c" stop-opacity=".8"/><stop offset=".64" stop-color="#ac2528" stop-opacity=".38"/><stop offset="1" stop-color="#c93232" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="eye" cx="32%" cy="22%" r="90%"><stop stop-color="#354050"/><stop offset=".45" stop-color="#131c2b"/><stop offset="1" stop-color="#050910"/></radialGradient>
+  <linearGradient id="face" x1="0" x2=".2" y1="0" y2="1"><stop stop-color="#343136"/><stop offset="1" stop-color="#17171c"/></linearGradient>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency=".6" numOctaves="3" stitchTiles="stitch" result="noise"/>
+    <feColorMatrix in="noise" type="saturate" values="0"/>
+    <feComponentTransfer><feFuncA type="linear" slope=".28"/></feComponentTransfer>
+  </filter>
+</defs>
+<g id="body">
+  <use href="#silhouette" fill="url(#body)"/>
+  <use href="#silhouette" fill="url(#notch)"/>
+  <g clip-path="url(#bodyClip)" opacity=".54"><rect width="768" height="768" filter="url(#grain)" opacity=".72"/></g>
+</g>
+<g id="face">
+  <g id="left-eye"><ellipse cx="283" cy="362" rx="48" ry="36" fill="#751f26" opacity=".35" transform="translate(0 4)"/><ellipse cx="283" cy="362" rx="48" ry="32" fill="url(#eye)" /><ellipse cx="266" cy="347" rx="11.5" ry="12" fill="#fff" opacity=".94"/><ellipse cx="310" cy="361" rx="9" ry="7" fill="#e8e2e2" opacity=".8"/><circle cx="297" cy="376" r="4.7" fill="#fff"/></g>
+  <g id="right-eye"><ellipse cx="486" cy="360" rx="48" ry="45" fill="#751f26" opacity=".35" transform="translate(0 5)"/><ellipse cx="486" cy="360" rx="47" ry="41" fill="url(#eye)"/><ellipse cx="469" cy="343" rx="12" ry="12.8" fill="#fff" opacity=".96"/><ellipse cx="505" cy="358" rx="9" ry="8" fill="#e8e2e2" opacity=".8"/><circle cx="498" cy="375" r="4.7" fill="#fff"/></g>
+  <g id="brows" fill="none" stroke="url(#face)" stroke-width="15" stroke-linecap="round"><path id="brow-left" d="M240 309Q279 295 323 321"/><path id="brow-right" d="M438 301Q480 273 521 294"/></g>
+  <path id="smirk" d="M349 432Q388 459 425 422" fill="none" stroke="#28252b" stroke-width="11" stroke-linecap="round"/>
+  <path id="goatee" d="M384 455C402 455 405 470 396 480L384 490 372 480C363 470 366 455 384 455Z" fill="url(#face)"/>
+</g>
 </svg>

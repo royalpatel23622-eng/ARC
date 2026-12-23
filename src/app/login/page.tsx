@@ -120,7 +120,12 @@ export default function LoginPage() {
     <div className="min-h-dvh flex flex-col bg-[var(--arc-bg)] text-[var(--arc-text)]">
       {/* Top Minimal Onboarding Header */}
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 sm:px-6 pt-5 pb-2">
-        <ArcLogo variant="lockup" markClassName="h-8 w-8" />
+        <div className="arc-liquid-glass-pill inline-flex h-11 items-center gap-2 rounded-full px-3.5">
+          <ArcLogo variant="mark" markClassName="h-7 w-7" />
+          <span className="font-editorial text-[15px] font-medium tracking-tight text-[var(--arc-text)]">
+            ARC
+          </span>
+        </div>
         <button
           type="button"
           onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}

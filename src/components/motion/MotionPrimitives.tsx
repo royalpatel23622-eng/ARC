@@ -1,7 +1,11 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import gsap from 'gsap';
+import { useGSAP } from '@gsap/react';
 import { cn } from '@/components/ui/Primitives';
+
+gsap.registerPlugin(useGSAP);
 
 /**
  * Inert stub retained for compatibility so dark/light matte canvas has zero ambient orbs.
@@ -11,7 +15,7 @@ export function LiquidBackground() {
 }
 
 /**
- * Calm opacity route transition respecting prefers-reduced-motion.
+ * Smooth GSAP route transition respecting prefers-reduced-motion.
  */
 export function PageTransition({
   routeKey,
@@ -22,8 +26,26 @@ export function PageTransition({
   className?: string;
   children: React.ReactNode;
 }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        if (!ref.current) return;
+        gsap.fromTo(
+          ref.current,
+          { opacity: 0, y: 8 },
+          { opacity: 1, y: 0, duration: 0.26, ease: 'power2.out', clearProps: 'transform,opacity' }
+        );
+      });
+      return () => mm.revert();
+    },
+    { scope: ref, dependencies: [routeKey] }
+  );
+
   return (
-    <div key={routeKey} className={cn('arc-page-enter', className)}>
+    <div ref={ref} key={routeKey} className={cn('arc-page-enter', className)}>
       {children}
     </div>
   );

@@ -1,104 +1,37 @@
 import React from 'react';
 import { cn } from '@/components/ui/Primitives';
+import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
 
 export type ArcLogoTone = 'auto' | 'dark' | 'light' | 'mono';
 
 /**
- * Geometric ARC Symbol:
- * - Calibrated split command arch
- * - Architectural hollow apex legs
- * - ARC Orange horizon chord (#FF6D1F) intersecting the interior
+ * ARC Mascot Brand Mark (uses the detailed coral-red arch companion SVG).
  */
 export function ArcMark({
   className,
-  tone = 'auto',
-  framed = true,
+  state = 'idle',
+  animate = true,
   title = 'ARC emblem',
 }: {
   className?: string;
   tone?: ArcLogoTone;
   framed?: boolean;
+  state?: ArcCompanionState;
+  animate?: boolean;
   title?: string;
 }) {
-  const isMono = tone === 'mono';
-  const strokePrimary = isMono
-    ? 'currentColor'
-    : tone === 'light'
-    ? '#222222'
-    : '#FAF3E1';
-  const accentColor = isMono ? 'currentColor' : '#FF6D1F';
-  const bgFill = framed
-    ? isMono
-      ? 'transparent'
-      : tone === 'light'
-      ? '#F5E7C6'
-      : '#222222'
-    : 'transparent';
-  const frameStroke = framed
-    ? isMono
-      ? 'currentColor'
-      : tone === 'light'
-      ? '#D8C8A3'
-      : '#363532'
-    : 'none';
-
   return (
-    <svg
-      viewBox="0 0 64 64"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      role="img"
-      aria-label={title}
-      className={cn('shrink-0', className)}
-    >
-      {framed && (
-        <rect
-          x="1.5"
-          y="1.5"
-          width="61"
-          height="61"
-          rx="6"
-          fill={bgFill}
-          stroke={frameStroke}
-          strokeWidth="1.5"
-        />
-      )}
-      {/* Split 260° precision command arch framing top keystone */}
-      <path
-        d="M15.2 46.2 A22 22 0 0 1 26.5 10.7"
-        stroke={strokePrimary}
-        strokeWidth="3.8"
-        strokeLinecap="round"
-      />
-      <path
-        d="M37.5 10.7 A22 22 0 0 1 48.8 46.2"
-        stroke={strokePrimary}
-        strokeWidth="3.8"
-        strokeLinecap="round"
-      />
-      {/* Hollow architectural apex */}
-      <path
-        d="M22.2 46.5 L32 20.5 L41.8 46.5"
-        stroke={strokePrimary}
-        strokeWidth="3.8"
-        strokeLinecap="round"
-        strokeLinejoin="miter"
-      />
-      {/* Burnt-orange horizon arc chord */}
-      <path
-        d="M26.2 38.6 Q32 34.4 37.8 38.6"
-        stroke={accentColor}
-        strokeWidth="3.6"
-        strokeLinecap="round"
-      />
-      {/* Precision orbital keystone node centered in upper breach */}
-      <circle cx="32" cy="10" r="2.7" fill={accentColor} />
-    </svg>
+    <ArcCompanion
+      state={state}
+      animate={animate}
+      title={title}
+      className={cn('h-9 w-9', className)}
+    />
   );
 }
 
 /**
- * Custom Geometric ARC Wordmark (vector paths tuned to the symbol's arc tension).
+ * Custom Geometric ARC Wordmark (vector paths tuned to the brand typography).
  */
 export function ArcWordmark({
   className,
@@ -177,6 +110,8 @@ export function ArcLogo({
   clearSpace = false,
   className,
   markClassName,
+  state = 'idle',
+  animate = true,
 }: {
   variant?: 'mark' | 'wordmark' | 'lockup';
   tone?: ArcLogoTone;
@@ -184,11 +119,15 @@ export function ArcLogo({
   clearSpace?: boolean;
   className?: string;
   markClassName?: string;
+  state?: ArcCompanionState;
+  animate?: boolean;
 }) {
   if (variant === 'mark') {
     return (
       <ArcMark
         tone={tone}
+        state={state}
+        animate={animate}
         className={cn('h-9 w-9', clearSpace && 'p-1', className, markClassName)}
       />
     );
@@ -201,12 +140,17 @@ export function ArcLogo({
   return (
     <div
       className={cn(
-        'inline-flex items-center gap-3',
+        'inline-flex items-center gap-2.5',
         clearSpace && 'px-4 py-2',
         className
       )}
     >
-      <ArcMark tone={tone} className={cn('h-9 w-9', markClassName)} />
+      <ArcMark
+        tone={tone}
+        state={state}
+        animate={animate}
+        className={cn('h-9 w-9', markClassName)}
+      />
       <div className="flex flex-col">
         <ArcWordmark tone={tone} className="h-[18px] w-auto" />
         {subtitle && (
