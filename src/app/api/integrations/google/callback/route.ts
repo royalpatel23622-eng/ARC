@@ -237,7 +237,14 @@ export async function GET(request: Request) {
     return redirectWithClear(request, safeReturnTo, {
       google: 'connected',
     });
-  } catch {
+  } catch (err) {
+    const correlationId = crypto.randomUUID();
+    const msg = err instanceof Error ? err.message : 'unknown_error';
+    console.error('[ARC Google OAuth] Token exchange failed', {
+      code: 'oauth_exchange_failed',
+      correlationId,
+      detail: msg.slice(0, 120),
+    });
     return redirectWithClear(request, safeReturnTo, {
       google_error: 'oauth_exchange_failed',
     });

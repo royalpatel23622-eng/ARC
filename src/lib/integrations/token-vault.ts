@@ -3,7 +3,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
-import { getSupabasePublicConfig, isSupabaseConfigured } from '@/lib/config';
+import {
+  getSupabasePublicConfig,
+  isSupabaseConfigured,
+  resolveSupabaseServiceRoleKey,
+} from '@/lib/config';
 import {
   decryptRefreshToken,
   encryptRefreshToken,
@@ -88,10 +92,10 @@ export function buildServiceRoleClientOptions(serviceRoleKey: string) {
  */
 function createServiceRoleVaultClient() {
   const sb = getSupabasePublicConfig();
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+  const serviceRoleKey = resolveSupabaseServiceRoleKey();
   if (!sb.configured || !serviceRoleKey) {
     throw new Error(
-      'SUPABASE_SERVICE_ROLE_KEY is required on the server to access the encrypted integration token vault.'
+      'SUPABASE_SERVICE_ROLE_KEY is required on the server to access the encrypted integration token vault (must be a secret/service_role key, not sb_publishable_).'
     );
   }
   return createClient(sb.url, serviceRoleKey, buildServiceRoleClientOptions(serviceRoleKey));

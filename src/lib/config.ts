@@ -230,10 +230,27 @@ export function getGoogleOAuthConfig(): GoogleOAuthConfig {
   };
 }
 
+/**
+ * Resolves the server-only Supabase admin key safely.
+ * Rejects mistakenly configured publishable (`sb_publishable_...`) keys and falls back
+ * to `SUPABASE_SECRET_KEY` (provided by the Supabase Vercel integration) when valid.
+ */
+export function resolveSupabaseServiceRoleKey(): string {
+  const primary = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+  if (primary && !primary.startsWith('sb_publishable_')) {
+    return primary;
+  }
+  const fallback = process.env.SUPABASE_SECRET_KEY?.trim() || '';
+  if (fallback && !fallback.startsWith('sb_publishable_')) {
+    return fallback;
+  }
+  return '';
+}
+
 export function isIntegrationVaultConfigured(): boolean {
   const rawKey = process.env.ARC_INTEGRATION_ENCRYPTION_KEY?.trim() || '';
   if (!rawKey) return false;
-  if (isSupabaseConfigured() && !process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
+  if (isSupabaseConfigured() && !resolveSupabaseServiceRoleKey()) {
     return false;
   }
   return true;

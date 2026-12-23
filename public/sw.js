@@ -1,8 +1,9 @@
-const CACHE_NAME = 'arc-shell-v1';
+const CACHE_NAME = 'arc-shell-v2';
 const SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/badge-96.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -92,8 +93,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
+      icon: '/icons/icon-192.png?v=2',
+      badge: '/icons/badge-96.png?v=2',
       tag: payload.tag,
       renotify: true,
       data: {
