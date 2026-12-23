@@ -29,7 +29,16 @@ import {
 import {
   CHAT_MESSAGE_MAX_CHARS,
   CHAT_MESSAGE_TOO_LONG_ERROR,
+  isLongPlanningInstruction,
+  isPlannerDraftReply,
 } from '@/lib/planner/intent';
+import { PlannerLlmError } from '@/lib/planner/llm';
+import {
+  compileAndSavePlannerDraft,
+  formatPlannerDraftSummary,
+  getActivePlannerDraft,
+  listSavedPlanManifests,
+} from '@/lib/planner/service';
 import type { AiPendingAction } from '@/lib/types';
 import { isProviderConfigured } from '@/models/registry';
 import { listProviderHealthStatuses, routeAndCompleteModel } from '@/models/router';
@@ -59,8 +68,12 @@ export async function GET(request: Request) {
       })
     : [];
 
-  const endpointCfg = getAiEndpointConfig();
-  const prefState = await getAgentPreferencesSafe(repo, auth.user.id);
+  const [endpointCfg, prefState, plannerDraft, savedPlans] = [
+    getAiEndpointConfig(),
+    await getAgentPreferencesSafe(repo, auth.user.id),
+    await getActivePlannerDraft(repo, auth.user.id, activeConvId),
+    await listSavedPlanManifests(repo, auth.user.id),
+  ];
   const preferredProvider = (prefState.preferences.default_provider || 'groq') as ModelProviderId;
   const anyModelConfigured = isProviderConfigured(preferredProvider) || isProviderConfigured('groq');
 
@@ -72,6 +85,8 @@ export async function GET(request: Request) {
     conversations,
     activeConversationId: activeConvId,
     messages,
+    plannerDraft,
+    savedPlans: savedPlans.slice(0, 10),
   });
 }
 
@@ -116,6 +131,66 @@ export async function POST(request: Request) {
     action_status: null,
     sources: [],
   });
+
+  // Planner Mode MUST run before all keyword routers (planCommand, calendar, task deletion, desktop control).
+  const activeDraft = await getActivePlannerDraft(repo, auth.user.id, conversationId);
+  const startNewPlan = isLongPlanningInstruction(parsed.data.message);
+  const refineActiveDraft = !startNewPlan && isPlannerDraftReply(parsed.data.message, Boolean(activeDraft));
+  if (startNewPlan || refineActiveDraft) {
+    try {
+      const draft = await compileAndSavePlannerDraft({
+        repo,
+        userId: auth.user.id,
+        profile,
+        conversationId,
+        message: parsed.data.message,
+        existingDraft: refineActiveDraft ? activeDraft : null,
+      });
+      const content = formatPlannerDraftSummary(draft);
+      const assistantMsg = await repo.insert('ai_messages', auth.user.id, {
+        conversation_id: conversationId,
+        role: 'assistant',
+        content,
+        pending_action: null,
+        action_status: null,
+        sources: [{ type: 'planner', id: draft.plan_id, title: draft.expanded.title }],
+      });
+      await repo.update('ai_conversations', auth.user.id, conversationId, {});
+      const savedPlans = await listSavedPlanManifests(repo, auth.user.id);
+      return NextResponse.json({
+        conversationId,
+        userMessage: userMsg,
+        assistantMessage: assistantMsg,
+        plannerDraft: draft,
+        savedPlans: savedPlans.slice(0, 10),
+      });
+    } catch (err) {
+      const isRateLimit = err instanceof PlannerLlmError && err.code === 'rate_limited';
+      const errText =
+        err instanceof Error
+          ? err.message
+          : 'Planner could not compile this instruction. No partial plan was saved.';
+      const errAssistant = await repo.insert('ai_messages', auth.user.id, {
+        conversation_id: conversationId,
+        role: 'assistant',
+        content: `Planner error: ${errText}`,
+        pending_action: null,
+        action_status: null,
+        sources: [{ type: 'planner', id: 'planner-error', title: 'Planner Mode' }],
+      });
+      await repo.update('ai_conversations', auth.user.id, conversationId, {});
+      return NextResponse.json(
+        {
+          error: errText,
+          conversationId,
+          userMessage: userMsg,
+          assistantMessage: errAssistant,
+          plannerDraft: activeDraft,
+        },
+        { status: isRateLimit ? 429 : 502 }
+      );
+    }
+  }
 
   const planned = stageTimer('planning');
   const plan = planCommand(parsed.data.message);
