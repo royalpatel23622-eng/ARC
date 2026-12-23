@@ -164,7 +164,7 @@ const studyActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('update_chapter'),
     id: z.string().min(1),
-    status: z.enum(['not_started', 'in_progress', 'completed', 'needs_revision']).optional(),
+    status: z.enum(['not_started', 'in_progress', 'completed', 'needs_revision', 'skipped']).optional(),
     confidence: z.number().int().min(1).max(5).optional(),
     notes: z.string().optional(),
   }),
@@ -177,7 +177,7 @@ const studyActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('update_topic'),
     id: z.string().min(1),
-    status: z.enum(['not_started', 'in_progress', 'completed', 'needs_revision']).optional(),
+    status: z.enum(['not_started', 'in_progress', 'completed', 'needs_revision', 'skipped']).optional(),
     confidence: z.number().int().min(1).max(5).optional(),
     notes: z.string().optional(),
   }),

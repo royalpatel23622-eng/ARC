@@ -1420,6 +1420,7 @@ function StudyCenterInner() {
                 <option value="in_progress">In Progress</option>
                 <option value="completed">Completed</option>
                 <option value="needs_revision">Needs Revision</option>
+                <option value="skipped">Intentionally Skipped</option>
               </Select>
               <div className="flex gap-2">
                 <Input
@@ -1506,6 +1507,7 @@ function StudyCenterInner() {
                                 <option value="in_progress">In Progress</option>
                                 <option value="completed">Completed</option>
                                 <option value="needs_revision">Needs Revision</option>
+                                <option value="skipped">Intentionally Skipped</option>
                               </Select>
                               <Select
                                 value={ch.confidence}
@@ -1565,6 +1567,7 @@ function StudyCenterInner() {
                                     <option value="in_progress">In Progress</option>
                                     <option value="completed">Completed</option>
                                     <option value="needs_revision">Needs Revision</option>
+                                    <option value="skipped">Intentionally Skipped</option>
                                   </Select>
                                 </div>
                               ))}

@@ -131,6 +131,10 @@ export interface Task {
   priority: TaskPriority;
   due_date: string | null;
   start_date: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  plan_id?: string | null;
+  plan_item_key?: string | null;
   is_top_three: boolean;
   project_id: string | null;
   goal_id: string | null;
@@ -161,7 +165,12 @@ export interface Exam {
   updated_at: string;
 }
 
-export type SyllabusStatus = 'not_started' | 'in_progress' | 'completed' | 'needs_revision';
+export type SyllabusStatus =
+  | 'not_started'
+  | 'in_progress'
+  | 'completed'
+  | 'needs_revision'
+  | 'skipped';
 
 export interface Subject {
   id: string;
@@ -240,6 +249,8 @@ export interface Revision {
   confidence_after: number | null;
   revision_count: number;
   last_revised_at: string | null;
+  plan_id?: string | null;
+  plan_item_key?: string | null;
   created_at: string;
   updated_at: string;
 }

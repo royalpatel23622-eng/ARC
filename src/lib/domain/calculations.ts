@@ -165,7 +165,7 @@ export function calculateSyllabusProgress(
         items.push(ch);
       }
     }
-    const totalItems = items.length;
+    const totalItems = items.filter((i) => i.status !== 'skipped').length;
     const completedItems = items.filter((i) => i.status === 'completed').length;
     const inProgressItems = items.filter((i) => i.status === 'in_progress').length;
     const needsRevisionItems = items.filter((i) => i.status === 'needs_revision').length;

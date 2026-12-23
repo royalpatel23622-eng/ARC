@@ -11,6 +11,8 @@ const createTaskSchema = z.object({
   priority: z.enum(['low', 'medium', 'high', 'urgent']).optional().default('medium'),
   due_date: z.string().nullable().optional().default(null),
   start_date: z.string().nullable().optional().default(null),
+  start_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional().default(null),
+  end_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional().default(null),
   is_top_three: z.boolean().optional().default(false),
   project_id: z.string().nullable().optional().default(null),
   goal_id: z.string().nullable().optional().default(null),

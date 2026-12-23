@@ -11,6 +11,8 @@ const updateTaskSchema = z.object({
   priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
   due_date: z.string().nullable().optional(),
   start_date: z.string().nullable().optional(),
+  start_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+  end_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
   is_top_three: z.boolean().optional(),
   project_id: z.string().nullable().optional(),
   goal_id: z.string().nullable().optional(),
