@@ -1,5 +1,9 @@
 import { extractTemporalInfo } from '@/lib/ai/date-parser';
 import { structuredPendingActionSchema, type ValidatedPendingAction } from '@/lib/ai/schemas';
+import {
+  hasUnnegatedDeleteVerb,
+  isLongPlanningInstruction,
+} from '@/lib/planner/intent';
 import type { ArcRepository } from '@/lib/db/repository';
 import {
   addDaysToDateOnly,
@@ -32,9 +36,13 @@ export type TaskDeletionResolution =
     };
 
 export function isTaskDeletionIntent(message: string): boolean {
-  const lower = message.trim().toLowerCase();
-  if (!lower) return false;
-  return /\b(delete|remove|trash|clear|erase|drop)\b/.test(lower) && /\b(task|tasks)\b/.test(lower);
+  const trimmed = message.trim();
+  if (!trimmed) return false;
+  // Long or multi-section planning instructions must never be treated as deletion requests.
+  if (trimmed.length > 280 || isLongPlanningInstruction(trimmed)) return false;
+  const lower = trimmed.toLowerCase();
+  if (!/\b(task|tasks)\b/.test(lower)) return false;
+  return hasUnnegatedDeleteVerb(trimmed);
 }
 
 function normalizePhrase(input: string): string {

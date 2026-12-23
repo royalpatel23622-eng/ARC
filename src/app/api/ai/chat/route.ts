@@ -26,6 +26,10 @@ import {
   isTaskDeletionIntent,
   resolveTaskDeletionQuery,
 } from '@/lib/ai/task-deletion';
+import {
+  CHAT_MESSAGE_MAX_CHARS,
+  CHAT_MESSAGE_TOO_LONG_ERROR,
+} from '@/lib/planner/intent';
 import type { AiPendingAction } from '@/lib/types';
 import { isProviderConfigured } from '@/models/registry';
 import { listProviderHealthStatuses, routeAndCompleteModel } from '@/models/router';
@@ -73,7 +77,10 @@ export async function GET(request: Request) {
 
 const sendMessageSchema = z.object({
   conversationId: z.string().nullable().optional().default(null),
-  message: z.string().min(1, 'Message cannot be empty').max(4000),
+  message: z
+    .string()
+    .min(1, 'Message cannot be empty')
+    .max(CHAT_MESSAGE_MAX_CHARS, CHAT_MESSAGE_TOO_LONG_ERROR),
   newChat: z.boolean().optional().default(false),
 });
 
