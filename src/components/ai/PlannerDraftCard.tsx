@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import React, { useState } from 'react';
 import {
@@ -52,11 +52,11 @@ export function PlannerDraftCard({
   return (
     <div className="space-y-3 pt-2">
       {draft && (
-        <div className="w-full rounded-2xl border border-[#FF6D1F]/45 bg-[#16161B] p-4 sm:p-5 text-[#FAF3E1] space-y-4">
+        <div className="w-full rounded-2xl border border-[var(--arc-accent)]/45 bg-[var(--arc-surface)] p-4 sm:p-5 text-[var(--arc-text)] space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[#FF6D1F]">
+                <span className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-accent-text)]">
                   Planner Mode Draft
                 </span>
                 <Badge
@@ -71,21 +71,21 @@ export function PlannerDraftCard({
                   {draft.status === 'needs_clarification'
                     ? 'Needs clarification'
                     : draft.status === 'partially_failed'
-                      ? 'Partial save — retry safe'
+                      ? 'Partial save â€” retry safe'
                       : 'Ready to approve'}
                 </Badge>
               </div>
               <h3 className="text-base font-semibold break-words">{draft.expanded.title}</h3>
-              <p className="text-xs text-[#A39E93] flex flex-wrap items-center gap-3">
+              <p className="text-xs text-[var(--arc-text-muted)] flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-1">
-                  <Calendar className="h-3.5 w-3.5 text-[#FF6D1F]" />
-                  {draft.expanded.date_range.start_date} → {draft.expanded.date_range.end_date} (
+                  <Calendar className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" />
+                  {draft.expanded.date_range.start_date} â†’ {draft.expanded.date_range.end_date} (
                   {draft.expanded.total_days} days, {draft.expanded.timezone})
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5 text-[#FF6D1F]" />
+                  <Clock className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" />
                   avg {formatHours(draft.expanded.stats.avg_daily_minutes)}/day (
-                  {formatHours(draft.expanded.stats.min_daily_minutes)}–
+                  {formatHours(draft.expanded.stats.min_daily_minutes)}â€“
                   {formatHours(draft.expanded.stats.max_daily_minutes)})
                 </span>
               </p>
@@ -94,20 +94,20 @@ export function PlannerDraftCard({
 
           {/* Summary KPI Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-            <div className="rounded-xl border border-[#2B2B33] bg-[#1C1C22] p-2.5">
-              <div className="text-[#A39E93] text-[10px] uppercase tracking-wider">Tasks</div>
+            <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-2.5">
+              <div className="text-[var(--arc-text-muted)] text-[10px] uppercase tracking-wider">Tasks</div>
               <div className="text-base font-semibold">{draft.expanded.stats.total_tasks}</div>
             </div>
-            <div className="rounded-xl border border-[#2B2B33] bg-[#1C1C22] p-2.5">
-              <div className="text-[#A39E93] text-[10px] uppercase tracking-wider">Revisions</div>
+            <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-2.5">
+              <div className="text-[var(--arc-text-muted)] text-[10px] uppercase tracking-wider">Revisions</div>
               <div className="text-base font-semibold">{draft.expanded.stats.total_revisions}</div>
             </div>
-            <div className="rounded-xl border border-[#2B2B33] bg-[#1C1C22] p-2.5">
-              <div className="text-[#A39E93] text-[10px] uppercase tracking-wider">Planned Mocks</div>
+            <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-2.5">
+              <div className="text-[var(--arc-text-muted)] text-[10px] uppercase tracking-wider">Planned Mocks</div>
               <div className="text-base font-semibold">{draft.expanded.stats.planned_mocks}</div>
             </div>
-            <div className="rounded-xl border border-[#2B2B33] bg-[#1C1C22] p-2.5">
-              <div className="text-[#A39E93] text-[10px] uppercase tracking-wider">Conflicts</div>
+            <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-2.5">
+              <div className="text-[var(--arc-text-muted)] text-[10px] uppercase tracking-wider">Conflicts</div>
               <div
                 className={`text-base font-semibold ${
                   draft.conflicts.length > 0 ? 'text-[#FBBF24]' : 'text-[#6EE7B7]'
@@ -122,19 +122,19 @@ export function PlannerDraftCard({
           {(draft.expanded.daily_study_goal_minutes ||
             draft.expanded.constraints.no_new_chapters_from ||
             draft.expanded.skipped_chapters.length > 0) && (
-            <div className="flex flex-wrap gap-2 text-[11px] text-[#E5DEC9]">
+            <div className="flex flex-wrap gap-2 text-[11px] text-[var(--arc-text-secondary)]">
               {draft.expanded.daily_study_goal_minutes && (
-                <span className="rounded-full border border-[#34343D] bg-[#202026] px-2.5 py-0.5">
+                <span className="rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-0.5">
                   Daily goal: {draft.expanded.daily_study_goal_minutes} min
                 </span>
               )}
               {draft.expanded.constraints.no_new_chapters_from && (
-                <span className="rounded-full border border-[#34343D] bg-[#202026] px-2.5 py-0.5">
+                <span className="rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-0.5">
                   No new chapters from {draft.expanded.constraints.no_new_chapters_from}
                 </span>
               )}
               {draft.expanded.skipped_chapters.length > 0 && (
-                <span className="rounded-full border border-[#34343D] bg-[#202026] px-2.5 py-0.5">
+                <span className="rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-0.5">
                   Skipped chapters: {draft.expanded.skipped_chapters.length}
                 </span>
               )}
@@ -142,8 +142,8 @@ export function PlannerDraftCard({
           )}
 
           {draft.expanded.unsupported_items.length > 0 && (
-            <div className="rounded-xl border border-[#3B3B45] bg-[#1B1B21] p-3 space-y-1 text-xs text-[#D4CFC2]">
-              <div className="font-semibold text-[#F5E7C6]">Notes / Cannot be auto-stored</div>
+            <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 space-y-1 text-xs text-[var(--arc-text-secondary)]">
+              <div className="font-semibold text-[var(--arc-text-secondary)]">Notes / Cannot be auto-stored</div>
               <ul className="list-disc pl-4 space-y-0.5">
                 {draft.expanded.unsupported_items.map((item, idx) => (
                   <li key={idx}>{item}</li>
@@ -179,7 +179,7 @@ export function PlannerDraftCard({
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 {draft.conflicts.length} scheduling conflict(s) detected
               </div>
-              <ul className="space-y-1 max-h-36 overflow-y-auto text-[#F5E7C6]">
+              <ul className="space-y-1 max-h-36 overflow-y-auto text-[var(--arc-text-secondary)]">
                 {draft.conflicts.slice(0, 12).map((c, idx) => (
                   <li key={idx} className="leading-snug">
                     <span className="arc-mono text-[10px] text-[#FCD34D]">{c.date}</span>{' '}
@@ -189,7 +189,7 @@ export function PlannerDraftCard({
                   </li>
                 ))}
                 {draft.conflicts.length > 12 && (
-                  <li className="text-[#A39E93]">...and {draft.conflicts.length - 12} more</li>
+                  <li className="text-[var(--arc-text-muted)]">...and {draft.conflicts.length - 12} more</li>
                 )}
               </ul>
             </div>
@@ -210,14 +210,14 @@ export function PlannerDraftCard({
           {/* Expandable day-by-day preview */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="arc-mono text-[10px] uppercase tracking-wider text-[#A39E93]">
+              <span className="arc-mono text-[10px] uppercase tracking-wider text-[var(--arc-text-muted)]">
                 Day-by-Day Preview ({draft.expanded.days.length} days)
               </span>
               {draft.expanded.days.length > 7 && (
                 <button
                   type="button"
                   onClick={() => setShowAllDays((v) => !v)}
-                  className="text-[11px] font-medium text-[#FF6D1F] hover:underline cursor-pointer"
+                  className="text-[11px] font-medium text-[var(--arc-accent-text)] hover:underline cursor-pointer"
                 >
                   {showAllDays ? 'Show first 7 days' : `Show all ${draft.expanded.days.length} days`}
                 </button>
@@ -229,38 +229,38 @@ export function PlannerDraftCard({
                 return (
                   <div
                     key={day.date}
-                    className="rounded-xl border border-[#2B2B33] bg-[#1C1C22] overflow-hidden"
+                    className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] overflow-hidden"
                   >
                     <button
                       type="button"
                       onClick={() => setExpandedDay(isOpen ? null : day.date)}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-[#23232B] cursor-pointer"
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--arc-surface-muted)] cursor-pointer"
                     >
                       <span className="flex items-center gap-2 font-medium min-w-0">
                         {isOpen ? (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#FF6D1F]" />
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--arc-accent-text)]" />
                         ) : (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#A39E93]" />
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--arc-text-muted)]" />
                         )}
                         <span className="arc-mono">{day.date}</span>
-                        <span className="text-[#A39E93]">{day.weekday}</span>
+                        <span className="text-[var(--arc-text-muted)]">{day.weekday}</span>
                       </span>
-                      <span className="text-[11px] text-[#D4CFC2] shrink-0">
+                      <span className="text-[11px] text-[var(--arc-text-secondary)] shrink-0">
                         {day.tasks.length} task{day.tasks.length === 1 ? '' : 's'}
-                        {day.revisions.length > 0 ? ` · ${day.revisions.length} rev` : ''} ·{' '}
+                        {day.revisions.length > 0 ? ` Â· ${day.revisions.length} rev` : ''} Â·{' '}
                         {formatHours(day.total_minutes)}
                       </span>
                     </button>
                     {isOpen && (
-                      <div className="border-t border-[#2B2B33] px-3 py-2.5 space-y-2 text-xs bg-[#15151A]">
+                      <div className="border-t border-[var(--arc-border)] px-3 py-2.5 space-y-2 text-xs bg-[var(--arc-bg)]">
                         {day.tasks.length === 0 && day.revisions.length === 0 && (
-                          <div className="text-[#A39E93]">Rest / no scheduled blocks.</div>
+                          <div className="text-[var(--arc-text-muted)]">Rest / no scheduled blocks.</div>
                         )}
                         {day.tasks.map((t) => (
                           <div key={t.key} className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <span className="arc-mono text-[10px] text-[#FF6D1F] mr-2">
-                                {t.start_time || '--:--'}–{t.end_time || '--:--'}
+                              <span className="arc-mono text-[10px] text-[var(--arc-accent-text)] mr-2">
+                                {t.start_time || '--:--'}â€“{t.end_time || '--:--'}
                               </span>
                               <span className="break-words">{t.title}</span>
                               {t.is_planned_mock && (
@@ -269,19 +269,19 @@ export function PlannerDraftCard({
                                 </span>
                               )}
                             </div>
-                            <span className="text-[10px] text-[#A39E93] shrink-0">
+                            <span className="text-[10px] text-[var(--arc-text-muted)] shrink-0">
                               {t.estimated_minutes}m
                             </span>
                           </div>
                         ))}
                         {day.revisions.length > 0 && (
-                          <div className="pt-1 border-t border-[#26262E] space-y-1">
+                          <div className="pt-1 border-t border-[var(--arc-border)] space-y-1">
                             <div className="text-[10px] uppercase tracking-wider text-[#6EE7B7]">
                               Spaced Revisions Due
                             </div>
                             {day.revisions.map((r) => (
-                              <div key={r.key} className="text-[#D4CFC2]">
-                                • {r.title}
+                              <div key={r.key} className="text-[var(--arc-text-secondary)]">
+                                â€¢ {r.title}
                               </div>
                             ))}
                           </div>
@@ -322,7 +322,7 @@ export function PlannerDraftCard({
                 onClick={() =>
                   void onAction('approve', draft.plan_id, { allowWithDefaults: true })
                 }
-                className="bg-[#27272E] text-[#FAF3E1] border-[#3F3F48]"
+                className="bg-[var(--arc-surface-elevated)] text-[var(--arc-text)] border-[var(--arc-border-strong)]"
               >
                 Approve with defaults
               </Button>
@@ -332,7 +332,7 @@ export function PlannerDraftCard({
               variant="secondary"
               disabled={busy}
               onClick={() => void onAction('refresh_conflicts', draft.plan_id)}
-              className="bg-[#27272E] text-[#FAF3E1] border-[#3F3F48]"
+              className="bg-[var(--arc-surface-elevated)] text-[var(--arc-text)] border-[var(--arc-border-strong)]"
             >
               <RefreshCw className="h-3.5 w-3.5" /> Check conflicts
             </Button>
@@ -341,12 +341,12 @@ export function PlannerDraftCard({
               variant="secondary"
               disabled={busy}
               onClick={() => void onAction('discard', draft.plan_id)}
-              className="bg-[#27272E] text-[#FCA5A5] border-[#3F3F48]"
+              className="bg-[var(--arc-surface-elevated)] text-[#FCA5A5] border-[var(--arc-border-strong)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> Discard draft
             </Button>
           </div>
-          <p className="text-[11px] text-[#A39E93]">
+          <p className="text-[11px] text-[var(--arc-text-muted)]">
             Nothing is written to ARC before you click <strong>Approve plan</strong>. To request
             changes, reply directly in chat.
           </p>
@@ -359,7 +359,7 @@ export function PlannerDraftCard({
           {visibleSaved.map((plan) => (
             <div
               key={plan.plan_id}
-              className="rounded-2xl border border-[#2F3B33] bg-[#141A16] px-4 py-3 text-xs text-[#E8F3EC] flex flex-wrap items-center justify-between gap-2"
+              className="rounded-2xl border border-[var(--arc-success)]/40 bg-[var(--arc-success-soft)] px-4 py-3 text-xs text-[var(--arc-text)] flex flex-wrap items-center justify-between gap-2"
             >
               <div className="min-w-0 space-y-0.5">
                 <div className="font-semibold break-words flex items-center gap-2">
@@ -368,12 +368,12 @@ export function PlannerDraftCard({
                     {plan.status === 'partial' ? 'Partial' : 'Saved'}
                   </Badge>
                 </div>
-                <div className="text-[11px] text-[#A7BDB0]">
-                  {plan.date_range.start_date} → {plan.date_range.end_date} · verified{' '}
+                <div className="text-[11px] text-[var(--arc-text-muted)]">
+                  {plan.date_range.start_date} â†’ {plan.date_range.end_date} Â· verified{' '}
                   {plan.verified_readback.tasks_present} tasks,{' '}
                   {plan.verified_readback.revisions_present} revisions
                   {plan.failed_items.length > 0
-                    ? ` · ${plan.failed_items.length} failed`
+                    ? ` Â· ${plan.failed_items.length} failed`
                     : ''}
                 </div>
               </div>
@@ -393,7 +393,7 @@ export function PlannerDraftCard({
                   variant="secondary"
                   disabled={busy}
                   onClick={() => void onAction('replan', plan.plan_id)}
-                  className="bg-[#1E2822] text-[#E8F3EC] border-[#36493E]"
+                  className="bg-[var(--arc-surface-elevated)] text-[var(--arc-text)] border-[var(--arc-border)]"
                 >
                   <Calendar className="h-3 w-3" /> Replan unfinished work
                 </Button>
@@ -402,7 +402,7 @@ export function PlannerDraftCard({
                   variant="secondary"
                   disabled={busy}
                   onClick={() => void onAction('undo', plan.plan_id)}
-                  className="bg-[#1E2822] text-[#FCA5A5] border-[#36493E]"
+                  className="bg-[var(--arc-surface-elevated)] text-[#FCA5A5] border-[var(--arc-border)]"
                 >
                   <RotateCcw className="h-3 w-3" /> Undo plan
                 </Button>

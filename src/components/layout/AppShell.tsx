@@ -283,8 +283,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return acc;
   }, {});
 
+  const isFullViewportChat = pathname === '/arc' || pathname.startsWith('/arc/');
+
   return (
-    <div className="min-h-dvh flex bg-[var(--arc-bg)] text-[var(--arc-text)] relative">
+    <div
+      className={cn(
+        'flex bg-[var(--arc-bg)] text-[var(--arc-text)] relative',
+        isFullViewportChat ? 'h-dvh overflow-hidden' : 'min-h-dvh'
+      )}
+    >
       {/* Desktop Full Editorial Sidebar (>=1280px) */}
       <aside className="hidden xl:flex xl:w-64 xl:flex-col xl:fixed xl:inset-y-0 border-r arc-nav-bar z-30">
         <div className="flex items-center justify-between px-5 pt-5 pb-4">
@@ -467,10 +474,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 sm:pl-20 xl:pl-64">
+      <div
+        className={cn(
+          'flex-1 flex flex-col min-w-0 sm:pl-20 xl:pl-64',
+          isFullViewportChat && 'h-dvh min-h-0 overflow-hidden'
+        )}
+      >
         {/* Top Utility Header */}
-        <header className="sticky top-0 z-30 pt-safe border-b arc-nav-bar">
-          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
+        <header
+          className={cn(
+            'sticky top-0 z-30 pt-safe border-b arc-nav-bar shrink-0',
+            isFullViewportChat && 'relative'
+          )}
+        >
+          <div
+            className={cn(
+              'mx-auto flex items-center justify-between gap-2 px-4 sm:px-6',
+              isFullViewportChat ? 'h-12 max-w-none' : 'h-14 max-w-6xl'
+            )}
+          >
             <div className="flex items-center gap-2.5 min-w-0">
               <Link href="/" className="flex sm:hidden items-center shrink-0">
                 <ArcLogo variant="lockup" markClassName="h-8 w-8" />
@@ -582,17 +604,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page Container */}
-        <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-5 pb-28 sm:pb-12">
-          <PageTransition routeKey={pathname}>{children}</PageTransition>
+        <main
+          className={cn(
+            'flex-1 w-full',
+            isFullViewportChat
+              ? 'min-h-0 overflow-hidden px-2 sm:px-4 pt-2 pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:pb-3'
+              : 'mx-auto max-w-6xl px-4 sm:px-6 pt-5 pb-28 sm:pb-12'
+          )}
+        >
+          <PageTransition
+            routeKey={pathname}
+            className={isFullViewportChat ? 'h-full min-h-0 flex flex-col overflow-hidden' : undefined}
+          >
+            {children}
+          </PageTransition>
         </main>
       </div>
 
-      {/* Mobile Floating Quick Capture Button (<640px) */}
+      {/* Mobile Floating Quick Capture Button (<640px) — hidden on /arc so composer stays clear */}
       <button
         type="button"
         onClick={() => setQuickOpen(true)}
         aria-label="Quick Capture"
-        className="sm:hidden fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] text-[var(--arc-accent-ink)] border border-[#222222]/25 shadow-lg active:scale-95 transition-transform cursor-pointer"
+        className={cn(
+          'sm:hidden fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] text-[var(--arc-accent-ink)] border border-[#222222]/25 shadow-lg active:scale-95 transition-transform cursor-pointer',
+          isFullViewportChat && 'hidden'
+        )}
       >
         <Plus className="h-5 w-5 stroke-[2.4]" />
       </button>

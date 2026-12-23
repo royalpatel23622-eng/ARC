@@ -33,13 +33,13 @@ function renderInline(text: string): React.ReactNode[] {
     const k = `tok-${keyCounter++}`;
     if (token.startsWith('**') && token.endsWith('**')) {
       tokens.push(
-        <strong key={k} className="font-semibold text-[#FAF3E1]">
+        <strong key={k} className="font-semibold text-[var(--arc-text)]">
           {token.slice(2, -2)}
         </strong>
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {
       tokens.push(
-        <em key={k} className="italic text-[#F5E7C6]">
+        <em key={k} className="italic text-[var(--arc-text-secondary)]">
           {token.slice(1, -1)}
         </em>
       );
@@ -47,7 +47,7 @@ function renderInline(text: string): React.ReactNode[] {
       tokens.push(
         <code
           key={k}
-          className="arc-mono rounded-md bg-[#121216] border border-[#34343C] px-1.5 py-0.5 text-[12px] text-[#F5E7C6] break-all"
+          className="arc-mono rounded-md bg-[var(--arc-bg)] border border-[var(--arc-border)] px-1.5 py-0.5 text-[12px] text-[var(--arc-text-secondary)] break-all"
         >
           {token.slice(1, -1)}
         </code>
@@ -61,7 +61,7 @@ function renderInline(text: string): React.ReactNode[] {
             href={linkMatch[2]}
             target={linkMatch[2].startsWith('http') ? '_blank' : undefined}
             rel={linkMatch[2].startsWith('http') ? 'noopener noreferrer' : undefined}
-            className="text-[#FF6D1F] underline underline-offset-2 hover:opacity-90 break-words"
+            className="text-[var(--arc-accent-text)] underline underline-offset-2 hover:opacity-90 break-words"
           >
             {linkMatch[1]}
           </a>
@@ -114,14 +114,14 @@ export function FormattedChatMessage({ content }: { content: string }) {
       blocks.push(
         <div
           key={`blk-${blockKey++}`}
-          className="my-2 overflow-hidden rounded-xl border border-[#34343D] bg-[#111115]"
+          className="my-2 overflow-hidden rounded-xl border border-[var(--arc-border)] bg-[var(--arc-bg)]"
         >
           {lang && (
-            <div className="arc-mono border-b border-[#27272E] px-3 py-1 text-[10px] uppercase tracking-wider text-[#A39E93]">
+            <div className="arc-mono border-b border-[var(--arc-border)] px-3 py-1 text-[10px] uppercase tracking-wider text-[var(--arc-text-muted)]">
               {lang}
             </div>
           )}
-          <pre className="arc-mono overflow-x-auto p-3 text-xs leading-relaxed text-[#F5E7C6]">
+          <pre className="arc-mono overflow-x-auto p-3 text-xs leading-relaxed text-[var(--arc-text-secondary)]">
             <code>{codeLines.join('\n')}</code>
           </pre>
         </div>
@@ -138,10 +138,10 @@ export function FormattedChatMessage({ content }: { content: string }) {
           key={`blk-${blockKey++}`}
           className={
             level === 1
-              ? 'font-editorial pt-1 text-lg font-medium tracking-tight text-[#FAF3E1]'
+              ? 'font-editorial pt-1 text-lg font-medium tracking-tight text-[var(--arc-text)]'
               : level === 2
-                ? 'font-editorial pt-1 text-base font-medium text-[#FAF3E1]'
-                : 'pt-1 text-sm font-semibold text-[#F5E7C6]'
+                ? 'font-editorial pt-1 text-base font-medium text-[var(--arc-text)]'
+                : 'pt-1 text-sm font-semibold text-[var(--arc-text-secondary)]'
           }
         >
           {renderInline(headingMatch[2])}
@@ -161,7 +161,7 @@ export function FormattedChatMessage({ content }: { content: string }) {
       blocks.push(
         <ul
           key={`blk-${blockKey++}`}
-          className="list-disc space-y-2 pl-5 text-sm leading-[1.65] text-[#FAF3E1]/95 marker:text-[#FF6D1F]"
+          className="list-disc space-y-1.5 pl-5 text-sm leading-[1.65] text-[var(--arc-text)] marker:text-[var(--arc-accent)]"
         >
           {items.map((item, i) => (
             <li key={i} className="break-words pl-0.5">
@@ -183,7 +183,7 @@ export function FormattedChatMessage({ content }: { content: string }) {
       blocks.push(
         <ol
           key={`blk-${blockKey++}`}
-          className="list-decimal space-y-2 pl-5 text-sm leading-[1.65] text-[#FAF3E1]/95 marker:font-mono marker:text-xs marker:text-[#FF6D1F]"
+          className="list-decimal space-y-1.5 pl-5 text-sm leading-[1.65] text-[var(--arc-text)] marker:font-mono marker:text-xs marker:text-[var(--arc-accent-text)]"
         >
           {items.map((item, i) => (
             <li key={i} className="break-words pl-0.5">
@@ -197,7 +197,7 @@ export function FormattedChatMessage({ content }: { content: string }) {
 
     // 5. Horizontal rule
     if (/^[-*_]{3,}$/.test(trimmed)) {
-      blocks.push(<hr key={`blk-${blockKey++}`} className="border-[#32323A] my-2" />);
+      blocks.push(<hr key={`blk-${blockKey++}`} className="border-[var(--arc-border)] my-2" />);
       idx += 1;
       continue;
     }
@@ -217,7 +217,7 @@ export function FormattedChatMessage({ content }: { content: string }) {
     blocks.push(
       <p
         key={`blk-${blockKey++}`}
-        className="text-sm leading-[1.68] text-[#FAF3E1]/95 break-words"
+        className="text-sm leading-[1.68] text-[var(--arc-text)] break-words"
       >
         {renderInline(paraLines.join(' '))}
       </p>

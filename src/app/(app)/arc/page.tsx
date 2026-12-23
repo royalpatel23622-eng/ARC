@@ -1,32 +1,42 @@
 'use client';
 
-import { BrowserSpeechSetting } from '@/components/BrowserSpeechSetting';
-
 import { browserSpeechAllowed, browserSpeechNotice, startBrowserSpeech } from '@/lib/ai/browser-speech';
 
 import { responseLines } from '@/lib/ai/chat-stream';
 import { ApprovalPayload } from '@/components/ApprovalPayload';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import gsap from 'gsap';
+import { Flip } from 'gsap/Flip';
+import { SplitText } from 'gsap/SplitText';
+import { useGSAP } from '@gsap/react';
+
+gsap.registerPlugin(useGSAP, Flip, SplitText);
 import {
   AlertCircle,
+  CalendarDays,
   Check,
+  Copy,
+  History,
   MessageSquarePlus,
   Mic,
   MicOff,
   Pause,
   Play,
-  Radio,
+  RefreshCw,
   RotateCcw,
   Send,
-  Settings,
   Shield,
-  Volume2,
-  VolumeX,
+  Sparkles,
+  Target,
+  BookOpen,
   X,
 } from 'lucide-react';
+import { ArcChatOrb, getOrbStatusLabel, type ArcOrbVisualState } from '@/components/ai/ArcChatOrb';
+import { ChatSessionSidebar } from '@/components/ai/ChatSessionSidebar';
 import { FormattedChatMessage } from '@/components/ai/FormattedChatMessage';
 import { PlannerDraftCard } from '@/components/ai/PlannerDraftCard';
+import { VoiceSettingsPopover } from '@/components/ai/VoiceSettingsPopover';
 import {
   CHAT_MESSAGE_MAX_CHARS,
   CHAT_MESSAGE_TOO_LONG_ERROR,
@@ -35,7 +45,6 @@ import type { PlannerDraftRecord, SavedPlanManifest } from '@/lib/planner/spec';
 import {
   Badge,
   Button,
-  Card,
   LoadingCards,
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
@@ -94,202 +103,43 @@ interface BrowserSpeechRecognition {
   abort?: () => void;
 }
 
-const SUGGESTED_PROMPTS = [
-  "What's on my schedule today?",
-  'What are my top priorities today?',
-  'Check my scheduling conflicts.',
-  'Suggest free 1-hour slots tomorrow.',
-  'Schedule a LeadSense meeting tomorrow at 4 PM for 1 hour.',
-  'Which JEE chapters need revision?',
+const SUGGESTION_CARDS: Array<{
+  title: string;
+  subtitle: string;
+  prompt: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  {
+    title: 'Today’s schedule',
+    subtitle: 'Agenda, blocks & calendar conflicts',
+    prompt: "What's on my schedule today?",
+    icon: CalendarDays,
+  },
+  {
+    title: 'Top priorities',
+    subtitle: 'Focus on what moves the needle',
+    prompt: 'What are my top priorities today?',
+    icon: Target,
+  },
+  {
+    title: 'Plan a study month',
+    subtitle: 'Build a full schedule with revisions',
+    prompt: 'Check my syllabus and help me plan my upcoming study schedule.',
+    icon: BookOpen,
+  },
+  {
+    title: 'Free time slots',
+    subtitle: 'Find 1-hour windows tomorrow',
+    prompt: 'Suggest free 1-hour slots tomorrow.',
+    icon: Sparkles,
+  },
 ];
 
-function ArcVoiceRing({
-  state,
-  continuousMode,
-  compact,
-  liveCaption,
-}: {
-  state: ConsoleState;
-  continuousMode: boolean;
-  compact: boolean;
-  liveCaption?: string;
-}) {
-  const gradColors =
-    state === 'error'
-      ? { a: '#EF4444', b: '#F97316', c: '#FCA5A5' }
-      : state === 'paused_inactivity' || state === 'paused'
-        ? { a: '#D99B26', b: '#A39E93', c: '#6B675E' }
-        : state === 'awaiting_approval'
-          ? { a: '#FBBF24', b: '#FF6D1F', c: '#F5E7C6' }
-          : state === 'speaking'
-            ? { a: '#34D399', b: '#38BDF8', c: '#FBBF24' }
-            : state === 'processing'
-              ? { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' }
-              : state === 'listening'
-                ? continuousMode
-                  ? { a: '#34D399', b: '#FF6D1F', c: '#FBBF24' }
-                  : { a: '#FF6D1F', b: '#FBBF24', c: '#34D399' }
-                : { a: '#FBBF24', b: '#FF6D1F', c: '#38BDF8' };
-
-  const statusText =
-    state === 'listening'
-      ? liveCaption?.trim() ||
-        (continuousMode ? 'Continuous listening · Speak naturally' : 'Listening · Speak naturally')
-      : state === 'processing'
-        ? 'Searching saved records...'
-        : state === 'speaking'
-          ? 'Speaking response'
-          : state === 'awaiting_approval'
-            ? 'Confirmation required · Say Yes or No'
-            : state === 'paused_inactivity'
-              ? CONTINUOUS_INACTIVITY_MESSAGE
-              : state === 'paused'
-                ? 'Continuous voice paused'
-                : state === 'error'
-                  ? 'Voice interrupted · Retry or type below'
-                  : continuousMode
-                    ? 'Continuous voice ready'
-                    : 'Ready when you are';
-
-  const containerSize = compact ? 'h-16 w-16 sm:h-20 sm:w-20' : 'h-40 w-40';
-  const svgSize = compact ? 'h-16 w-16 sm:h-20 sm:w-20' : 'h-40 w-40';
-
-  return (
-    <div
-      className={`flex items-center gap-3.5 select-none ${
-        compact ? 'flex-row py-1.5 justify-start' : 'flex-col py-4 justify-center'
-      }`}
-    >
-      <div className={`relative flex shrink-0 items-center justify-center ${containerSize}`}>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-2 rounded-full opacity-25 transition-all duration-300"
-          style={{
-            background: `radial-gradient(circle, ${gradColors.b}66 0%, ${gradColors.c}22 50%, transparent 75%)`,
-          }}
-        />
-
-        <svg
-          viewBox="0 0 220 220"
-          className={`relative ${svgSize} ${
-            state === 'listening' || state === 'speaking' || state === 'awaiting_approval'
-              ? 'arc-orb-pulse'
-              : ''
-          }`}
-          fill="none"
-          role="img"
-          aria-label={`ARC voice state: ${state}`}
-        >
-          <defs>
-            <linearGradient
-              id="arc-plasma-a"
-              x1="20"
-              y1="20"
-              x2="200"
-              y2="200"
-              gradientUnits="userSpaceOnUse"
-            >
-              <stop offset="0%" stopColor={gradColors.a} />
-              <stop offset="50%" stopColor={gradColors.b} />
-              <stop offset="100%" stopColor={gradColors.c} />
-            </linearGradient>
-            <linearGradient
-              id="arc-plasma-b"
-              x1="200"
-              y1="30"
-              x2="30"
-              y2="190"
-              gradientUnits="userSpaceOnUse"
-            >
-              <stop offset="0%" stopColor={gradColors.c} />
-              <stop offset="55%" stopColor={gradColors.b} />
-              <stop offset="100%" stopColor={gradColors.a} />
-            </linearGradient>
-            <filter id="arc-ring-glow" x="-25%" y="-25%" width="150%" height="150%">
-              <feGaussianBlur stdDeviation="4.5" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-
-          <g
-            style={{ transformOrigin: '110px 110px' }}
-            className={
-              state === 'processing'
-                ? 'arc-orb-spin-fast'
-                : state === 'paused' || state === 'paused_inactivity'
-                  ? ''
-                  : 'arc-orb-spin'
-            }
-          >
-            <path
-              d="M110 26 C154 24, 189 58, 192 106 C195 152, 158 190, 108 192 C60 194, 24 156, 28 108 C32 58, 68 28, 110 26 Z"
-              stroke="url(#arc-plasma-a)"
-              strokeWidth={state === 'idle' || state === 'paused' || state === 'paused_inactivity' ? '5' : '8'}
-              strokeLinecap="round"
-              filter="url(#arc-ring-glow)"
-              opacity={state === 'paused' || state === 'paused_inactivity' ? '0.48' : '0.92'}
-            />
-          </g>
-
-          <g
-            style={{ transformOrigin: '110px 110px' }}
-            className={
-              state === 'processing'
-                ? 'arc-orb-spin'
-                : state === 'paused' || state === 'paused_inactivity'
-                  ? ''
-                  : 'arc-orb-spin-rev'
-            }
-          >
-            <path
-              d="M112 31 C159 35, 192 70, 186 116 C180 162, 146 190, 102 187 C58 184, 28 144, 34 100 C40 56, 72 28, 112 31 Z"
-              stroke="url(#arc-plasma-b)"
-              strokeWidth="4.2"
-              strokeLinecap="round"
-              filter="url(#arc-ring-glow)"
-              opacity={state === 'paused' || state === 'paused_inactivity' ? '0.4' : '0.88'}
-            />
-          </g>
-        </svg>
-
-        {state === 'processing' && !compact && (
-          <div className="absolute -bottom-1 inline-flex items-center gap-2 rounded-full border border-[#3F3F46] bg-[#141417]/95 px-3.5 py-1 text-xs font-medium text-[#FAF3E1] shadow-lg">
-            <span
-              className="h-3.5 w-3.5 rounded-full border-2 border-transparent arc-orb-spin-fast"
-              style={{
-                borderTopColor: '#FF6D1F',
-                borderRightColor: '#38BDF8',
-                borderBottomColor: '#FBBF24',
-              }}
-            />
-            <span>Thinking...</span>
-          </div>
-        )}
-      </div>
-
-      <div className={compact ? 'min-w-0 flex-1 text-left' : 'text-center px-4'}>
-        <div className="flex flex-wrap items-center gap-2 justify-start">
-          {continuousMode && !compact && <span className="sr-only">Continuous voice mode active</span>}
-        </div>
-        <p className="text-sm font-medium text-[#FAF3E1] break-words">{statusText}</p>
-        {state === 'listening' && (
-          <p className="mt-0.5 text-xs text-[#A39E93]">
-            {continuousMode
-              ? 'Continuous mode active · Pauses after 3 min silence'
-              : 'Submitting automatically when you pause'}
-          </p>
-        )}
-        {state === 'awaiting_approval' && (
-          <p className="mt-0.5 text-xs text-[#FBBF24]">
-            Bound voice approval active · Or tap buttons below
-          </p>
-        )}
-      </div>
-    </div>
-  );
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning.';
+  if (hour < 17) return 'Good afternoon.';
+  return 'Good evening.';
 }
 
 export default function ArcAssistantPage() {
@@ -306,7 +156,25 @@ export default function ArcAssistantPage() {
   const playback = useRef<AbortController | null>(null);
   const appApproval = useRef<{id:string;phrase:string;expires:number;owner:string} | null>(null);
   const [wakeLabel, setWakeLabel] = useState('Starting');
-  const [error, setError] = useState('');
+  const [modelOptions, setModelOptions] = useState<Array<{ id: string; label: string }>>([]);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [voicePopoverOpen, setVoicePopoverOpen] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [textError, setTextError] = useState('');
+  const [micError, setMicError] = useState('');
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const autoResizeTextarea = useCallback((el?: HTMLTextAreaElement | null) => {
+    const target = el ?? textareaRef.current;
+    if (!target) return;
+    target.style.height = 'auto';
+    const maxPx = 192; // ~8 lines
+    target.style.height = `${Math.min(target.scrollHeight, maxPx)}px`;
+    target.style.overflowY = target.scrollHeight > maxPx ? 'auto' : 'hidden';
+  }, []);
+  useEffect(() => {
+    autoResizeTextarea();
+  }, [prompt, autoResizeTextarea]);
   const [actionNotice, setActionNotice] = useState('');
   const [consoleState, setConsoleState] = useState<ConsoleState>('idle');
   const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(true);
@@ -345,6 +213,10 @@ export default function ArcAssistantPage() {
     atMs: 0,
   });
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const pageScopeRef = useRef<HTMLDivElement | null>(null);
+  const orbFlipStateRef = useRef<Flip.FlipState | null>(null);
+  const prevMsgCountRef = useRef<number>(0);
+  const prevHasConvRef = useRef<boolean>(false);
 
   const startApprovalListeningRef = useRef<() => void>(() => {});
   const startContinuousCommandRef = useRef<() => void>(() => {});
@@ -413,7 +285,8 @@ export default function ArcAssistantPage() {
       clearApprovalSession();
       inactivityCtrlRef.current?.dispose();
       setInterimCaption('');
-      setError('');
+      setTextError('');
+      setMicError('');
       setActionNotice(notice);
       setConsoleState('idle');
     },
@@ -462,7 +335,7 @@ export default function ArcAssistantPage() {
         || voices.find(v => v.lang.startsWith('en')) || voices[0];
       if (!voice && voiceURI) {
         setConsoleState('idle');
-        setError('No local voice available. Install a speech voice in Windows language settings.');
+        setMicError('No local voice available. Install a speech voice in Windows language settings.');
         return;
       }
       utterance.voice = voice || null;
@@ -518,7 +391,7 @@ export default function ArcAssistantPage() {
         }).catch(()=>{
           if (controller.signal.aborted) return;
           if (voice && !audible) window.speechSynthesis.speak(utterance);
-          else { setError('Local speech playback interrupted.'); finish(); }
+          else { setMicError('Local speech playback interrupted.'); finish(); }
         });
         return;
       }
@@ -549,7 +422,7 @@ export default function ArcAssistantPage() {
         stopListening();
         setInterimCaption('');
         setActionNotice('Voice paused after three minutes of inactivity. Tap Resume Listening.');
-        setError('');
+        setMicError('');
         setConsoleState('paused_inactivity');
       },
     });
@@ -596,7 +469,7 @@ export default function ArcAssistantPage() {
     async (messageId: string, decision: 'confirm' | 'reject') => {
       appApproval.current = null;
       stopSpeaking();
-      setError('');
+      setTextError('');
       stopListening();
       clearApprovalSession();
 
@@ -623,8 +496,8 @@ export default function ArcAssistantPage() {
         const errMsg = json.error || 'Failed to process action.';
         if (targetMsg?.pending_action?.type === 'execute_computer_command') await loadChat(state?.activeConversationId);
         if (targetMsg?.pending_action?.type === 'execute_computer_command') speakCleanText(errMsg);
-        setError(errMsg);
-        setConsoleState('error');
+        setTextError(errMsg);
+        setConsoleState('idle');
         return;
       }
       const msg = json.result || 'Done.';
@@ -671,7 +544,7 @@ export default function ArcAssistantPage() {
       SpeechRecognition?: new () => BrowserSpeechRecognition;
       webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
     };
-    if (!browserSpeechAllowed()) { setError(browserSpeechNotice); return; }
+    if (!browserSpeechAllowed()) { setMicError(browserSpeechNotice); return; }
     const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SpeechCtor) {
       setConsoleState('idle');
@@ -753,7 +626,7 @@ export default function ArcAssistantPage() {
         if (mySessionId !== recSessionIdRef.current) return;
         handledFinal = true;
         setInterimCaption('');
-        setError(recognitionRecovery(ev.error, false, 0).message);
+        setMicError(recognitionRecovery(ev.error, false, 0).message);
         setConsoleState('error');
       };
 
@@ -772,7 +645,7 @@ export default function ArcAssistantPage() {
       setConsoleState('awaiting_approval');
     } catch {
       setConsoleState('error');
-      setError('Could not auto-start voice confirmation. Tap Confirm or Reject below.');
+      setMicError('Could not auto-start voice confirmation. Tap Confirm or Reject below.');
     }
   }, [clearApprovalSession, shutdownVoiceSession, speakCleanText, stopListening]);
 
@@ -786,8 +659,7 @@ export default function ArcAssistantPage() {
       const content = (textToSend ?? prompt).trim();
       if (!content || sendingRef.current) return;
       if (content.length > CHAT_MESSAGE_MAX_CHARS) {
-        setError(CHAT_MESSAGE_TOO_LONG_ERROR);
-        setConsoleState('error');
+        setTextError(CHAT_MESSAGE_TOO_LONG_ERROR);
         showToast({
           title: 'Message too long',
           description: CHAT_MESSAGE_TOO_LONG_ERROR,
@@ -801,7 +673,8 @@ export default function ArcAssistantPage() {
       stopListening();
       stopSpeaking(true);
       inactivityCtrlRef.current?.enterNonListeningPhase();
-      setError('');
+      setTextError('');
+      setMicError('');
       setActionNotice('');
       setInterimCaption('');
       sendingRef.current = true;
@@ -838,8 +711,8 @@ export default function ArcAssistantPage() {
         }
         if (!res.ok) {
           const msg = json.error || 'Unable to contact ARC AI.';
-          setError(msg);
-          setConsoleState('error');
+          setTextError(msg);
+          setConsoleState('idle');
           showToast({ title: 'ARC request failed', description: msg, tone: 'red' });
           return;
         }
@@ -919,8 +792,8 @@ export default function ArcAssistantPage() {
           setConsoleState('idle');
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to complete chat.');
-        setConsoleState('error');
+        setTextError(err instanceof Error ? err.message : 'Unable to complete chat.');
+        setConsoleState('idle');
       } finally {
         setStreamText('');
         sendingRef.current = false;
@@ -950,10 +823,10 @@ export default function ArcAssistantPage() {
         SpeechRecognition?: new () => BrowserSpeechRecognition;
         webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
       };
-      if (!browserSpeechAllowed()) { setError(browserSpeechNotice); return; }
+      if (!browserSpeechAllowed()) { setMicError(browserSpeechNotice); return; }
     const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
       if (!SpeechCtor) {
-        setError('Speech recognition is unavailable in this browser. Use text input below.');
+        setMicError('Speech recognition is unavailable in this browser. Use text input below.');
         setConsoleState('error');
         return;
       }
@@ -961,7 +834,7 @@ export default function ArcAssistantPage() {
       stopSpeaking(true);
       clearApprovalSession();
       stopListening();
-      setError('');
+      setMicError('');
       setInterimCaption('');
 
       const mySessionId = ++recSessionIdRef.current;
@@ -1053,7 +926,7 @@ export default function ArcAssistantPage() {
             }, retryMs);
           } else if (mySessionId === recSessionIdRef.current) {
             inactivityCtrlRef.current?.enterNonListeningPhase();
-            setError(message);
+            setMicError(message);
             setConsoleState('error');
           }
         };
@@ -1105,7 +978,7 @@ export default function ArcAssistantPage() {
         setConsoleState('listening');
       } catch {
         inactivityCtrlRef.current?.enterNonListeningPhase();
-        setError(
+        setMicError(
           continuousModeRef.current
             ? 'Automatic voice restart was blocked by the browser. Tap Resume Listening.'
             : 'Unable to initialize microphone capture.'
@@ -1199,7 +1072,7 @@ export default function ArcAssistantPage() {
         timer = window.setTimeout(() => void poll('poll'), 300);
       } catch (error) {
         if (!closed) {
-          setError(error instanceof Error ? error.message : 'Voice connection lost.');
+          setMicError(error instanceof Error ? error.message : 'Voice connection lost.');
           setWakeOwner('');
         }
       }
@@ -1216,9 +1089,9 @@ export default function ArcAssistantPage() {
       pendingReview ? 'awaiting_approval' : consoleState === 'error' ? 'error' : 'sleeping';
     void fetch('/api/wake/speech', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ action: 'state', owner: wakeOwner, state: status, detail: status === 'error' ? error?.slice(0, 400) : undefined }),
+      body: JSON.stringify({ action: 'state', owner: wakeOwner, state: status, detail: status === 'error' ? micError?.slice(0, 400) : undefined }),
     }).catch(() => undefined);
-  }, [consoleState, error, pendingReview, sending, wakeOwner]);
+  }, [consoleState, micError, pendingReview, sending, wakeOwner]);
 
   useEffect(() => {
     const owner = crypto.randomUUID();
@@ -1294,7 +1167,7 @@ export default function ArcAssistantPage() {
     manuallyPausedRef.current = false;
     continuousModeRef.current = true;
     setContinuousMode(true);
-    setError('');
+    setMicError('');
     setActionNotice('');
     launchRecognitionSession({ continuousTurn: true });
   };
@@ -1306,7 +1179,7 @@ export default function ArcAssistantPage() {
     planId: string,
     options?: { allowWithDefaults?: boolean }
   ) => {
-    setError('');
+    setTextError('');
     setPlannerBusy(true);
     try {
       const res = await fetch('/api/ai/planner', {
@@ -1326,7 +1199,7 @@ export default function ArcAssistantPage() {
       };
       if (!res.ok) {
         const msg = json.error || 'Planner action failed.';
-        setError(msg);
+        setTextError(msg);
         showToast({ title: 'Planner action failed', description: msg, tone: 'red' });
         return;
       }
@@ -1353,7 +1226,7 @@ export default function ArcAssistantPage() {
   };
 
   const handleUndoMessageAction = async (messageId: string, undoId: string) => {
-    setError('');
+    setTextError('');
     const res = await fetch('/api/ai/actions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1361,7 +1234,7 @@ export default function ArcAssistantPage() {
     });
     const json = (await res.json().catch(() => ({}))) as { error?: string; result?: string };
     if (!res.ok) {
-      setError(json.error || 'Unable to undo.');
+      setTextError(json.error || 'Unable to undo.');
       return;
     }
     setUndoIdsByMsg((prev) => {
@@ -1376,277 +1249,517 @@ export default function ArcAssistantPage() {
     await loadChat(state?.activeConversationId);
   };
 
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/models')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { registry?: Array<{ id: string; displayName?: string; provider?: string }> } | null) => {
+        if (cancelled || !json?.registry) return;
+        const opts = json.registry.map((m) => ({
+          id: m.id,
+          label: m.displayName ? `${m.displayName}` : m.id,
+        }));
+        setModelOptions(opts);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const messageCount = state?.messages.length ?? 0;
+  const hasConversationNow = messageCount > 0;
+
+  // Staggered page-load entrance + SplitText on greeting only (respects prefers-reduced-motion)
+  useGSAP(
+    () => {
+      if (loading || !state) return;
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.from('[data-arc-header]', {
+          y: -10,
+          opacity: 0,
+          duration: 0.34,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+        });
+        gsap.from('[data-arc-sidebar]', {
+          x: 16,
+          opacity: 0,
+          duration: 0.38,
+          delay: 0.05,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+        });
+        const cards = gsap.utils.toArray<HTMLElement>('[data-arc-suggestion]');
+        if (cards.length > 0) {
+          gsap.from(cards, {
+            y: 12,
+            opacity: 0,
+            duration: 0.34,
+            stagger: 0.05,
+            delay: 0.1,
+            ease: 'power2.out',
+            clearProps: 'transform,opacity',
+          });
+        }
+        // Subtle hover/press feedback on send button and suggestion cards
+        const cleanups: Array<() => void> = [];
+        const interactive = gsap.utils.toArray<HTMLElement>('[data-arc-suggestion], [data-arc-send]');
+        for (const el of interactive) {
+          const onEnter = () => gsap.to(el, { scale: 1.02, duration: 0.16, ease: 'power2.out' });
+          const onLeave = () => gsap.to(el, { scale: 1, duration: 0.18, ease: 'power2.out' });
+          const onDown = () => gsap.to(el, { scale: 0.96, duration: 0.1, ease: 'power2.out' });
+          const onUp = () => gsap.to(el, { scale: 1.02, duration: 0.14, ease: 'power2.out' });
+          el.addEventListener('pointerenter', onEnter);
+          el.addEventListener('pointerleave', onLeave);
+          el.addEventListener('pointerdown', onDown);
+          el.addEventListener('pointerup', onUp);
+          cleanups.push(() => {
+            el.removeEventListener('pointerenter', onEnter);
+            el.removeEventListener('pointerleave', onLeave);
+            el.removeEventListener('pointerdown', onDown);
+            el.removeEventListener('pointerup', onUp);
+          });
+        }
+        return () => cleanups.forEach((fn) => fn());
+      });
+      return () => mm.revert();
+    },
+    { scope: pageScopeRef, dependencies: [loading] }
+  );
+
+  // SplitText entrance on empty-state greeting ONLY
+  useGSAP(
+    () => {
+      if (loading || !state || hasConversationNow) return;
+      const greetingEl = pageScopeRef.current?.querySelector('[data-arc-greeting]');
+      if (!greetingEl) return;
+      const mm = gsap.matchMedia();
+      let split: SplitText | null = null;
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        split = SplitText.create(greetingEl, { type: 'words' });
+        gsap.from(split.words, {
+          y: 12,
+          opacity: 0,
+          duration: 0.4,
+          stagger: 0.04,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+        });
+      });
+      return () => {
+        mm.revert();
+        split?.revert();
+      };
+    },
+    { scope: pageScopeRef, dependencies: [loading, hasConversationNow] }
+  );
+
+  // Flip transition for orb hero <-> compact + new message slide/fade in
+  useGSAP(
+    () => {
+      if (loading || !state) return;
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        if (prevHasConvRef.current !== hasConversationNow && orbFlipStateRef.current) {
+          Flip.from(orbFlipStateRef.current, {
+            duration: 0.42,
+            ease: 'power2.inOut',
+            scale: true,
+            absolute: true,
+          });
+        }
+        orbFlipStateRef.current = null;
+
+        if (messageCount > prevMsgCountRef.current) {
+          const allMsgs = gsap.utils.toArray<HTMLElement>('[data-arc-message]');
+          const newlyAdded = allMsgs.slice(prevMsgCountRef.current);
+          if (newlyAdded.length > 0) {
+            gsap.from(newlyAdded, {
+              y: 10,
+              opacity: 0,
+              duration: 0.28,
+              stagger: 0.04,
+              ease: 'power2.out',
+              clearProps: 'transform,opacity',
+            });
+          }
+        }
+      });
+      prevHasConvRef.current = hasConversationNow;
+      prevMsgCountRef.current = messageCount;
+      return () => mm.revert();
+    },
+    { scope: pageScopeRef, dependencies: [loading, hasConversationNow, messageCount] }
+  );
+
+  const captureOrbFlip = useCallback(() => {
+    if (
+      typeof window !== 'undefined' &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      pageScopeRef.current?.querySelector('[data-flip-id="arc-orb"]')
+    ) {
+      orbFlipStateRef.current = Flip.getState('[data-flip-id="arc-orb"]');
+    }
+  }, []);
+
   if (loading || !state) return <LoadingCards count={3} />;
 
+  const handleModelChange = async (nextModel: string) => {
+    if (!nextModel) return;
+    setState((prev) => (prev ? { ...prev, model: nextModel } : prev));
+    try {
+      const res = await fetch('/api/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ai_model: nextModel }),
+      });
+      if (res.ok) {
+        showToast({ title: 'Model updated', description: nextModel, tone: 'neutral', durationMs: 2000 });
+      }
+    } catch {
+      // keep optimistic label
+    }
+  };
+
+  const handleCopyReply = async (msgId: string, content: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMsgId(msgId);
+      window.setTimeout(() => setCopiedMsgId((prev) => (prev === msgId ? null : prev)), 1600);
+    } catch {
+      showToast({ title: 'Copy unavailable', description: 'Clipboard permission denied.', tone: 'red' });
+    }
+  };
+
+  const handleRegenerateReply = (assistantMsgIndex: number) => {
+    if (!state || sendingRef.current) return;
+    for (let i = assistantMsgIndex - 1; i >= 0; i--) {
+      if (state.messages[i].role === 'user') {
+        void sendMessage(state.messages[i].content, false, 'text');
+        return;
+      }
+    }
+  };
+
+  const orbVisualState: ArcOrbVisualState =
+    consoleState === 'processing'
+      ? 'thinking'
+      : consoleState === 'error'
+        ? micError
+          ? 'error'
+          : 'idle'
+        : consoleState;
+
   const hasConversation = state.messages.length > 0;
+  const isOverLimit = prompt.length > CHAT_MESSAGE_MAX_CHARS;
+
+  const startNewSession = () => {
+    captureOrbFlip();
+    stopListening();
+    stopSpeaking(true);
+    clearApprovalSession();
+    setTextError('');
+    setMicError('');
+    inactivityCtrlRef.current?.enterNonListeningPhase();
+    setState((prev) =>
+      prev ? { ...prev, activeConversationId: null, messages: [] } : prev
+    );
+  };
+
+  const selectConversation = (id: string) => {
+    captureOrbFlip();
+    stopListening();
+    stopSpeaking(true);
+    clearApprovalSession();
+    setTextError('');
+    void loadChat(id);
+  };
+
+  const effectiveModelOptions =
+    modelOptions.some((o) => o.id === state.model)
+      ? modelOptions
+      : [{ id: state.model, label: state.model }, ...modelOptions];
 
   return (
-    <div className="space-y-4">
-      {/* Focused Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
-        <div>
-          <h1 className="font-editorial text-3xl sm:text-4xl font-medium tracking-tight">
+    <div ref={pageScopeRef} className="h-full min-h-0 flex flex-col gap-2 overflow-hidden">
+      {/* Compact One-Line Header */}
+      <header
+        data-arc-header
+        className="shrink-0 flex items-center justify-between gap-2 rounded-2xl border border-[var(--arc-border)] bg-[var(--arc-surface)]/90 px-3 py-1.5 sm:px-4 backdrop-blur-md shadow-[var(--arc-shadow)]"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="font-editorial text-lg sm:text-xl font-medium tracking-tight text-[var(--arc-text)] whitespace-nowrap truncate">
             ARC Intelligence
           </h1>
-          <p className="text-xs text-[var(--arc-text-secondary)]">
-            Grounded executive assistant · {state.model}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/settings">
-            <Button size="sm" variant="secondary">
-              <Shield className="h-4 w-4" /> AI Privacy ({state.allowedCategories.length})
-            </Button>
-          </Link>
-          <Button
-            size="sm"
-            onClick={() => {
-              stopListening();
-              stopSpeaking(true);
-              clearApprovalSession();
-              inactivityCtrlRef.current?.enterNonListeningPhase();
-              setState((prev) =>
-                prev ? { ...prev, activeConversationId: null, messages: [] } : prev
-              );
-            }}
+          <select
+            aria-label="Select AI model"
+            value={state.model}
+            onChange={(e) => void handleModelChange(e.target.value)}
+            className="hidden sm:block max-w-[11rem] md:max-w-[13rem] truncate rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)] focus:border-[var(--arc-accent)] focus:outline-none cursor-pointer"
           >
-            <MessageSquarePlus className="h-4 w-4" /> New Session
-          </Button>
+            {effectiveModelOptions.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
-      </div>
 
-      {/* Unconfigured Provider Notice */}
-          <BrowserSpeechSetting />
-      {!state.configured && (
-        <Card className="border-[var(--arc-warning)]/40 bg-[var(--arc-warning-soft)] space-y-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--arc-warning)]">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            AI Provider Setup Required (No Simulated Responses)
-          </div>
-          <p className="text-xs text-[var(--arc-text-secondary)] leading-relaxed">
-            ARC never simulates AI answers. Set <code className="arc-mono">GROQ_API_KEY</code> on the server to activate grounded reasoning.
-          </p>
+        <div className="flex items-center gap-1.5 shrink-0">
           <Link
             href="/settings"
-            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--arc-accent-text)] hover:underline"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 text-[11px] font-medium text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)] hover:text-[var(--arc-text)] transition-colors whitespace-nowrap"
+            title="AI Privacy settings"
           >
-            <Settings className="h-3.5 w-3.5" /> Configure AI &amp; Privacy
+            <Shield className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" />
+            <span className="hidden md:inline">AI Privacy ({state.allowedCategories.length})</span>
+            <span className="md:hidden arc-mono text-[10px]">{state.allowedCategories.length}</span>
           </Link>
-        </Card>
-      )}
+          <button
+            type="button"
+            onClick={startNewSession}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] px-2.5 sm:px-3 text-[11px] font-semibold text-[var(--arc-accent-ink)] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">New Session</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (window.matchMedia('(min-width: 1024px)').matches) {
+                setSidebarOpen((v) => !v);
+              } else {
+                setMobileDrawerOpen(true);
+              }
+            }}
+            aria-label="Toggle session history"
+            title="History"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)] hover:text-[var(--arc-text)] transition-colors cursor-pointer"
+          >
+            <History className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
 
-      {/* Sessions + Obsidian Voice & Chat Console */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-        <Card className="lg:col-span-1 space-y-2.5 max-h-[42dvh] lg:max-h-[76dvh] overflow-y-auto">
-          <div className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
-            Sessions ({state.conversations.length})
-          </div>
-          {state.conversations.length === 0 ? (
-            <p className="text-xs text-[var(--arc-text-muted)]">No previous sessions yet.</p>
-          ) : (
-            <div className="space-y-1.5">
-              {state.conversations.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => {
-                    stopListening();
-                    stopSpeaking(true);
-                    clearApprovalSession();
-                    void loadChat(c.id);
-                  }}
-                  className={`w-full text-left rounded-xl px-3 py-2 text-xs font-medium truncate cursor-pointer border transition-colors ${
-                    state.activeConversationId === c.id
-                      ? 'bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)] border-[var(--arc-accent)]/35'
-                      : 'border-transparent hover:bg-[var(--arc-surface-elevated)]'
-                  }`}
-                >
-                  {c.title}
-                </button>
-              ))}
-            </div>
-          )}
-        </Card>
+      {/* Main 2-Column Workspace: Chat + Collapsible Right History Sidebar */}
+      <div className="flex-1 min-h-0 flex gap-3 overflow-hidden">
+        {/* Main Soft-Glass Chat Panel */}
+        <section className="relative flex-1 min-w-0 min-h-0 flex flex-col rounded-[24px] border border-[var(--arc-border)] bg-[var(--arc-surface)]/92 text-[var(--arc-text)] overflow-hidden shadow-[var(--arc-shadow)]">
+          {/* Subtle theme-aware ambient glow */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 -left-24 h-72 w-72 rounded-full opacity-20"
+            style={{
+              background: 'radial-gradient(circle, var(--arc-accent) 0%, transparent 70%)',
+              filter: 'blur(48px)',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-24 -right-20 h-72 w-72 rounded-full opacity-15"
+            style={{
+              background: 'radial-gradient(circle, var(--arc-sand) 0%, transparent 70%)',
+              filter: 'blur(52px)',
+            }}
+          />
 
-        {/* Obsidian Console Panel */}
-        <section className="lg:col-span-3 flex flex-col rounded-[24px] border border-[#2C2C32] bg-[#0B0B0D] text-[#FAF3E1] min-h-[68dvh] max-h-[84dvh] overflow-hidden shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8)]">
-          {/* Streamlined Voice Ring Header */}
-          <div className="border-b border-[#1E1E24] bg-[#111114] px-4 py-2.5 sm:px-5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="min-w-0 flex-[1_1_18rem]">
-                <ArcVoiceRing
-                  state={consoleState}
+          {/* Compact Active-Conversation Orb Status Bar (appears after first message) */}
+          {hasConversation && (
+            <div className="relative z-10 shrink-0 flex items-center justify-between gap-2 border-b border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/65 backdrop-blur-md px-4 py-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ArcChatOrb
+                  state={orbVisualState}
+                  variant="compact"
                   continuousMode={continuousMode}
-                  compact={hasConversation}
                   liveCaption={interimCaption}
+                  onClick={toggleSingleMic}
                 />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[var(--arc-text)] truncate">
+                    {getOrbStatusLabel(orbVisualState, continuousMode, interimCaption)}
+                  </p>
+                  <p className="text-[10px] text-[var(--arc-text-muted)] truncate">
+                    {state.configured ? state.model : 'Provider not configured'}
+                  </p>
+                </div>
               </div>
-
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                <select aria-label="Wake command language" disabled={!!wakeOwner} value={cloudSpeech?'groq':hindi?'hi':'en'}
-                  className="max-w-full rounded-lg bg-[#19191D] p-2 text-xs" onChange={e=>{setHindi(e.target.value==='hi');setCloudSpeech(e.target.value==='groq');}}>
-                  <option value="en">English</option>
-                  <option value="hi">Hindi / Hinglish · experimental</option>
-                  <option value="groq">Send command audio to Groq · multilingual</option>
-                </select>
-                <button type="button" aria-pressed={!!wakeOwner}
-                  disabled={continuousMode}
-                  title="Say ARC arise for app commands or ARC dictate for free text. Recognition runs locally. Chat may use your AI provider."
-                  className="rounded-full border border-current px-3 py-2 text-xs aria-pressed:text-[#FF6D1F]"
-                  onClick={() => {
-                    stopListening();
-                    setWakeLabel('Starting');
-                    setWakeOwner(wakeOwner ? '' : crypto.randomUUID());
-                  }}>
-                  {wakeOwner ? wakeLabel + ' · Stop mic' : 'Enable ARC arise'}
-                </button>
-                {speechSupported && (
-                  <button
-                    type="button"
-                    disabled={sending || !!wakeOwner}
-                    onClick={toggleContinuousVoiceMode}
-                    aria-pressed={continuousMode}
-                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-40 ${
-                      continuousMode
-                        ? 'border-[#FF6D1F]/70 bg-[#FF6D1F]/20 text-[#FF6D1F]'
-                        : 'border-[#2B2B32] bg-[#19191D] text-[#FAF3E1] hover:border-[#FF6D1F]/60'
-                    }`}
-                  >
-                    <Radio className="h-3.5 w-3.5" />
-                    {continuousMode ? 'Continuous Mode · On' : 'Continuous Mode · Off'}
-                  </button>
-                )}
-
-                {continuousMode &&
-                  (consoleState === 'paused' ||
-                  consoleState === 'paused_inactivity' ||
-                  consoleState === 'error' ? (
-                    <button
-                      type="button"
-                      onClick={handleResumeContinuous}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#3F9E6E]/60 bg-[#3F9E6E]/20 px-3 text-[11px] font-semibold text-[#6EE7B7] cursor-pointer hover:bg-[#3F9E6E]/30"
-                    >
-                      <Play className="h-3.5 w-3.5" /> Resume Listening
-                    </button>
-                  ) : (
-                    consoleState === 'listening' && (
-                      <button
-                        type="button"
-                        onClick={handlePauseContinuous}
-                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#D99B26]/55 bg-[#D99B26]/15 px-3 text-[11px] font-medium text-[#FCD34D] cursor-pointer hover:bg-[#D99B26]/25"
-                      >
-                        <Pause className="h-3.5 w-3.5" /> Pause Voice
-                      </button>
-                    )
-                  ))}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (consoleState === 'speaking') stopSpeaking(true);
-                    setVoiceSpeakEnabled((v) => !v);
-                  }}
-                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium cursor-pointer transition-colors ${
-                    voiceSpeakEnabled
-                      ? 'border-[#3F9E6E]/55 bg-[#3F9E6E]/15 text-[#52AD76]'
-                      : 'border-[#2B2B32] bg-[#19191D] text-[#A39E93]'
-                  }`}
-                >
-                  {voiceSpeakEnabled ? (
-                    <>
-                      <Volume2 className="h-3.5 w-3.5" /> Readback On
-                    </>
-                  ) : (
-                    <>
-                      <VolumeX className="h-3.5 w-3.5" /> Readback Off
-                    </>
-                  )}
-                </button>
-
-                {voiceSpeakEnabled && voices.length > 0 && (
-                  <details className="relative text-xs">
-                    <summary className="cursor-pointer">Voice · {speed}×</summary>
-                    <div className="absolute right-0 z-20 mt-2 w-56 space-y-3 rounded-xl border border-[#36363D] bg-[#19191D] p-3">
-                      <select aria-label="Local voice" className="w-full bg-[#19191D]" value={voiceURI} onChange={e => setVoiceURI(e.target.value)}>
-                        <option value="">Kokoro with local fallback</option>
-                        {voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
-                      </select>
-                      <input aria-label="Speech rate" type="range" min="0.7" max="1.5" step="0.1" value={speed} onChange={e => setSpeed(Number(e.target.value))} />
-                    </div>
-                  </details>
-                )}
+              <div className="flex items-center gap-1.5 shrink-0">
                 {consoleState === 'speaking' && (
                   <button
                     type="button"
                     onClick={() => stopSpeaking(true)}
-                    className="min-h-[34px] rounded-full border border-[#D14949]/55 bg-[#D14949]/20 px-3 text-[11px] font-medium text-[#FCA5A5] cursor-pointer hover:bg-[#D14949]/30"
+                    className="rounded-full border border-[var(--arc-danger)]/50 bg-[var(--arc-danger-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--arc-danger)] cursor-pointer"
                   >
-                    Stop Speaking
+                    Stop
                   </button>
                 )}
+                {continuousMode &&
+                  (consoleState === 'paused' || consoleState === 'paused_inactivity' || orbVisualState === 'error' ? (
+                    <button
+                      type="button"
+                      onClick={handleResumeContinuous}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--arc-success)]/50 bg-[var(--arc-success-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--arc-success)] cursor-pointer"
+                    >
+                      <Play className="h-3 w-3" /> Resume
+                    </button>
+                  ) : consoleState === 'listening' ? (
+                    <button
+                      type="button"
+                      onClick={handlePauseContinuous}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--arc-warning)]/50 bg-[var(--arc-warning-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--arc-warning)] cursor-pointer"
+                    >
+                      <Pause className="h-3 w-3" /> Pause
+                    </button>
+                  ) : null)}
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Spacious, Readable Chat Log */}
-          <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 space-y-5">
+          {/* Unconfigured Provider Notice (compact, non-blocking) */}
+          {!state.configured && (
+            <div className="relative z-10 shrink-0 mx-3 mt-2.5 sm:mx-5 flex items-center gap-2 rounded-xl border border-[var(--arc-warning)]/40 bg-[var(--arc-warning-soft)] px-3 py-2 text-[11px] text-[var(--arc-text-secondary)]">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--arc-warning)]" />
+              <span className="min-w-0 truncate">
+                Set <code className="arc-mono font-semibold">GROQ_API_KEY</code> on the server to enable live AI replies.
+              </span>
+            </div>
+          )}
+
+          {/* Scrollable Message Area / Centered Empty State */}
+          <div className="relative z-10 flex-1 min-h-0 flex flex-col overflow-y-auto px-3 py-3 sm:px-6 sm:py-4 space-y-4">
             {!hasConversation ? (
-              <div className="space-y-5 py-4 max-w-xl mx-auto text-center">
-                <div className="space-y-1.5">
-                  <div className="font-editorial text-xl text-[#FAF3E1]">
-                    Ask ARC or tap the microphone to speak
-                  </div>
-                  <p className="text-xs sm:text-sm text-[#A39E93] leading-relaxed">
-                    {speechSupported
-                      ? 'Hands-free voice capture submits when you finish speaking. Enable Continuous Mode for natural back-and-forth conversation.'
-                      : 'Voice capture is unavailable in this browser; type any command below.'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap justify-center gap-2">
-                  {SUGGESTED_PROMPTS.map((sp) => (
-                    <button
-                      key={sp}
-                      type="button"
-                      disabled={sending}
-                      onClick={() => void sendMessage(sp, true, 'text')}
-                      className="rounded-full border border-[#32323A] bg-[#1A1A1F] px-3.5 py-2 text-xs text-[#F5E7C6] hover:border-[#FF6D1F] disabled:opacity-45 cursor-pointer transition-colors"
+              <div className="flex flex-col items-center justify-center gap-3 sm:gap-4 my-auto py-2 sm:py-4 max-w-2xl mx-auto">
+                <div className="flex flex-col items-center gap-2 sm:gap-3 text-center">
+                  <ArcChatOrb
+                    state={orbVisualState}
+                    variant="hero"
+                    continuousMode={continuousMode}
+                    liveCaption={interimCaption}
+                    onClick={toggleSingleMic}
+                  />
+                  <div className="space-y-1">
+                    <h2
+                      data-arc-greeting
+                      className="font-editorial text-xl sm:text-3xl font-medium tracking-tight text-[var(--arc-text)]"
                     >
-                      {sp}
-                    </button>
-                  ))}
+                      {getTimeGreeting()} What shall we focus on?
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[var(--arc-text-muted)]">
+                      {orbVisualState === 'idle'
+                        ? 'Ask grounded questions, speak a command, or paste a full month study plan.'
+                        : getOrbStatusLabel(orbVisualState, continuousMode, interimCaption)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* 4 Soft-Glass Suggestion Cards */}
+                <div className="grid w-full grid-cols-2 gap-2 sm:gap-3">
+                  {SUGGESTION_CARDS.map((card) => {
+                    const Icon = card.icon;
+                    return (
+                      <button
+                        key={card.title}
+                        type="button"
+                        disabled={sending}
+                        data-arc-suggestion
+                        onClick={() => {
+                          captureOrbFlip();
+                          void sendMessage(card.prompt, true, 'text');
+                        }}
+                        className="group flex flex-col items-start gap-1.5 rounded-2xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/80 backdrop-blur-md p-2.5 sm:p-4 text-left hover:border-[var(--arc-accent)]/55 transition-colors disabled:opacity-45 cursor-pointer"
+                      >
+                        <span className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface)] text-[var(--arc-accent-text)] group-hover:border-[var(--arc-accent)]/40 transition-colors">
+                          <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                        </span>
+                        <span className="text-xs sm:text-sm font-semibold text-[var(--arc-text)] leading-tight">
+                          {card.title}
+                        </span>
+                        <span className="hidden sm:block text-[11px] text-[var(--arc-text-muted)] leading-snug">
+                          {card.subtitle}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
-              state.messages.map((m) => (
+              state.messages.map((m, msgIdx) => (
                 <div
                   key={m.id}
-                  className={`flex flex-col gap-2 ${
+                  data-arc-message
+                  className={`flex flex-col gap-1.5 ${
                     m.role === 'user' ? 'items-end' : 'items-start'
                   }`}
                 >
                   {m.role === 'user' ? (
-                    <div className="max-w-[90%] sm:max-w-[78%] rounded-2xl rounded-br-sm bg-[#FF6D1F] px-4 py-3 text-sm font-medium leading-[1.6] text-[#222222] break-words shadow-sm">
+                    <div className="max-w-[90%] sm:max-w-[78%] rounded-2xl rounded-br-sm bg-[var(--arc-accent)] px-4 py-2.5 text-sm font-medium leading-[1.6] text-[var(--arc-accent-ink)] break-words shadow-sm">
                       {m.content}
                     </div>
                   ) : (
-                    <div className="w-full max-w-[96%] sm:max-w-[88%] rounded-2xl rounded-bl-sm border border-[#2C2C34] bg-[#18181D] px-4 py-4 sm:px-5 sm:py-4 text-[#FAF3E1] shadow-sm">
-                      <FormattedChatMessage content={m.content} />
+                    <div className="w-full max-w-[96%] sm:max-w-[86%] space-y-1.5">
+                      <div className="rounded-2xl rounded-bl-sm border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/90 backdrop-blur-sm px-4 py-3.5 sm:px-5 sm:py-4 text-[var(--arc-text)] shadow-sm">
+                        <FormattedChatMessage content={m.content} />
+                      </div>
+                      {/* Subtle Copy & Regenerate Actions */}
+                      <div className="flex items-center gap-1 pl-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyReply(m.id, m.content)}
+                          aria-label="Copy reply"
+                          title="Copy"
+                          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-elevated)] hover:text-[var(--arc-text)] transition-colors cursor-pointer"
+                        >
+                          {copiedMsgId === m.id ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-[var(--arc-success)]" />
+                              <span className="text-[var(--arc-success)]">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span className="hidden sm:inline">Copy</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sending}
+                          onClick={() => handleRegenerateReply(msgIdx)}
+                          aria-label="Regenerate reply"
+                          title="Regenerate"
+                          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-elevated)] hover:text-[var(--arc-text)] transition-colors disabled:opacity-40 cursor-pointer"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Regenerate</span>
+                        </button>
+                      </div>
                     </div>
                   )}
 
                   {m.sources && m.sources.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pl-1">
-                      {m.sources.slice(0, 10).map((s) => s.type==='search' && s.id.startsWith('https://') ? (
-                        <a key={s.id} href={s.id} target="_blank" rel="noopener noreferrer" className="underline">{s.title}</a>
-                      ) : (
-                        <span
-                          key={`${m.id}-${s.id}`}
-                          className="arc-mono rounded-full border border-[#2C2C34] bg-[#141418] px-2.5 py-0.5 text-[10px] text-[#A39E93]"
-                        >
-                          {s.type}: {s.title}
-                        </span>
-                      ))}
+                      {m.sources.slice(0, 10).map((s) =>
+                        s.type === 'search' && s.id.startsWith('https://') ? (
+                          <a
+                            key={s.id}
+                            href={s.id}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs text-[var(--arc-accent-text)] underline"
+                          >
+                            {s.title}
+                          </a>
+                        ) : (
+                          <span
+                            key={`${m.id}-${s.id}`}
+                            className="arc-mono rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)]/70 px-2.5 py-0.5 text-[10px] text-[var(--arc-text-muted)]"
+                          >
+                            {s.type}: {s.title}
+                          </span>
+                        )
+                      )}
                     </div>
                   )}
 
@@ -1658,7 +1771,7 @@ export default function ArcAssistantPage() {
                           type="button"
                           disabled={sending}
                           onClick={() => void sendMessage(opt.resolvedCommand, false, 'text')}
-                          className="rounded-full border border-[#FF6D1F]/45 bg-[#1C1C22] px-3 py-1.5 text-xs font-medium text-[#FAF3E1] hover:border-[#FF6D1F] cursor-pointer"
+                          className="rounded-full border border-[var(--arc-accent)]/45 bg-[var(--arc-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--arc-text)] hover:border-[var(--arc-accent)] cursor-pointer"
                         >
                           {opt.label}
                         </button>
@@ -1667,24 +1780,24 @@ export default function ArcAssistantPage() {
                   )}
 
                   {m.pending_action && (
-                    <div className="w-full max-w-lg rounded-2xl border border-[#FF6D1F]/45 bg-[#19191E] p-4 space-y-3">
+                    <div className="w-full max-w-lg rounded-2xl border border-[var(--arc-accent)]/45 bg-[var(--arc-surface-elevated)] p-4 space-y-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[#FF6D1F]">
+                        <span className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-accent-text)]">
                           {m.pending_action.type === 'delete_tasks'
                             ? 'Deletion Confirmation Required'
                             : 'Approval Required'}
                         </span>
                         {activeApprovalSession?.messageId === m.id &&
                           m.action_status === 'pending' && (
-                            <span className="arc-mono text-[10px] text-[#FBBF24]">
+                            <span className="arc-mono text-[10px] text-[var(--arc-warning)]">
                               Listening for Yes / No
                             </span>
                           )}
                       </div>
-                      <p className="text-sm font-medium leading-snug text-[#FAF3E1] break-words">
+                      <p className="text-sm font-medium leading-snug text-[var(--arc-text)] break-words">
                         {m.pending_action.summary}
                       </p>
-                        <ApprovalPayload action={m.pending_action} />
+                      <ApprovalPayload action={m.pending_action} />
                       {m.action_status === 'pending' ? (
                         <div className="flex flex-wrap gap-2">
                           <Button
@@ -1698,7 +1811,6 @@ export default function ArcAssistantPage() {
                             size="sm"
                             variant="secondary"
                             onClick={() => void handleActionDecision(m.id, 'reject')}
-                            className="bg-[#27272E] text-[#FAF3E1] border-[#3F3F48]"
                           >
                             <X className="h-3.5 w-3.5" /> Reject
                           </Button>
@@ -1710,8 +1822,12 @@ export default function ArcAssistantPage() {
                             tone={m.action_status === 'confirmed' ? 'green' : 'neutral'}
                           >
                             {m.action_status === 'confirmed'
-                              ? m.pending_action?.type === 'execute_computer_command' ? 'Approved' : 'Confirmed & executed'
-                              : m.action_status === 'confirming' ? 'Processing' : 'Rejected'}
+                              ? m.pending_action?.type === 'execute_computer_command'
+                                ? 'Approved'
+                                : 'Confirmed & executed'
+                              : m.action_status === 'confirming'
+                                ? 'Processing'
+                                : 'Rejected'}
                           </Badge>
                           {m.action_status === 'confirmed' && undoIdsByMsg[m.id] && (
                             <button
@@ -1719,7 +1835,7 @@ export default function ArcAssistantPage() {
                               onClick={() =>
                                 void handleUndoMessageAction(m.id, undoIdsByMsg[m.id])
                               }
-                              className="inline-flex items-center gap-1 rounded-full border border-[#4E4B45] bg-[#2A2A29] px-3 py-1 text-[11px] font-medium text-[#FAF3E1] hover:border-[#FF6D1F] cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-full border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] px-3 py-1 text-[11px] font-medium text-[var(--arc-text)] hover:border-[var(--arc-accent)] cursor-pointer"
                             >
                               <RotateCcw className="h-3 w-3" /> Undo
                             </button>
@@ -1731,7 +1847,11 @@ export default function ArcAssistantPage() {
                 </div>
               ))
             )}
-            {streamText && <div className="whitespace-pre-wrap break-words p-4 text-sm">{streamText}</div>}
+            {streamText && (
+              <div className="w-full max-w-[86%] rounded-2xl rounded-bl-sm border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/90 px-4 py-3 text-sm whitespace-pre-wrap break-words text-[var(--arc-text)]">
+                {streamText}
+              </div>
+            )}
             <PlannerDraftCard
               draft={state.plannerDraft ?? null}
               savedPlans={state.savedPlans ?? []}
@@ -1741,27 +1861,42 @@ export default function ArcAssistantPage() {
             <div ref={messagesEndRef} />
           </div>
 
+          {/* Inline Banners (text errors separated cleanly from mic errors) */}
           {consoleState === 'paused_inactivity' && (
-            <div className="mx-4 mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D99B26]/50 bg-[#D99B26]/15 px-3.5 py-2.5 text-xs text-[#FCD34D]">
+            <div className="relative z-10 shrink-0 mx-3 sm:mx-5 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--arc-warning)]/45 bg-[var(--arc-warning-soft)] px-3 py-2 text-xs text-[var(--arc-warning)]">
               <span>{CONTINUOUS_INACTIVITY_MESSAGE}</span>
               <button
                 type="button"
                 onClick={handleResumeContinuous}
-                className="inline-flex items-center gap-1 rounded-full border border-[#FCD34D]/45 bg-[#222222] px-3 py-1 text-[11px] font-semibold text-[#FAF3E1] cursor-pointer hover:border-[#FF6D1F]"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--arc-warning)]/45 bg-[var(--arc-surface)] px-3 py-1 text-[11px] font-semibold text-[var(--arc-text)] cursor-pointer"
               >
                 <Play className="h-3 w-3" /> Resume Listening
               </button>
             </div>
           )}
 
-          {error && (
-            <div className="mx-4 mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D14949]/45 bg-[#D14949]/15 px-3.5 py-2.5 text-xs text-[#FCA5A5]">
-              <span>{error}</span>
+          {textError && (
+            <div className="relative z-10 shrink-0 mx-3 sm:mx-5 mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--arc-danger)]/45 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs text-[var(--arc-danger)]">
+              <span className="min-w-0 break-words">{textError}</span>
+              <button
+                type="button"
+                onClick={() => setTextError('')}
+                className="shrink-0 hover:opacity-80 cursor-pointer"
+                aria-label="Dismiss error"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {micError && (
+            <div className="relative z-10 shrink-0 mx-3 sm:mx-5 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--arc-danger)]/45 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs text-[var(--arc-danger)]">
+              <span className="min-w-0 break-words">{micError}</span>
               {speechSupported && (
                 <button
                   type="button"
                   onClick={continuousMode ? handleResumeContinuous : toggleSingleMic}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#FCA5A5]/40 bg-[#D14949]/20 px-2.5 py-1 text-[11px] font-semibold text-[#FAF3E1] cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--arc-danger)]/40 bg-[var(--arc-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--arc-text)] cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" /> Retry Mic
                 </button>
@@ -1770,122 +1905,191 @@ export default function ArcAssistantPage() {
           )}
 
           {activeApprovalSession && !sending && consoleState !== 'awaiting_approval' && (
-            <Button size="sm" onClick={startApprovalListening}>Retry voice approval</Button>
+            <div className="relative z-10 shrink-0 px-3 sm:px-5 mb-2">
+              <Button size="sm" onClick={startApprovalListening}>Retry voice approval</Button>
+            </div>
           )}
+
           {actionNotice && (
-            <div className="mx-4 mb-2.5 rounded-xl border border-[#3F9E6E]/45 bg-[#3F9E6E]/15 px-3.5 py-2 text-xs text-[#6EE7B7]">
+            <div className="relative z-10 shrink-0 mx-3 sm:mx-5 mb-2 rounded-xl border border-[var(--arc-success)]/45 bg-[var(--arc-success-soft)] px-3 py-1.5 text-xs text-[var(--arc-success)]">
               {actionNotice}
             </div>
           )}
 
-          {/* Clean Composer Pill */}
-          <div className="border-t border-[#1E1E24] bg-[#111114] px-3 py-3 sm:px-5 sm:py-3.5">
+          {/* Pinned Soft-Glass Composer */}
+          <div className="relative z-20 shrink-0 px-2.5 pb-2.5 pt-1 sm:px-5 sm:pb-4">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void sendMessage(undefined, false, 'text');
+                if (!isOverLimit && prompt.trim()) {
+                  if (!hasConversation) captureOrbFlip();
+                  void sendMessage(undefined, false, 'text');
+                }
               }}
-              className="mx-auto flex items-center gap-2"
+              className={`rounded-2xl border bg-[var(--arc-surface-elevated)]/95 backdrop-blur-md px-3 py-2 shadow-sm transition-colors ${
+                isOverLimit
+                  ? 'border-[var(--arc-danger)]'
+                  : 'border-[var(--arc-border-strong)] focus-within:border-[var(--arc-accent)]'
+              }`}
             >
-              <div className="flex flex-1 flex-col rounded-2xl border border-[#32323A] bg-[#1C1C22] px-4 py-1.5 focus-within:border-[#FF6D1F]">
-                <textarea
-                  rows={prompt.includes('\n') || prompt.length > 140 ? Math.min(6, Math.max(2, prompt.split('\n').length)) : 1}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={prompt}
+                onChange={(e) => {
+                  setPrompt(e.target.value);
+                  autoResizeTextarea(e.target);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (!isOverLimit && prompt.trim()) {
+                      if (!hasConversation) captureOrbFlip();
                       void sendMessage(undefined, false, 'text');
                     }
-                  }}
-                  placeholder={
-                    state.configured
-                      ? 'Ask anything, paste a full month study plan (up to 30,000 chars), or tap mic...'
-                      : 'Ask Calendar / schedule commands, or configure GROQ_API_KEY for general AI...'
                   }
-                  disabled={sending}
-                  className="w-full min-h-[38px] max-h-40 resize-y border-0 bg-transparent py-2 text-sm leading-relaxed text-[#FAF3E1] placeholder:text-[#8E8A82] focus:outline-none"
-                />
-                {prompt.length >= 2000 && (
-                  <div
-                    className={`pb-1 text-right arc-mono text-[10px] ${
-                      prompt.length > CHAT_MESSAGE_MAX_CHARS ? 'text-[#FCA5A5]' : 'text-[#A39E93]'
+                }}
+                placeholder={
+                  state.configured
+                    ? 'Ask ARC anything or paste a study plan...'
+                    : 'Ask Calendar / schedule commands...'
+                }
+                disabled={sending}
+                className="w-full min-h-[24px] max-h-[192px] resize-none overflow-y-hidden border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--arc-text)] placeholder:text-[var(--arc-text-muted)] focus:outline-none"
+              />
+
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <div
+                  className={`min-w-0 truncate arc-mono text-[10px] ${
+                    isOverLimit
+                      ? 'text-[var(--arc-danger)] font-medium'
+                      : prompt.length > CHAT_MESSAGE_MAX_CHARS * 0.85
+                        ? 'text-[var(--arc-warning)]'
+                        : 'text-[var(--arc-text-muted)]'
+                  }`}
+                >
+                  {isOverLimit
+                    ? `Over limit by ${(prompt.length - CHAT_MESSAGE_MAX_CHARS).toLocaleString()} chars`
+                    : `${prompt.length.toLocaleString()} / ${CHAT_MESSAGE_MAX_CHARS.toLocaleString()}`}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <VoiceSettingsPopover
+                    open={voicePopoverOpen}
+                    onToggle={() => setVoicePopoverOpen((v) => !v)}
+                    onClose={() => setVoicePopoverOpen(false)}
+                    speechSupported={speechSupported}
+                    sending={sending}
+                    wakeOwner={wakeOwner}
+                    wakeLabel={wakeLabel}
+                    onToggleWake={() => {
+                      stopListening();
+                      setWakeLabel('Starting');
+                      setWakeOwner(wakeOwner ? '' : crypto.randomUUID());
+                    }}
+                    hindi={hindi}
+                    cloudSpeech={cloudSpeech}
+                    onChangeLanguage={(val) => {
+                      setHindi(val === 'hi');
+                      setCloudSpeech(val === 'groq');
+                    }}
+                    continuousMode={continuousMode}
+                    consoleState={consoleState}
+                    onToggleContinuous={toggleContinuousVoiceMode}
+                    onPauseContinuous={handlePauseContinuous}
+                    onResumeContinuous={handleResumeContinuous}
+                    voiceSpeakEnabled={voiceSpeakEnabled}
+                    onToggleReadback={() => {
+                      if (consoleState === 'speaking') stopSpeaking(true);
+                      setVoiceSpeakEnabled((v) => !v);
+                    }}
+                    voices={voices}
+                    voiceURI={voiceURI}
+                    onChangeVoiceURI={setVoiceURI}
+                    speed={speed}
+                    onChangeSpeed={setSpeed}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={toggleSingleMic}
+                    disabled={sending}
+                    aria-label={
+                      consoleState === 'listening' || consoleState === 'awaiting_approval'
+                        ? 'Stop listening'
+                        : 'Speak command'
+                    }
+                    title={
+                      speechSupported
+                        ? 'Tap to speak (auto-submits when finished)'
+                        : 'Speech recognition unavailable in this browser'
+                    }
+                    className={`flex h-10 w-10 items-center justify-center rounded-full border cursor-pointer transition-all disabled:opacity-40 ${
+                      consoleState === 'listening' || consoleState === 'awaiting_approval'
+                        ? 'border-[var(--arc-accent)] bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] scale-105'
+                        : 'border-[var(--arc-border)] bg-[var(--arc-surface)] text-[var(--arc-text)] hover:border-[var(--arc-accent)]'
                     }`}
                   >
-                    {prompt.length.toLocaleString()} / {CHAT_MESSAGE_MAX_CHARS.toLocaleString()} chars
-                    {prompt.length > CHAT_MESSAGE_MAX_CHARS ? ' — too long' : ''}
-                  </div>
-                )}
+                    {speechSupported ? (
+                      <Mic className="h-4 w-4" />
+                    ) : (
+                      <MicOff className="h-4 w-4 text-[var(--arc-text-muted)]" />
+                    )}
+                  </button>
+
+                  {(prompt ||
+                    consoleState === 'listening' ||
+                    consoleState === 'awaiting_approval' ||
+                    consoleState === 'speaking') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrompt('');
+                        setInterimCaption('');
+                        stopListening();
+                        stopSpeaking(true);
+                        clearApprovalSession();
+                        if (continuousModeRef.current) {
+                          manuallyPausedRef.current = true;
+                          inactivityCtrlRef.current?.pauseManual();
+                          setConsoleState('paused');
+                        } else {
+                          inactivityCtrlRef.current?.dispose();
+                          setConsoleState('idle');
+                        }
+                      }}
+                      aria-label="Cancel or clear input"
+                      className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] text-[var(--arc-text-muted)] hover:text-[var(--arc-text)] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+
+                  <button
+                    type="submit"
+                    data-arc-send
+                    disabled={sending || isOverLimit || !prompt.trim()}
+                    aria-label="Send prompt"
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] hover:bg-[var(--arc-accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
-
-              <button
-                type="button"
-                onClick={toggleSingleMic}
-                disabled={sending}
-                aria-label={
-                  consoleState === 'listening' || consoleState === 'awaiting_approval'
-                    ? 'Stop listening'
-                    : 'Speak command'
-                }
-                title={
-                  speechSupported
-                    ? 'Tap to speak (auto-submits when finished)'
-                    : 'Speech recognition unavailable in this browser'
-                }
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border cursor-pointer transition-all disabled:opacity-40 ${
-                  consoleState === 'listening' || consoleState === 'awaiting_approval'
-                    ? 'border-[#FF6D1F] bg-[#FF6D1F] text-[#FAF3E1] scale-105'
-                    : 'border-[#32323A] bg-[#1C1C22] text-[#FAF3E1] hover:border-[#FF6D1F]'
-                }`}
-              >
-                {speechSupported ? (
-                  <Mic className="h-4 w-4" />
-                ) : (
-                  <MicOff className="h-4 w-4 text-[#A39E93]" />
-                )}
-              </button>
-
-              {(prompt ||
-                consoleState === 'listening' ||
-                consoleState === 'awaiting_approval' ||
-                consoleState === 'speaking') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPrompt('');
-                    setInterimCaption('');
-                    stopListening();
-                    stopSpeaking(true);
-                    clearApprovalSession();
-                    if (continuousModeRef.current) {
-                      manuallyPausedRef.current = true;
-                      inactivityCtrlRef.current?.pauseManual();
-                      setConsoleState('paused');
-                    } else {
-                      inactivityCtrlRef.current?.dispose();
-                      setConsoleState('idle');
-                    }
-                  }}
-                  aria-label="Cancel or clear input"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#32323A] bg-[#1C1C22] text-[#A39E93] hover:text-[#FAF3E1] cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-
-              {prompt.trim() && (
-                <button
-                  type="submit"
-                  disabled={sending}
-                  aria-label="Send prompt"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#FF6D1F] text-[#FAF3E1] hover:opacity-90 disabled:opacity-40 cursor-pointer transition-opacity"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              )}
             </form>
           </div>
         </section>
+
+        {/* Collapsible Right History Sidebar (Desktop) & Slide-Over Drawer (Mobile) */}
+        <ChatSessionSidebar
+          conversations={state.conversations}
+          activeConversationId={state.activeConversationId}
+          desktopOpen={sidebarOpen}
+          mobileOpen={mobileDrawerOpen}
+          onCloseMobile={() => setMobileDrawerOpen(false)}
+          onSelectConversation={selectConversation}
+          onNewSession={startNewSession}
+        />
       </div>
     </div>
   );

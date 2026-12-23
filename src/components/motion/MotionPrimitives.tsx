@@ -15,13 +15,15 @@ export function LiquidBackground() {
  */
 export function PageTransition({
   routeKey,
+  className,
   children,
 }: {
   routeKey: string;
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div key={routeKey} className="arc-page-enter">
+    <div key={routeKey} className={cn('arc-page-enter', className)}>
       {children}
     </div>
   );
