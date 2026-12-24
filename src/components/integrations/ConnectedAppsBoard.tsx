@@ -336,23 +336,23 @@ export function ConnectedAppsBoard({
         id: 'gmail',
         name: 'Gmail',
         subtitle: gmailPerm
-          ? 'Read scope ready (Phase 3.4)'
+          ? 'Connected (read-only)'
           : googleConnected
             ? 'Identity linked · Not granted'
             : 'Not connected',
         cableColor: '#3B82F6',
         glowColor: 'rgba(59, 130, 246, 0.35)',
-        configured: false,
-        connectedByDefault: false,
+        configured: gmailPerm,
+        connectedByDefault: gmailPerm,
         detailText: gmailPerm
-          ? `gmail.readonly granted for ${gConn?.accountEmail || 'your account'} — email sync arrives in Phase 3.4.`
-          : 'Phase 3.1 establishes Google OAuth identity first; grant gmail.readonly incrementally when ready.',
-        hubActionLabel: gmailPerm ? 'Scope Ready' : 'Phase 3 OAuth',
+          ? `gmail.readonly active for ${gConn?.accountEmail || 'your account'} — used for read-only briefing inbox highlights.`
+          : 'Google identity is linked first; click "Add Gmail Read" to grant gmail.readonly incrementally.',
+        hubActionLabel: gmailPerm ? 'Connected' : 'Add Gmail Read',
         honestNote: gmailPerm
-          ? 'Read-only Gmail permission is stored cleanly via your unified Google connection. Active email triage & sync will roll out in Phase 3.4.'
+          ? 'Read-only Gmail permission is connected via your unified Google account and ready for briefing highlights.'
           : googleConnected
-            ? 'Your Google identity is connected, but Gmail access has not been requested yet. Add read-only permission incrementally whenever ready.'
-            : 'Connect your Google account below first (identity-only), then add Gmail Read-Only incrementally.',
+            ? 'Your Google identity is connected, but Gmail access has not been requested yet. Click "Add Gmail Read" to grant read-only permission.'
+            : 'Connect your Google account below first, then add Gmail Read-Only incrementally.',
       },
       {
         id: 'calendar',

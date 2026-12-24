@@ -3,7 +3,17 @@
 import React, { useEffect, useId, useState } from 'react';
 import { cn } from '@/components/ui/Primitives';
 
-export type ArcCompanionState = 'idle' | 'thinking' | 'speaking' | 'success' | 'error';
+export type ArcCompanionState =
+  | 'idle'
+  | 'thinking'
+  | 'speaking'
+  | 'success'
+  | 'error'
+  | 'wink'
+  | 'curious'
+  | 'excited'
+  | 'sleepy'
+  | 'focused';
 
 export interface ArcCompanionProps {
   /** Real AI/assistant status driving the mascot's expression and CSS animations. */
@@ -51,7 +61,9 @@ export function ArcCompanion({
 
   // Randomized natural blinking (with occasional double-blink), honoring reduced motion.
   useEffect(() => {
-    if (!animate || typeof window === 'undefined') return;
+    if (!animate || state === 'wink' || state === 'sleepy' || typeof window === 'undefined') {
+      return;
+    }
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (mq.matches) return;
 
@@ -115,7 +127,7 @@ export function ArcCompanion({
       role="img"
       aria-labelledby={`${titleId} ${descId}`}
       data-companion-state={state}
-      data-blinking={blinking && animate ? 'true' : 'false'}
+      data-blinking={blinking && animate && state !== 'wink' && state !== 'sleepy' ? 'true' : 'false'}
       data-animate={animate ? 'true' : 'false'}
       className={cn(
         'arc-companion shrink-0 overflow-visible select-none',

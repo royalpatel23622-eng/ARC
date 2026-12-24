@@ -200,23 +200,147 @@ export default function HomeCommandCenterPage() {
   const [quickOpen, setQuickOpen] = useState(false);
   const [copiedQuote, setCopiedQuote] = useState(false);
   const [mascotReaction, setMascotReaction] = useState<ArcCompanionState | null>(null);
+  const [mascotQuote, setMascotQuote] = useState<string | null>(null);
+  const [idleMood, setIdleMood] = useState<ArcCompanionState>('idle');
+  const tapIndexRef = useRef(0);
+  const roamStageRef = useRef<HTMLDivElement | null>(null);
+  const roamWalkTimerRef = useRef<number | null>(null);
+  const [roamMaxX, setRoamMaxX] = useState(0);
+  const [roamX, setRoamX] = useState(0);
+  const [roamDurationMs, setRoamDurationMs] = useState(1100);
+  const [isWalking, setIsWalking] = useState(false);
+  const [roamDir, setRoamDir] = useState<-1 | 1>(1);
+  const roamXRef = useRef(0);
+  const roamMaxXRef = useRef(0);
+  useEffect(() => {
+    roamXRef.current = roamX;
+  }, [roamX]);
+  useEffect(() => {
+    roamMaxXRef.current = roamMaxX;
+  }, [roamMaxX]);
   const [recentlyDoneIds, setRecentlyDoneIds] = useState<Set<string>>(new Set());
   const [nowMinutes, setNowMinutes] = useState<number>(0);
   const taskTrackerRef = useRef(new TaskMutationTracker());
   const reactionTimerRef = useRef<number | null>(null);
 
-  const flashMascot = useCallback((state: ArcCompanionState, durationMs = 2200) => {
+  const flashMascot = useCallback((state: ArcCompanionState, durationMs = 2200, quote?: string) => {
     setMascotReaction(state);
+    setMascotQuote(quote ?? null);
     if (reactionTimerRef.current !== null) window.clearTimeout(reactionTimerRef.current);
     reactionTimerRef.current = window.setTimeout(() => {
       setMascotReaction(null);
+      setMascotQuote(null);
       reactionTimerRef.current = null;
     }, durationMs);
   }, []);
 
+  const walkTo = useCallback((targetX: number, landingMood?: ArcCompanionState) => {
+    if (typeof window === 'undefined') return;
+    const clamped = Math.max(0, Math.min(roamMaxXRef.current, Math.round(targetX)));
+    const dist = Math.abs(clamped - roamXRef.current);
+    if (dist < 8 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setRoamX(clamped);
+      return;
+    }
+    const duration = Math.min(2000, Math.max(700, Math.round(dist * 5.2)));
+    setRoamDir(clamped >= roamXRef.current ? 1 : -1);
+    setRoamDurationMs(duration);
+    setIsWalking(true);
+    setRoamX(clamped);
+    if (roamWalkTimerRef.current !== null) window.clearTimeout(roamWalkTimerRef.current);
+    roamWalkTimerRef.current = window.setTimeout(() => {
+      setIsWalking(false);
+      if (landingMood) setIdleMood(landingMood);
+      roamWalkTimerRef.current = null;
+    }, duration + 60);
+  }, []);
+
+  // Measure the open horizontal runway between greeting and speech bubble
+  useEffect(() => {
+    const el = roamStageRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const update = () => {
+      const w = el.clientWidth;
+      const mascotW = 116;
+      const nextMax = window.innerWidth >= 1024 ? Math.max(0, Math.floor(w - mascotW)) : 0;
+      setRoamMaxX(nextMax);
+      setRoamX((prev) => (prev === 0 && nextMax > 0 ? nextMax : Math.min(prev, nextMax)));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    window.addEventListener('resize', update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [loading, data?.todayStr]);
+
+  const cycleMascotExpression = useCallback(() => {
+    const cycle: Array<{ state: ArcCompanionState; line: string }> = [
+      { state: 'wink', line: "Heh. Let's crush it." },
+      { state: 'excited', line: 'Big energy today!' },
+      { state: 'curious', line: "Oho, what's next?" },
+      { state: 'focused', line: 'Locked in, Boss.' },
+      { state: 'thinking', line: 'Plotting the win…' },
+      { state: 'success', line: 'Smooth operator.' },
+      { state: 'sleepy', line: '5 more minutes?' },
+    ];
+    const pick = cycle[tapIndexRef.current % cycle.length];
+    tapIndexRef.current += 1;
+    flashMascot(pick.state, 3000, pick.line);
+    // Also scurry happily to another spot in the runway when space is available
+    if (roamMaxXRef.current > 70) {
+      const current = roamXRef.current;
+      const target =
+        current > roamMaxXRef.current * 0.5
+          ? Math.round(roamMaxXRef.current * (0.06 + Math.random() * 0.28))
+          : Math.round(roamMaxXRef.current * (0.65 + Math.random() * 0.3));
+      walkTo(target);
+    }
+  }, [flashMascot, walkTo]);
+
+  // Autonomous playful roaming + varied expressions across the free hero space
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const moods: ArcCompanionState[] = [
+      'wink',
+      'curious',
+      'idle',
+      'excited',
+      'focused',
+      'thinking',
+      'idle',
+    ];
+    let idx = 0;
+    const tick = () => {
+      const hour = Math.floor(nowMinutes / 60);
+      const isNight = hour >= 22 || hour < 5;
+      const nextMood = isNight ? (idx % 2 === 0 ? 'sleepy' : 'idle') : moods[idx % moods.length];
+      idx += 1;
+      if (roamMaxXRef.current > 60) {
+        // Explore across left, middle, and right spots (avoiding tiny shuffles)
+        let candidate = Math.random() * roamMaxXRef.current;
+        if (Math.abs(candidate - roamXRef.current) < roamMaxXRef.current * 0.28) {
+          candidate =
+            roamXRef.current > roamMaxXRef.current / 2
+              ? roamMaxXRef.current * 0.08
+              : roamMaxXRef.current * 0.92;
+        }
+        walkTo(candidate, nextMood);
+      } else {
+        setIdleMood(nextMood);
+      }
+    };
+    const interval = window.setInterval(tick, 5200);
+    return () => window.clearInterval(interval);
+  }, [nowMinutes, walkTo]);
+
   useEffect(() => {
     return () => {
       if (reactionTimerRef.current !== null) window.clearTimeout(reactionTimerRef.current);
+      if (roamWalkTimerRef.current !== null) window.clearTimeout(roamWalkTimerRef.current);
     };
   }, []);
 
@@ -406,12 +530,12 @@ export default function HomeCommandCenterPage() {
   const mascotState: ArcCompanionState = useMemo(() => {
     if (mascotReaction) return mascotReaction;
     if (error) return 'error';
-    if (data?.activeSession?.status === 'active') return 'speaking';
+    if (data?.activeSession?.status === 'active') return 'focused';
     if (data && data.metrics.overdueTasksCount > 0 && data.metrics.studyMinutesToday === 0) {
       return 'error';
     }
-    return 'idle';
-  }, [data, error, mascotReaction]);
+    return idleMood;
+  }, [data, error, idleMood, mascotReaction]);
 
   if (loading) return <HomeSkeleton />;
 
@@ -479,27 +603,66 @@ export default function HomeCommandCenterPage() {
           </p>
         </div>
 
-        {/* Living Mascot + Speech Bubble + Prominent Primary CTA */}
-        <div className="flex items-center gap-3 sm:gap-5 shrink-0 self-start lg:self-center">
-          <div className="relative flex items-center">
-            {/* Subtle warm spark rays matching the hero companion motif */}
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 32 36"
-              className="pointer-events-none absolute -top-1 -left-4 h-8 w-7 text-[var(--arc-accent)]"
-              fill="none"
+        {/* Living Mascot Roaming Runway + Speech Bubble + Prominent Primary CTA */}
+        <div className="flex flex-1 items-center gap-3 sm:gap-5 min-w-0 w-full lg:w-auto">
+          {/* Open horizontal stage where the ARC companion hops, waddles, and expresses freely */}
+          <div
+            ref={roamStageRef}
+            className="relative flex-1 min-w-[96px] h-[116px] sm:h-[126px] flex items-center"
+          >
+            <div
+              className="absolute bottom-2 left-0 flex flex-col items-center will-change-transform"
+              style={{
+                transform: `translate3d(${roamX}px, 0, 0)`,
+                transition: `transform ${roamDurationMs}ms cubic-bezier(0.36, 0, 0.25, 1)`,
+              }}
             >
-              <path d="M22 10 L10 3" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
-              <path d="M18 19 L5 18" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
-              <path d="M22 27 L11 33" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
-            </svg>
-            <ArcCompanion
-              state={mascotState}
-              className="h-22 w-22 sm:h-28 sm:w-28 drop-shadow-[0_14px_24px_rgba(238,89,81,0.28)]"
-            />
+              <button
+                type="button"
+                onClick={cycleMascotExpression}
+                aria-label={`ARC companion (${mascotState}). Tap to change expression and move.`}
+                title="Tap me for a new expression!"
+                style={{ '--roam-lean': `${roamDir * 5}deg` } as React.CSSProperties}
+                className={cn(
+                  'group relative flex items-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--arc-accent)] active:scale-95',
+                  isWalking && 'arc-roam-walk'
+                )}
+              >
+                {/* Subtle warm spark rays reacting to live mascot mood */}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 32 36"
+                  className={cn(
+                    'pointer-events-none absolute -top-1 -left-4 h-8 w-7 text-[var(--arc-accent)] transition-all duration-300',
+                    mascotState === 'excited' || mascotState === 'wink' || mascotState === 'success' || isWalking
+                      ? 'scale-115 opacity-100 -rotate-6'
+                      : mascotState === 'sleepy'
+                        ? 'scale-75 opacity-30'
+                        : 'opacity-85 group-hover:scale-110'
+                  )}
+                  fill="none"
+                >
+                  <path d="M22 10 L10 3" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+                  <path d="M18 19 L5 18" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+                  <path d="M22 27 L11 33" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+                </svg>
+                <ArcCompanion
+                  state={mascotState}
+                  className="h-22 w-22 sm:h-28 sm:w-28 drop-shadow-[0_14px_24px_rgba(238,89,81,0.28)]"
+                />
+              </button>
+              {/* Soft ground contact shadow that shrinks when he hops */}
+              <div
+                aria-hidden="true"
+                className={cn(
+                  'arc-roam-shadow h-2.5 w-16 -mt-1.5 rounded-full pointer-events-none',
+                  isWalking && 'arc-roam-shadow-walking'
+                )}
+              />
+            </div>
           </div>
 
-          <div className="flex flex-col items-center gap-3 min-w-0">
+          <div className="flex flex-col items-center gap-3 shrink-0 min-w-0">
             {/* Rounded speech bubble with curved comic tail pointing at the mascot */}
             <div className="relative rounded-full border border-[var(--arc-border-strong)]/70 bg-[var(--arc-surface-elevated)] px-5 py-2.5 shadow-[0_6px_18px_-12px_rgba(34,34,34,0.22)]">
               <svg
@@ -517,14 +680,19 @@ export default function HomeCommandCenterPage() {
                 <path d="M14 0 L18 0 L18 8 L14 8 Z" fill="var(--arc-surface-elevated)" />
               </svg>
               <span className="relative font-editorial text-[14px] sm:text-[15px] font-medium text-[var(--arc-text)] whitespace-nowrap">
-                {statusBubbleText}
+                {mascotQuote || statusBubbleText}
               </span>
             </div>
 
             <Link
               href={primaryCta.href}
-              onMouseEnter={() => setMascotReaction('speaking')}
-              onMouseLeave={() => setMascotReaction(null)}
+              onMouseEnter={() => {
+                setMascotReaction('excited');
+                if (roamMaxXRef.current > 0) walkTo(roamMaxXRef.current);
+              }}
+              onMouseLeave={() => {
+                if (!mascotQuote) setMascotReaction(null);
+              }}
               className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] px-6 font-editorial text-[15px] font-semibold tracking-tight text-[var(--arc-accent-ink)] shadow-[0_12px_26px_-10px_rgba(255,109,31,0.75)] transition-all duration-150 hover:-translate-y-[1px] active:scale-[0.97]"
             >
               <PrimaryIcon className="h-4 w-4 fill-current" />
