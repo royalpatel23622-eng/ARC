@@ -194,6 +194,7 @@ export async function GET() {
   // Today's real chronological timeline (completed/active sessions + timed/today tasks + revisions due today)
   const todayTimeline: Array<{
     id: string;
+    recordId: string;
     kind: 'session' | 'task' | 'revision';
     timeLabel: string;
     sortMinutes: number;
@@ -210,6 +211,7 @@ export async function GET() {
     const subjName = sess.subject_id ? subjectById.get(sess.subject_id)?.name : null;
     todayTimeline.push({
       id: `session-${sess.id}`,
+      recordId: sess.id,
       kind: 'session',
       timeLabel: t.label,
       sortMinutes: t.minutes,
@@ -237,6 +239,7 @@ export async function GET() {
     const subjName = t.subject_id ? subjectById.get(t.subject_id)?.name : null;
     todayTimeline.push({
       id: `task-${t.id}`,
+      recordId: t.id,
       kind: 'task',
       timeLabel: parsed ? parsed.label : 'Today',
       sortMinutes: parsed ? parsed.minutes : 1380,
@@ -251,6 +254,7 @@ export async function GET() {
     const subjName = r.subject_id ? subjectById.get(r.subject_id)?.name : null;
     todayTimeline.push({
       id: `rev-${r.id}`,
+      recordId: r.id,
       kind: 'revision',
       timeLabel: '18:00',
       sortMinutes: 1080,

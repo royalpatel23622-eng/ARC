@@ -34,6 +34,7 @@ import type { Profile, Quote, Task, TaskStatus } from '@/lib/types';
 
 interface TimelineItem {
   id: string;
+  recordId?: string;
   kind: 'session' | 'task' | 'revision';
   timeLabel: string;
   sortMinutes: number;
@@ -477,6 +478,97 @@ export default function HomeCommandCenterPage() {
       }
       flashMascot('error', 2000);
       showToast({ title: 'Network error — reverted', tone: 'red' });
+    }
+  };
+
+  const toggleTimelineItem = async (item: TimelineItem) => {
+    if (!data || !item.recordId) return;
+    if (item.kind === 'session') return;
+
+    const isDone = item.status === 'completed';
+    if (item.kind === 'revision' && isDone) {
+      // Completed revisions already scheduled their next review — don't silently undo
+      return;
+    }
+
+    const nextStatus = isDone ? 'upcoming' : 'completed';
+    const prevTimeline = data.todayTimeline;
+    const prevMetrics = data.metrics;
+
+    if (!isDone) {
+      flashMascot('success', 2200, 'Nice one, Boss!');
+      setRecentlyDoneIds((prev) => new Set(prev).add(item.id));
+      window.setTimeout(() => {
+        setRecentlyDoneIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+      }, 650);
+    }
+
+    setData((prev) => {
+      if (!prev) return prev;
+      const nextTimeline = prev.todayTimeline.map((row) =>
+        row.id === item.id ? { ...row, status: nextStatus as TimelineItem['status'] } : row
+      );
+      const nextRevs =
+        item.kind === 'revision' && !isDone
+          ? Math.max(0, prev.metrics.revisionsDueCount - 1)
+          : prev.metrics.revisionsDueCount;
+      const deltaTask = item.kind === 'task' ? (isDone ? -1 : 1) : 0;
+      return {
+        ...prev,
+        todayTimeline: nextTimeline,
+        metrics: {
+          ...prev.metrics,
+          revisionsDueCount: nextRevs,
+          completedTodayCount: Math.max(0, prev.metrics.completedTodayCount + deltaTask),
+          openTasksCount: Math.max(0, prev.metrics.openTasksCount - deltaTask),
+        },
+      };
+    });
+
+    try {
+      if (item.kind === 'task') {
+        const res = await fetch(`/api/tasks/${item.recordId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: isDone ? 'todo' : 'done' }),
+        });
+        if (!res.ok) throw new Error('task_patch_failed');
+        showToast({
+          title: isDone ? 'Task reopened' : 'Completed!',
+          description: item.title,
+          tone: isDone ? 'neutral' : 'green',
+          durationMs: 1800,
+        });
+      } else if (item.kind === 'revision') {
+        const res = await fetch('/api/study', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'complete_revision',
+            id: item.recordId,
+            confidence_after: 4,
+            schedule_next: true,
+          }),
+        });
+        if (!res.ok) throw new Error('revision_complete_failed');
+        showToast({
+          title: 'Revision completed',
+          description: item.title,
+          tone: 'green',
+          durationMs: 1800,
+        });
+      }
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+    } catch {
+      setData((prev) =>
+        prev ? { ...prev, todayTimeline: prevTimeline, metrics: prevMetrics } : prev
+      );
+      flashMascot('error', 2000);
+      showToast({ title: 'Could not update item — reverted', tone: 'red' });
     }
   };
 
@@ -949,6 +1041,10 @@ export default function HomeCommandCenterPage() {
                 {data.todayTimeline.map((item) => {
                   const isNow = item.id === activeTimelineId;
                   const isDone = item.status === 'completed';
+                  const canTick =
+                    Boolean(item.recordId) &&
+                    (item.kind === 'task' || (item.kind === 'revision' && !isDone));
+                  const isPopping = recentlyDoneIds.has(item.id);
                   return (
                     <li key={item.id} className="relative">
                       <span
@@ -962,40 +1058,70 @@ export default function HomeCommandCenterPage() {
                               : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)]'
                         )}
                       />
-                      <Link
-                        href={item.href}
+                      <div
                         className={cn(
-                          'flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors',
+                          'flex items-center gap-2 rounded-xl px-2 py-1.5 transition-colors',
                           isNow
                             ? 'bg-[var(--arc-accent-soft)]/70 border border-[var(--arc-accent)]/25'
                             : 'hover:bg-[var(--arc-bg)]/70 border border-transparent'
                         )}
                       >
-                        <span className="arc-mono text-[11px] font-semibold text-[var(--arc-text-secondary)] w-11 shrink-0">
-                          {item.timeLabel}
-                        </span>
-                        <span
-                          className={cn(
-                            'min-w-0 flex-1 text-xs font-medium truncate',
-                            isDone
-                              ? 'line-through text-[var(--arc-text-muted)]'
-                              : 'text-[var(--arc-text)]'
-                          )}
-                        >
-                          {item.title}
-                        </span>
-                        {isNow ? (
-                          <span className="shrink-0 rounded-full bg-[var(--arc-accent)] px-2 py-0.5 text-[9px] font-bold text-[var(--arc-accent-ink)]">
-                            Now
-                          </span>
+                        {canTick ? (
+                          <button
+                            type="button"
+                            onClick={() => void toggleTimelineItem(item)}
+                            aria-label={isDone ? `Reopen ${item.title}` : `Complete ${item.title}`}
+                            aria-pressed={isDone}
+                            title={isDone ? 'Mark incomplete' : 'Mark completed'}
+                            className={cn(
+                              'flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-all cursor-pointer active:scale-90',
+                              isDone
+                                ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-[#FAF3E1]'
+                                : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-accent)]',
+                              isPopping && 'arc-check-pop'
+                            )}
+                          >
+                            {isDone && <Check className="h-3.5 w-3.5 stroke-[2.8]" />}
+                          </button>
                         ) : isDone ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--arc-success)]" />
+                          <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-[var(--arc-success)]" />
                         ) : (
-                          <span className="shrink-0 arc-mono text-[10px] text-[var(--arc-text-muted)]">
-                            {item.meta}
+                          <span
+                            aria-hidden="true"
+                            className="h-5 w-5 shrink-0 flex items-center justify-center"
+                          >
+                            <span className="h-2 w-2 rounded-full bg-[var(--arc-accent)]" />
                           </span>
                         )}
-                      </Link>
+
+                        <Link
+                          href={item.href}
+                          className="flex min-w-0 flex-1 items-center gap-2 py-0.5"
+                        >
+                          <span className="arc-mono text-[11px] font-semibold text-[var(--arc-text-secondary)] w-11 shrink-0">
+                            {item.timeLabel}
+                          </span>
+                          <span
+                            className={cn(
+                              'min-w-0 flex-1 text-xs font-medium truncate hover:text-[var(--arc-accent-text)] transition-colors',
+                              isDone
+                                ? 'line-through text-[var(--arc-text-muted)]'
+                                : 'text-[var(--arc-text)]'
+                            )}
+                          >
+                            {item.title}
+                          </span>
+                          {isNow ? (
+                            <span className="shrink-0 rounded-full bg-[var(--arc-accent)] px-2 py-0.5 text-[9px] font-bold text-[var(--arc-accent-ink)]">
+                              Now
+                            </span>
+                          ) : !isDone ? (
+                            <span className="shrink-0 arc-mono text-[10px] text-[var(--arc-text-muted)]">
+                              {item.meta}
+                            </span>
+                          ) : null}
+                        </Link>
+                      </div>
                     </li>
                   );
                 })}
