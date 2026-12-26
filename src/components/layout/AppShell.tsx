@@ -41,6 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import { QuickCaptureModal } from '@/components/QuickCaptureModal';
+import { StudyMiniTimer } from '@/components/study/StudyMiniTimer';
 import { ArcLogo } from '@/components/brand/ArcLogo';
 import { PageTransition } from '@/components/motion/MotionPrimitives';
 import { usePwa } from '@/components/pwa/PwaProvider';
@@ -146,6 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [paletteIndex, setPaletteIndex] = useState(0);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -393,6 +395,122 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const activeMobileIndex = PRIMARY_NAV.findIndex((item) => isNavItemActive(pathname, item));
+
+  const quickCommands = [
+    {
+      id: 'cmd-focus',
+      label: 'Start Focus Mode',
+      hint: 'Distraction-free timer',
+      icon: BookOpen,
+      run: () => {
+        setSearchOpen(false);
+        if (pathname === '/') {
+          window.dispatchEvent(new CustomEvent('arc:start-focus'));
+        } else {
+          router.push('/?focus=1');
+        }
+      },
+    },
+    {
+      id: 'cmd-capture',
+      label: 'Quick Capture',
+      hint: 'Alt + N',
+      icon: Plus,
+      run: () => {
+        setSearchOpen(false);
+        setQuickOpen(true);
+      },
+    },
+    {
+      id: 'cmd-briefings',
+      label: 'Open Daily Briefings',
+      hint: 'Voice + Gmail',
+      icon: FileText,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/briefings');
+      },
+    },
+    {
+      id: 'cmd-today',
+      label: 'Go to Today',
+      hint: 'Command center',
+      icon: Home,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/');
+      },
+    },
+    {
+      id: 'cmd-study',
+      label: 'Go to Study',
+      hint: 'JEE & Timer',
+      icon: BookOpen,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/study');
+      },
+    },
+    {
+      id: 'cmd-calendar',
+      label: 'Go to Calendar',
+      hint: 'Schedule',
+      icon: CalendarDays,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/calendar');
+      },
+    },
+    {
+      id: 'cmd-tasks',
+      label: 'Go to Tasks',
+      hint: 'Planner',
+      icon: CheckSquare,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/plan');
+      },
+    },
+    {
+      id: 'cmd-arc',
+      label: 'Ask ARC AI',
+      hint: 'Chat & voice',
+      icon: Command,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/arc');
+      },
+    },
+    {
+      id: 'cmd-theme',
+      label: resolvedTheme === 'dark' ? 'Switch to Warm Ivory Theme' : 'Switch to Charcoal Theme',
+      hint: 'Appearance',
+      icon: resolvedTheme === 'dark' ? Sun : Moon,
+      run: () => {
+        setSearchOpen(false);
+        toggleTheme();
+      },
+    },
+    {
+      id: 'cmd-settings',
+      label: 'Settings & Notifications',
+      hint: 'Push & Google',
+      icon: Settings,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/settings');
+      },
+    },
+  ];
+
+  const qLower = searchQuery.trim().toLowerCase();
+  const filteredCommands = qLower
+    ? quickCommands.filter(
+        (c) =>
+          c.label.toLowerCase().includes(qLower) ||
+          c.hint.toLowerCase().includes(qLower)
+      )
+    : quickCommands;
 
   const groupedResults = searchResults.reduce<Record<string, SearchResultItem[]>>((acc, item) => {
     if (!acc[item.module]) acc[item.module] = [];
@@ -838,8 +956,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Search className="h-4 w-4 text-[var(--arc-accent-text)] shrink-0" />
               <Input
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search tasks, projects, study chapters, vault notes, CRM contacts..."
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPaletteIndex(0);
+                }}
+                onKeyDown={(e) => {
+                  if (filteredCommands.length === 0) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setPaletteIndex((prev) => (prev + 1) % filteredCommands.length);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setPaletteIndex((prev) =>
+                      (prev - 1 + filteredCommands.length) % filteredCommands.length
+                    );
+                  } else if (e.key === 'Enter' && filteredCommands[paletteIndex]) {
+                    e.preventDefault();
+                    filteredCommands[paletteIndex].run();
+                  }
+                }}
+                placeholder="Type a command or search tasks, chapters, notes, contacts..."
                 className="border-0 bg-transparent px-1 focus:ring-0"
                 autoFocus
               />
@@ -854,23 +990,59 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="max-h-[60dvh] overflow-y-auto p-4 space-y-4">
-              {!searchQuery.trim() ? (
-                <div className="py-6 text-center space-y-2">
-                  <p className="font-editorial text-base text-[var(--arc-text)]">
-                    Search across your entire command system
-                  </p>
-                  <p className="text-xs text-[var(--arc-text-muted)]">
-                    Type keywords or jump directly to{' '}
-                    <Link
-                      href="/search"
-                      onClick={() => setSearchOpen(false)}
-                      className="text-[var(--arc-accent-text)] underline"
-                    >
-                      dedicated search page
-                    </Link>
-                    .
-                  </p>
+              {filteredCommands.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
+                      Quick Commands
+                    </span>
+                    <span className="arc-mono text-[10px] text-[var(--arc-text-muted)]">
+                      ↑↓ · Enter · Esc
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {filteredCommands.map((cmd, idx) => {
+                      const CmdIcon = cmd.icon;
+                      const isSelected = idx === paletteIndex;
+                      return (
+                        <button
+                          key={cmd.id}
+                          type="button"
+                          onMouseEnter={() => setPaletteIndex(idx)}
+                          onClick={cmd.run}
+                          className={cn(
+                            'arc-spring-btn flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium cursor-pointer transition-colors',
+                            isSelected
+                              ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-text)]'
+                              : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/80 text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)]'
+                          )}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <CmdIcon className="h-3.5 w-3.5 shrink-0 text-[var(--arc-accent-text)]" />
+                            <span className="truncate">{cmd.label}</span>
+                          </span>
+                          <span className="arc-mono text-[10px] text-[var(--arc-text-muted)] shrink-0">
+                            {cmd.hint}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
+              )}
+
+              {!searchQuery.trim() ? (
+                <p className="text-center text-[11px] text-[var(--arc-text-muted)] pt-1">
+                  Start typing to search all tasks, study chapters, notes &amp; contacts — or open the{' '}
+                  <Link
+                    href="/search"
+                    onClick={() => setSearchOpen(false)}
+                    className="text-[var(--arc-accent-text)] underline"
+                  >
+                    full search page
+                  </Link>
+                  .
+                </p>
               ) : searchLoading ? (
                 <p className="py-4 text-center text-xs text-[var(--arc-text-muted)]">
                   Searching records...
@@ -1007,6 +1179,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Quick Capture Modal (Alt+N / Capture button) */}
       <QuickCaptureModal open={quickOpen} onClose={() => setQuickOpen(false)} />
+
+      {/* Optional floating mini timer on non-Study pages during an active session */}
+      <StudyMiniTimer />
     </div>
   );
 }

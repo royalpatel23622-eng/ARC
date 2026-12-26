@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export function formatMinutesCompact(mins: number): string {
   const safe = Math.max(0, Math.round(mins));
@@ -8,6 +8,53 @@ export function formatMinutesCompact(mins: number): string {
   const h = Math.floor(safe / 60);
   const m = safe % 60;
   return m === 0 ? `${h}h 00m` : `${h}h ${m}m`;
+}
+
+/**
+ * Lightweight numeric interpolation hook (~320ms cubic ease-out).
+ * Honors prefers-reduced-motion cleanly.
+ */
+function useAnimatedNumber(target: number, durationMs = 340): number {
+  const safeTarget = Number.isFinite(target) ? target : 0;
+  const [display, setDisplay] = useState(0);
+  const currentRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      currentRef.current = safeTarget;
+      const id = requestAnimationFrame(() => setDisplay(safeTarget));
+      return () => cancelAnimationFrame(id);
+    }
+
+    const from = currentRef.current;
+    if (Math.abs(safeTarget - from) < 0.5) {
+      currentRef.current = safeTarget;
+      const id = requestAnimationFrame(() => setDisplay(safeTarget));
+      return () => cancelAnimationFrame(id);
+    }
+
+    const start = performance.now();
+    let rafId = 0;
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const value = from + (safeTarget - from) * eased;
+      currentRef.current = value;
+      setDisplay(value);
+      if (t < 1) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        currentRef.current = safeTarget;
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [safeTarget, durationMs]);
+
+  return Math.round(display);
 }
 
 /**
@@ -25,6 +72,7 @@ export function StudyProgressRing({
   const stroke = 11;
   const circumference = 2 * Math.PI * radius;
   const [mounted, setMounted] = useState(false);
+  const animatedMinutes = useAnimatedNumber(minutesToday, 350);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => setMounted(true));
@@ -56,13 +104,13 @@ export function StudyProgressRing({
           strokeDasharray={circumference}
           strokeDashoffset={dashOffset}
           style={{
-            transition: 'stroke-dashoffset 750ms cubic-bezier(0.22, 1, 0.36, 1)',
+            transition: 'stroke-dashoffset 600ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2">
-        <span className="font-mono text-xl font-bold tracking-tight text-[var(--arc-text)] leading-none">
-          {formatMinutesCompact(minutesToday)}
+        <span className="font-mono text-xl font-bold tracking-tight text-[var(--arc-text)] leading-none tabular-nums">
+          {formatMinutesCompact(animatedMinutes)}
         </span>
         <span className="mt-1 font-mono text-[10px] text-[var(--arc-text-muted)]">
           / {targetMinutes > 0 ? formatMinutesCompact(targetMinutes) : 'no goal'}
@@ -84,6 +132,7 @@ export function CommandTickGauge({
   const totalTicks = 32;
   const activeTicks = Math.round((clamped / 100) * totalTicks);
   const [mounted, setMounted] = useState(false);
+  const animatedScore = useAnimatedNumber(clamped, 350);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => setMounted(true));
@@ -123,15 +172,15 @@ export function CommandTickGauge({
               strokeWidth="3.6"
               strokeLinecap="round"
               style={{
-                transition: `stroke 260ms ease ${i * 14}ms, stroke-opacity 260ms ease ${i * 14}ms`,
+                transition: `stroke 220ms ease ${i * 10}ms, stroke-opacity 220ms ease ${i * 10}ms`,
               }}
             />
           );
         })}
       </svg>
       <div className="pointer-events-none absolute inset-x-0 bottom-2 flex items-baseline justify-center gap-1">
-        <span className="font-mono text-3xl sm:text-[34px] font-bold tracking-tight text-[var(--arc-text)] leading-none">
-          {clamped}
+        <span className="font-mono text-3xl sm:text-[34px] font-bold tracking-tight text-[var(--arc-text)] leading-none tabular-nums">
+          {animatedScore}
         </span>
         <span className="font-mono text-xs font-medium text-[var(--arc-text-muted)]">
           / 100

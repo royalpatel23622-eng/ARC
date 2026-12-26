@@ -113,18 +113,32 @@ export async function GET() {
   const completedTodayCount = completedTodayTasks.length;
 
   // Daily mission: pinned top 3 first, otherwise top suggested tasks for today
+  // Deduplicate by normalized title so the same suggestion never appears twice.
+  const dedupeTasksByTitle = (list: typeof tasks) => {
+    const seen = new Set<string>();
+    const out: typeof tasks = [];
+    for (const item of list) {
+      const key = item.title.trim().toLowerCase().replace(/\s+/g, ' ');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+      if (out.length >= 3) break;
+    }
+    return out;
+  };
+
   const hasPinnedPriorities = pinnedTopThree.length > 0;
   const missionTasks = hasPinnedPriorities
-    ? pinnedTopThree
-    : [...todayTasks]
-        .sort((a, b) => {
+    ? dedupeTasksByTitle(pinnedTopThree)
+    : dedupeTasksByTitle(
+        [...todayTasks].sort((a, b) => {
           const rank = { urgent: 0, high: 1, medium: 2, low: 3 };
           const ra = rank[a.priority] ?? 2;
           const rb = rank[b.priority] ?? 2;
           if (ra !== rb) return ra - rb;
           return (a.start_time || '99:99').localeCompare(b.start_time || '99:99');
         })
-        .slice(0, 3);
+      );
 
   const studyMinutesToday = calculateCompletedStudyMinutes(sessions, {
     fromDate: todayStr,

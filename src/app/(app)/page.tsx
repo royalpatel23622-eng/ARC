@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { QuickCaptureModal } from '@/components/QuickCaptureModal';
 import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
+import { FocusModeOverlay } from '@/components/dashboard/FocusModeOverlay';
 import {
   CommandTickGauge,
   formatMinutesCompact,
@@ -220,9 +221,31 @@ export default function HomeCommandCenterPage() {
     roamMaxXRef.current = roamMaxX;
   }, [roamMaxX]);
   const [recentlyDoneIds, setRecentlyDoneIds] = useState<Set<string>>(new Set());
+  const [collapsingMissionIds, setCollapsingMissionIds] = useState<Set<string>>(new Set());
+  const [collapsedMissionIds, setCollapsedMissionIds] = useState<Set<string>>(new Set());
+  const [focusModeOpen, setFocusModeOpen] = useState(false);
+  const [barsReady, setBarsReady] = useState(false);
+  const [hoveredMomentumIdx, setHoveredMomentumIdx] = useState<number | null>(null);
   const [nowMinutes, setNowMinutes] = useState<number>(0);
   const taskTrackerRef = useRef(new TaskMutationTracker());
   const reactionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setBarsReady(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+
+  // Open Focus Mode cleanly from Ctrl+K command palette or /?focus=1
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('focus') === '1') {
+      queueMicrotask(() => setFocusModeOpen(true));
+    }
+    const onStartFocus = () => setFocusModeOpen(true);
+    window.addEventListener('arc:start-focus', onStartFocus);
+    return () => window.removeEventListener('arc:start-focus', onStartFocus);
+  }, []);
 
   const flashMascot = useCallback((state: ArcCompanionState, durationMs = 2200, quote?: string) => {
     setMascotReaction(state);
@@ -398,7 +421,7 @@ export default function HomeCommandCenterPage() {
     };
 
     if (nextStatus === 'done') {
-      flashMascot('success', 2200);
+      flashMascot('success', 2200, 'Proud of you, Boss.');
       setRecentlyDoneIds((prev) => new Set(prev).add(task.id));
       window.setTimeout(() => {
         setRecentlyDoneIds((prev) => {
@@ -407,6 +430,24 @@ export default function HomeCommandCenterPage() {
           return next;
         });
       }, 650);
+      // Let checkmark pop finish, then collapse completed mission row smoothly
+      window.setTimeout(() => {
+        setCollapsingMissionIds((prev) => new Set(prev).add(task.id));
+      }, 420);
+      window.setTimeout(() => {
+        setCollapsedMissionIds((prev) => new Set(prev).add(task.id));
+      }, 720);
+    } else {
+      setCollapsingMissionIds((prev) => {
+        const next = new Set(prev);
+        next.delete(task.id);
+        return next;
+      });
+      setCollapsedMissionIds((prev) => {
+        const next = new Set(prev);
+        next.delete(task.id);
+        return next;
+      });
     }
 
     setData((prev) => {
@@ -596,19 +637,44 @@ export default function HomeCommandCenterPage() {
     return 'Your mission is ready. Pin priorities or launch a focus block.';
   }, [data]);
 
+  const isLateNight = useMemo(() => {
+    const hour = Math.floor(nowMinutes / 60);
+    return nowMinutes > 0 && (hour >= 22 || hour < 5);
+  }, [nowMinutes]);
+
   const statusBubbleText = useMemo(() => {
     if (!data) return 'Loading…';
+    if (focusModeOpen) return 'Locked in, Boss. No distractions.';
     if (data.activeSession) {
       const name = data.activeSession.subjectName || 'Focus';
       return data.activeSession.status === 'paused'
         ? `Paused: ${name}`
         : `Live: ${name}`;
     }
+    const goalHit =
+      data.metrics.studyTargetMinutes > 0 &&
+      data.metrics.studyMinutesToday >= data.metrics.studyTargetMinutes;
+    if (isLateNight) {
+      const nextUpcoming = data.todayTimeline.find(
+        (i) => i.status === 'upcoming' && i.sortMinutes > nowMinutes
+      );
+      if (goalHit) return 'Goal hit, Boss — wind down and rest.';
+      if (nextUpcoming) {
+        return `Late hour, Boss — wind down before ${nextUpcoming.timeLabel}.`;
+      }
+      return 'Good time to wind down, Boss.';
+    }
+    if (goalHit) {
+      return 'Target crushed today, Boss!';
+    }
     const nextUpcoming = data.todayTimeline.find(
-      (i) => i.status === 'upcoming' && i.sortMinutes >= nowMinutes - 15
+      (i) => i.status === 'upcoming' && i.sortMinutes > nowMinutes
     );
     if (nextUpcoming) {
       return `Next up: ${nextUpcoming.title.split('·')[0].trim()} · ${nextUpcoming.timeLabel}`;
+    }
+    if (data.metrics.overdueTasksCount > 0) {
+      return `${data.metrics.overdueTasksCount} overdue — clear one first, Boss.`;
     }
     if (data.topThreeTasks[0]) {
       return `Next: ${data.topThreeTasks[0].title.slice(0, 26)}`;
@@ -616,18 +682,63 @@ export default function HomeCommandCenterPage() {
     if (data.metrics.revisionsDueCount > 0) {
       return `${data.metrics.revisionsDueCount} revision${data.metrics.revisionsDueCount === 1 ? '' : 's'} due`;
     }
-    return 'All clear today';
-  }, [data, nowMinutes]);
+    return 'All clear today, Boss.';
+  }, [data, focusModeOpen, isLateNight, nowMinutes]);
+
+  const bubbleFullText = mascotQuote || statusBubbleText;
+  const [typedBubble, setTypedBubble] = useState('');
+  const [isTypingBubble, setIsTypingBubble] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const id = requestAnimationFrame(() => {
+        setTypedBubble(bubbleFullText);
+        setIsTypingBubble(false);
+      });
+      return () => cancelAnimationFrame(id);
+    }
+
+    let index = 0;
+    const startId = requestAnimationFrame(() => {
+      setTypedBubble('');
+      setIsTypingBubble(true);
+    });
+    const timer = window.setInterval(() => {
+      index += 1;
+      setTypedBubble(bubbleFullText.slice(0, index));
+      if (index >= bubbleFullText.length) {
+        window.clearInterval(timer);
+        setIsTypingBubble(false);
+      }
+    }, 20);
+
+    return () => {
+      cancelAnimationFrame(startId);
+      window.clearInterval(timer);
+    };
+  }, [bubbleFullText]);
 
   const mascotState: ArcCompanionState = useMemo(() => {
+    if (focusModeOpen) return 'focused';
     if (mascotReaction) return mascotReaction;
     if (error) return 'error';
     if (data?.activeSession?.status === 'active') return 'focused';
+    const goalHit =
+      data &&
+      data.metrics.studyTargetMinutes > 0 &&
+      data.metrics.studyMinutesToday >= data.metrics.studyTargetMinutes;
+    const missionAllDone =
+      data &&
+      data.topThreeTasks.length > 0 &&
+      data.topThreeTasks.every((t) => t.status === 'done');
+    if (goalHit || missionAllDone) return 'success';
+    if (isLateNight) return 'sleepy';
     if (data && data.metrics.overdueTasksCount > 0 && data.metrics.studyMinutesToday === 0) {
       return 'error';
     }
     return idleMood;
-  }, [data, error, idleMood, mascotReaction]);
+  }, [data, error, focusModeOpen, idleMood, isLateNight, mascotReaction]);
 
   if (loading) return <HomeSkeleton />;
 
@@ -658,21 +769,37 @@ export default function HomeCommandCenterPage() {
     missionTotalCount > 0 ? Math.round((missionDoneCount / missionTotalCount) * 100) : 0;
 
   const primaryCta = data.activeSession
-    ? { label: 'Resume focus', href: '/study?tab=focus', icon: Play }
+    ? { label: 'Resume focus', action: 'focus' as const, href: '/study?tab=focus', icon: Play }
     : data.topThreeTasks.length > 0 || data.metrics.revisionsDueCount > 0
-      ? { label: 'Start focus', href: '/study?tab=focus', icon: Play }
-      : { label: 'Plan my day', href: '/arc', icon: Sparkles };
+      ? { label: 'Start focus', action: 'focus' as const, href: '/study?tab=focus', icon: Play }
+      : { label: 'Plan my day', action: 'link' as const, href: '/arc', icon: Sparkles };
   const PrimaryIcon = primaryCta.icon;
 
-  // Determine which timeline slot is "Now"
-  const activeTimelineId =
+  // Distinguish truly live "Now" sessions from upcoming future "Next" blocks
+  const liveTimelineId =
     data.todayTimeline.find((i) => i.status === 'active')?.id ||
-    data.todayTimeline.find((i) => i.status !== 'completed' && i.sortMinutes >= nowMinutes - 45)
-      ?.id ||
+    data.todayTimeline.find(
+      (i) =>
+        i.status !== 'completed' &&
+        nowMinutes > 0 &&
+        i.sortMinutes <= nowMinutes &&
+        nowMinutes < i.sortMinutes + 60
+    )?.id ||
     null;
 
+  const nextTimelineId = !liveTimelineId
+    ? data.todayTimeline.find((i) => i.status !== 'completed' && i.sortMinutes > nowMinutes)?.id ||
+      null
+    : null;
+
+  const liveMarkerInsertIndex = data.todayTimeline.findIndex(
+    (i) => i.sortMinutes > nowMinutes
+  );
+
   const nextFocusItem =
-    data.todayTimeline.find((i) => i.status === 'active' || i.status === 'upcoming') || null;
+    data.todayTimeline.find((i) => i.status === 'active' || (i.status === 'upcoming' && i.sortMinutes > nowMinutes)) ||
+    data.todayTimeline.find((i) => i.status === 'upcoming') ||
+    null;
 
   return (
     <div className="space-y-4 pb-4">
@@ -717,7 +844,7 @@ export default function HomeCommandCenterPage() {
                 style={{ '--roam-lean': `${roamDir * 5}deg` } as React.CSSProperties}
                 className={cn(
                   'group relative flex items-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--arc-accent)] active:scale-95',
-                  isWalking && 'arc-roam-walk'
+                  isWalking ? 'arc-roam-walk' : 'arc-roam-float'
                 )}
               >
                 {/* Subtle warm spark rays reacting to live mascot mood */}
@@ -740,15 +867,16 @@ export default function HomeCommandCenterPage() {
                 </svg>
                 <ArcCompanion
                   state={mascotState}
+                  followCursor
                   className="h-22 w-22 sm:h-28 sm:w-28 drop-shadow-[0_14px_24px_rgba(238,89,81,0.28)]"
                 />
               </button>
-              {/* Soft ground contact shadow that shrinks when he hops */}
+              {/* Soft ground contact shadow synchronized with float & hop */}
               <div
                 aria-hidden="true"
                 className={cn(
                   'arc-roam-shadow h-2.5 w-16 -mt-1.5 rounded-full pointer-events-none',
-                  isWalking && 'arc-roam-shadow-walking'
+                  isWalking ? 'arc-roam-shadow-walking' : 'arc-roam-shadow-float'
                 )}
               />
             </div>
@@ -772,24 +900,51 @@ export default function HomeCommandCenterPage() {
                 <path d="M14 0 L18 0 L18 8 L14 8 Z" fill="var(--arc-surface-elevated)" />
               </svg>
               <span className="relative font-editorial text-[14px] sm:text-[15px] font-medium text-[var(--arc-text)] whitespace-nowrap">
-                {mascotQuote || statusBubbleText}
+                {typedBubble || '\u00A0'}
+                {isTypingBubble && (
+                  <span
+                    aria-hidden="true"
+                    className="arc-caret-blink ml-0.5 inline-block h-3.5 w-[2px] align-middle rounded-full bg-[var(--arc-accent)]"
+                  />
+                )}
               </span>
             </div>
 
-            <Link
-              href={primaryCta.href}
-              onMouseEnter={() => {
-                setMascotReaction('excited');
-                if (roamMaxXRef.current > 0) walkTo(roamMaxXRef.current);
-              }}
-              onMouseLeave={() => {
-                if (!mascotQuote) setMascotReaction(null);
-              }}
-              className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] px-6 font-editorial text-[15px] font-semibold tracking-tight text-[var(--arc-accent-ink)] shadow-[0_12px_26px_-10px_rgba(255,109,31,0.75)] transition-all duration-150 hover:-translate-y-[1px] active:scale-[0.97]"
-            >
-              <PrimaryIcon className="h-4 w-4 fill-current" />
-              <span>{primaryCta.label}</span>
-            </Link>
+            {primaryCta.action === 'focus' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  flashMascot('focused', 1200, 'Locked in, Boss.');
+                  setFocusModeOpen(true);
+                }}
+                onMouseEnter={() => {
+                  setMascotReaction('focused');
+                  if (roamMaxXRef.current > 0) walkTo(roamMaxXRef.current);
+                }}
+                onMouseLeave={() => {
+                  if (!mascotQuote && !focusModeOpen) setMascotReaction(null);
+                }}
+                className="arc-spring-btn inline-flex h-11 items-center gap-2 rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] px-6 font-editorial text-[15px] font-semibold tracking-tight text-[var(--arc-accent-ink)] shadow-[0_12px_26px_-10px_rgba(255,109,31,0.75)] hover:-translate-y-[1px] cursor-pointer"
+              >
+                <PrimaryIcon className="h-4 w-4 fill-current" />
+                <span>{primaryCta.label}</span>
+              </button>
+            ) : (
+              <Link
+                href={primaryCta.href}
+                onMouseEnter={() => {
+                  setMascotReaction('excited');
+                  if (roamMaxXRef.current > 0) walkTo(roamMaxXRef.current);
+                }}
+                onMouseLeave={() => {
+                  if (!mascotQuote) setMascotReaction(null);
+                }}
+                className="arc-spring-btn inline-flex h-11 items-center gap-2 rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] px-6 font-editorial text-[15px] font-semibold tracking-tight text-[var(--arc-accent-ink)] shadow-[0_12px_26px_-10px_rgba(255,109,31,0.75)] hover:-translate-y-[1px]"
+              >
+                <PrimaryIcon className="h-4 w-4 fill-current" />
+                <span>{primaryCta.label}</span>
+              </Link>
+            )}
           </div>
         </div>
       </section>
@@ -853,51 +1008,69 @@ export default function HomeCommandCenterPage() {
                 {data.topThreeTasks.map((task) => {
                   const isDone = task.status === 'done';
                   const isPopping = recentlyDoneIds.has(task.id);
+                  const isCollapsing = collapsingMissionIds.has(task.id);
+                  const isCollapsed = collapsedMissionIds.has(task.id);
+                  if (isCollapsed && isDone) return null;
                   return (
                     <li
                       key={task.id}
                       className={cn(
-                        'group flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-colors',
-                        isDone
-                          ? 'border-[var(--arc-border)]/70 bg-[var(--arc-bg)]/40 opacity-75'
-                          : 'border-[var(--arc-border)] bg-[var(--arc-bg)]/60 hover:border-[var(--arc-border-strong)]'
+                        'arc-mission-item',
+                        isCollapsing && 'arc-mission-item-collapsing'
                       )}
                     >
-                      <button
-                        type="button"
-                        onClick={() => void toggleTaskDone(task)}
-                        aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
-                        className={cn(
-                          'flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors cursor-pointer',
-                          isDone
-                            ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-[#FAF3E1]'
-                            : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-accent)]',
-                          isPopping && 'arc-check-pop'
-                        )}
-                      >
-                        {isDone && <Check className="h-3.5 w-3.5 stroke-[2.8]" />}
-                      </button>
+                      <div>
+                        <div
+                          className={cn(
+                            'group flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-colors',
+                            isDone
+                              ? 'border-[var(--arc-border)]/70 bg-[var(--arc-bg)]/40 opacity-75'
+                              : 'border-[var(--arc-border)] bg-[var(--arc-bg)]/60 hover:border-[var(--arc-border-strong)]'
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void toggleTaskDone(task)}
+                            aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
+                            className={cn(
+                              'arc-spring-btn flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors cursor-pointer',
+                              isDone
+                                ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-[#FAF3E1]'
+                                : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-accent)]',
+                              isPopping && 'arc-check-pop'
+                            )}
+                          >
+                            {isDone && <Check className="h-3.5 w-3.5 stroke-[2.8]" />}
+                          </button>
 
-                      <Link
-                        href="/plan"
-                        className={cn(
-                          'min-w-0 flex-1 text-[13px] font-medium truncate hover:text-[var(--arc-accent-text)] transition-colors',
-                          isDone && 'line-through text-[var(--arc-text-muted)]'
-                        )}
-                      >
-                        {task.title}
-                      </Link>
+                          <Link
+                            href="/plan"
+                            className={cn(
+                              'min-w-0 flex-1 text-[13px] font-medium truncate hover:text-[var(--arc-accent-text)] transition-colors',
+                              isDone && 'line-through text-[var(--arc-text-muted)]'
+                            )}
+                          >
+                            {task.title}
+                          </Link>
 
-                      <span className="shrink-0 rounded-full bg-[var(--arc-surface-muted)] px-2 py-0.5 arc-mono text-[10px] font-medium text-[var(--arc-text-secondary)]">
-                        {task.estimated_minutes
-                          ? `~ ${formatMinutesCompact(task.estimated_minutes)}`
-                          : task.start_time
-                            ? task.start_time
-                            : task.priority}
-                      </span>
+                          <span className="shrink-0 rounded-full bg-[var(--arc-surface-muted)] px-2 py-0.5 arc-mono text-[10px] font-medium text-[var(--arc-text-secondary)]">
+                            {task.estimated_minutes
+                              ? `~ ${formatMinutesCompact(task.estimated_minutes)}`
+                              : task.start_time
+                                ? task.start_time
+                                : task.priority}
+                          </span>
+                        </div>
+                      </div>
                     </li>
                   );
                 })}
+                {missionTotalCount > 0 &&
+                  data.topThreeTasks.every((t) => t.status === 'done' && collapsedMissionIds.has(t.id)) && (
+                    <li className="rounded-xl border border-[var(--arc-success)]/30 bg-[var(--arc-success-soft)] px-3 py-3 text-center text-xs font-medium text-[var(--arc-success)]">
+                      All {missionTotalCount} mission tasks cleared today!
+                    </li>
+                  )}
               </ul>
             )}
           </div>
@@ -966,8 +1139,12 @@ export default function HomeCommandCenterPage() {
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--arc-accent)]/15">
                           <div
-                            className="h-full rounded-full bg-[var(--arc-accent)] transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                            style={{ width: `${Math.max(pct, subj.minutesToday > 0 ? 6 : 0)}%` }}
+                            className="h-full rounded-full bg-[var(--arc-accent)] transition-[width] duration-600 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                            style={{
+                              width: barsReady
+                                ? `${Math.max(pct, subj.minutesToday > 0 ? 6 : 0)}%`
+                                : '0%',
+                            }}
                           />
                         </div>
                       </div>
@@ -1013,8 +1190,26 @@ export default function HomeCommandCenterPage() {
                   Today&apos;s Timeline
                 </h2>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--arc-success-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--arc-success)]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--arc-success)]" />
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold',
+                  data.metrics.overdueTasksCount >= 3
+                    ? 'bg-[var(--arc-danger-soft)] text-[var(--arc-danger)]'
+                    : data.metrics.overdueTasksCount > 0
+                      ? 'bg-[var(--arc-warning-soft)] text-[var(--arc-warning)]'
+                      : 'bg-[var(--arc-success-soft)] text-[var(--arc-success)]'
+                )}
+              >
+                <span
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    data.metrics.overdueTasksCount >= 3
+                      ? 'bg-[var(--arc-danger)]'
+                      : data.metrics.overdueTasksCount > 0
+                        ? 'bg-[var(--arc-warning)]'
+                        : 'bg-[var(--arc-success)]'
+                  )}
+                />
                 {data.metrics.overdueTasksCount > 0 ? `${data.metrics.overdueTasksCount} overdue` : 'On track'}
               </span>
             </div>
@@ -1038,93 +1233,126 @@ export default function HomeCommandCenterPage() {
                   aria-hidden="true"
                   className="absolute left-[5px] top-2 bottom-2 w-[1.5px] bg-[var(--arc-border)]"
                 />
-                {data.todayTimeline.map((item) => {
-                  const isNow = item.id === activeTimelineId;
+                {data.todayTimeline.map((item, idx) => {
+                  const isNow = item.id === liveTimelineId;
+                  const isNext = item.id === nextTimelineId;
                   const isDone = item.status === 'completed';
+                  const showLiveMarkerBefore =
+                    nowMinutes > 0 && idx === liveMarkerInsertIndex;
                   const canTick =
                     Boolean(item.recordId) &&
                     (item.kind === 'task' || (item.kind === 'revision' && !isDone));
                   const isPopping = recentlyDoneIds.has(item.id);
                   return (
-                    <li key={item.id} className="relative">
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'absolute -left-[15px] top-3 h-2.5 w-2.5 rounded-full border-2',
-                          isNow
-                            ? 'border-[var(--arc-accent)] bg-[var(--arc-surface-elevated)] ring-2 ring-[var(--arc-accent)]/30'
-                            : isDone
-                              ? 'border-[var(--arc-success)] bg-[var(--arc-success)]'
-                              : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)]'
-                        )}
-                      />
-                      <div
-                        className={cn(
-                          'flex items-center gap-2 rounded-xl px-2 py-1.5 transition-colors',
-                          isNow
-                            ? 'bg-[var(--arc-accent-soft)]/70 border border-[var(--arc-accent)]/25'
-                            : 'hover:bg-[var(--arc-bg)]/70 border border-transparent'
-                        )}
-                      >
-                        {canTick ? (
-                          <button
-                            type="button"
-                            onClick={() => void toggleTimelineItem(item)}
-                            aria-label={isDone ? `Reopen ${item.title}` : `Complete ${item.title}`}
-                            aria-pressed={isDone}
-                            title={isDone ? 'Mark incomplete' : 'Mark completed'}
-                            className={cn(
-                              'flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-all cursor-pointer active:scale-90',
-                              isDone
-                                ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-[#FAF3E1]'
-                                : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-accent)]',
-                              isPopping && 'arc-check-pop'
-                            )}
-                          >
-                            {isDone && <Check className="h-3.5 w-3.5 stroke-[2.8]" />}
-                          </button>
-                        ) : isDone ? (
-                          <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-[var(--arc-success)]" />
-                        ) : (
-                          <span
-                            aria-hidden="true"
-                            className="h-5 w-5 shrink-0 flex items-center justify-center"
-                          >
-                            <span className="h-2 w-2 rounded-full bg-[var(--arc-accent)]" />
+                    <React.Fragment key={item.id}>
+                      {showLiveMarkerBefore && (
+                        <li aria-hidden="true" className="relative flex items-center py-0.5">
+                          <span className="absolute -left-[15px] h-2.5 w-2.5 rounded-full bg-[var(--arc-accent)] arc-next-pulse" />
+                          <span className="h-[1.5px] w-full rounded-full bg-[var(--arc-accent)]/70" />
+                          <span className="ml-1.5 shrink-0 arc-mono text-[9px] font-bold text-[var(--arc-accent-text)]">
+                            {String(Math.floor(nowMinutes / 60)).padStart(2, '0')}:
+                            {String(nowMinutes % 60).padStart(2, '0')}
                           </span>
-                        )}
-
-                        <Link
-                          href={item.href}
-                          className="flex min-w-0 flex-1 items-center gap-2 py-0.5"
+                        </li>
+                      )}
+                      <li className="relative">
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'absolute -left-[15px] top-3 h-2.5 w-2.5 rounded-full border-2',
+                            isNow
+                              ? 'border-[var(--arc-accent)] bg-[var(--arc-accent)] arc-next-pulse'
+                              : isNext
+                                ? 'border-[var(--arc-accent)] bg-[var(--arc-surface-elevated)] arc-next-pulse'
+                                : isDone
+                                  ? 'border-[var(--arc-success)] bg-[var(--arc-success)]'
+                                  : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)]'
+                          )}
+                        />
+                        <div
+                          className={cn(
+                            'flex items-center gap-2 rounded-xl px-2 py-1.5 transition-colors',
+                            isNow
+                              ? 'bg-[var(--arc-accent-soft)]/80 border border-[var(--arc-accent)]/35'
+                              : isNext
+                                ? 'bg-[var(--arc-accent-soft)]/45 border border-[var(--arc-accent)]/25'
+                                : 'hover:bg-[var(--arc-bg)]/70 border border-transparent'
+                          )}
                         >
-                          <span className="arc-mono text-[11px] font-semibold text-[var(--arc-text-secondary)] w-11 shrink-0">
-                            {item.timeLabel}
-                          </span>
-                          <span
-                            className={cn(
-                              'min-w-0 flex-1 text-xs font-medium truncate hover:text-[var(--arc-accent-text)] transition-colors',
-                              isDone
-                                ? 'line-through text-[var(--arc-text-muted)]'
-                                : 'text-[var(--arc-text)]'
-                            )}
+                          {canTick ? (
+                            <button
+                              type="button"
+                              onClick={() => void toggleTimelineItem(item)}
+                              aria-label={isDone ? `Reopen ${item.title}` : `Complete ${item.title}`}
+                              aria-pressed={isDone}
+                              title={isDone ? 'Mark incomplete' : 'Mark completed'}
+                              className={cn(
+                                'arc-spring-btn flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-all cursor-pointer',
+                                isDone
+                                  ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-[#FAF3E1]'
+                                  : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-accent)]',
+                                isPopping && 'arc-check-pop'
+                              )}
+                            >
+                              {isDone && <Check className="h-3.5 w-3.5 stroke-[2.8]" />}
+                            </button>
+                          ) : isDone ? (
+                            <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-[var(--arc-success)]" />
+                          ) : (
+                            <span
+                              aria-hidden="true"
+                              className="h-5 w-5 shrink-0 flex items-center justify-center"
+                            >
+                              <span className="h-2 w-2 rounded-full bg-[var(--arc-accent)]" />
+                            </span>
+                          )}
+
+                          <Link
+                            href={item.href}
+                            className="flex min-w-0 flex-1 items-center gap-2 py-0.5"
                           >
-                            {item.title}
-                          </span>
-                          {isNow ? (
-                            <span className="shrink-0 rounded-full bg-[var(--arc-accent)] px-2 py-0.5 text-[9px] font-bold text-[var(--arc-accent-ink)]">
-                              Now
+                            <span className="arc-mono text-[11px] font-semibold text-[var(--arc-text-secondary)] w-11 shrink-0">
+                              {item.timeLabel}
                             </span>
-                          ) : !isDone ? (
-                            <span className="shrink-0 arc-mono text-[10px] text-[var(--arc-text-muted)]">
-                              {item.meta}
+                            <span
+                              className={cn(
+                                'min-w-0 flex-1 text-xs font-medium truncate hover:text-[var(--arc-accent-text)] transition-colors',
+                                isDone
+                                  ? 'line-through text-[var(--arc-text-muted)]'
+                                  : 'text-[var(--arc-text)]'
+                              )}
+                            >
+                              {item.title}
                             </span>
-                          ) : null}
-                        </Link>
-                      </div>
-                    </li>
+                            {isNow ? (
+                              <span className="shrink-0 rounded-full bg-[var(--arc-accent)] px-2 py-0.5 text-[9px] font-bold text-[var(--arc-accent-ink)]">
+                                Now
+                              </span>
+                            ) : isNext ? (
+                              <span className="shrink-0 rounded-full border border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] px-2 py-0.5 text-[9px] font-bold text-[var(--arc-accent-text)]">
+                                Next
+                              </span>
+                            ) : !isDone ? (
+                              <span className="shrink-0 arc-mono text-[10px] text-[var(--arc-text-muted)]">
+                                {item.meta}
+                              </span>
+                            ) : null}
+                          </Link>
+                        </div>
+                      </li>
+                    </React.Fragment>
                   );
                 })}
+                {nowMinutes > 0 && liveMarkerInsertIndex === -1 && data.todayTimeline.length > 0 && (
+                  <li aria-hidden="true" className="relative flex items-center py-0.5">
+                    <span className="absolute -left-[15px] h-2.5 w-2.5 rounded-full bg-[var(--arc-accent)]" />
+                    <span className="h-[1.5px] w-full rounded-full bg-[var(--arc-accent)]/60" />
+                    <span className="ml-1.5 shrink-0 arc-mono text-[9px] font-bold text-[var(--arc-accent-text)]">
+                      {String(Math.floor(nowMinutes / 60)).padStart(2, '0')}:
+                      {String(nowMinutes % 60).padStart(2, '0')}
+                    </span>
+                  </li>
+                )}
               </ol>
             )}
           </div>
@@ -1255,27 +1483,43 @@ export default function HomeCommandCenterPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-7 items-end gap-1.5 h-[108px] pt-2">
+          <div className="grid grid-cols-7 items-end gap-1.5 h-[112px] pt-2 relative">
             {data.dailyMomentum.map((day, idx) => {
               const barH = Math.max(8, day.percent);
+              const isHovered = hoveredMomentumIdx === idx;
               return (
                 <div
                   key={day.date}
-                  title={`${day.label}: ${formatMinutesCompact(day.studyMinutes)} · ${day.completedTasks} task${day.completedTasks === 1 ? '' : 's'}`}
-                  className="flex flex-col items-center justify-end gap-1 h-full"
+                  onMouseEnter={() => setHoveredMomentumIdx(idx)}
+                  onMouseLeave={() => setHoveredMomentumIdx(null)}
+                  className="relative flex flex-col items-center justify-end gap-1 h-full cursor-pointer group"
                 >
-                  <span className="arc-mono text-[9px] font-semibold text-[var(--arc-text-muted)]">
+                  {isHovered && (
+                    <div
+                      role="tooltip"
+                      className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 z-20 whitespace-nowrap rounded-lg border border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] px-2 py-1 text-[10px] shadow-md"
+                    >
+                      <span className="font-semibold text-[var(--arc-text)]">{day.label}:</span>{' '}
+                      <span className="arc-mono text-[var(--arc-accent-text)]">
+                        {formatMinutesCompact(day.studyMinutes)}
+                      </span>
+                      <span className="text-[var(--arc-text-muted)]">
+                        {' '}· {day.completedTasks}t
+                      </span>
+                    </div>
+                  )}
+                  <span className="arc-mono text-[9px] font-semibold text-[var(--arc-text-muted)] group-hover:text-[var(--arc-text)] transition-colors">
                     {day.percent}%
                   </span>
                   <div className="w-full flex-1 flex items-end">
                     <div
                       className={cn(
-                        'arc-bar-grow w-full rounded-t-md rounded-b-sm transition-colors',
+                        'arc-bar-grow w-full rounded-t-md rounded-b-sm transition-all duration-150',
                         day.isToday
                           ? 'bg-[var(--arc-accent)]'
                           : day.percent > 0
-                            ? 'bg-[var(--arc-accent)]/35'
-                            : 'bg-[var(--arc-surface-muted)]'
+                            ? 'bg-[var(--arc-accent)]/35 group-hover:bg-[var(--arc-accent)]/65'
+                            : 'bg-[var(--arc-surface-muted)] group-hover:bg-[var(--arc-border-strong)]'
                       )}
                       style={
                         {
@@ -1473,6 +1717,13 @@ export default function HomeCommandCenterPage() {
       </div>
 
       <QuickCaptureModal open={quickOpen} onClose={() => setQuickOpen(false)} />
+      <FocusModeOverlay
+        open={focusModeOpen}
+        activeSession={data.activeSession}
+        suggestedTitle={data.topThreeTasks[0]?.title || nextFocusItem?.title || null}
+        onClose={() => setFocusModeOpen(false)}
+        onSessionChanged={() => void loadDashboard()}
+      />
     </div>
   );
 }

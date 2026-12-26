@@ -8,14 +8,20 @@ import {
   BookOpen,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  Flame,
   Layers,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   Plus,
   RotateCcw,
   Sparkles,
   Square,
+  Target,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import {
   Bar,
@@ -34,8 +40,8 @@ import {
 } from '@/components/calendar/FloatingScheduleCalendar';
 import { GoogleCalendarModals } from '@/components/calendar/GoogleCalendarModals';
 import { useGoogleCalendarData } from '@/components/calendar/useGoogleCalendarData';
-import { FocusRingProgress, ReadinessGauge } from '@/components/motion/MotionPrimitives';
-import { ArcCompanion } from '@/components/brand/ArcCompanion';
+import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
+import { StudyFocusDock, type FocusDockVisualState } from '@/components/study/StudyFocusDock';
 import { StudyTodoList } from '@/components/study/StudyTodoList';
 import {
   Badge,
@@ -49,6 +55,7 @@ import {
   Modal,
   Select,
   Textarea,
+  cn,
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
 import { daysBetweenDateOnly } from '@/lib/domain/calculations';
@@ -57,9 +64,7 @@ import {
   createIdleTimerState,
   FOCUS_MAX_MINUTES,
   FOCUS_MIN_MINUTES,
-  FOCUS_PRESET_MINUTES,
   type FocusTimerState,
-  formatCountdownClock,
   getTimerCacheKey,
   pauseTimerState,
   reconcileTimerFromServer,
@@ -189,13 +194,53 @@ function StudyCenterInner() {
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [selectedChapterId, setSelectedChapterId] = useState('');
   const [timerBusy, setTimerBusy] = useState(false);
+  const [isSavingSession, setIsSavingSession] = useState(false);
+  const [focusExpanded, setFocusExpanded] = useState(false);
+  const [recentSessionsOpen, setRecentSessionsOpen] = useState(false);
+  const [customDurationOpen, setCustomDurationOpen] = useState(false);
+  const [saveFailedState, setSaveFailedState] = useState<{
+    timerState: FocusTimerState;
+    actualMins: number;
+    message: string;
+  } | null>(null);
+  const [mascotFlash, setMascotFlash] = useState<ArcCompanionState | null>(null);
+  const mascotFlashTimerRef = useRef<number | null>(null);
+
+  const flashStudyMascot = useCallback((state: ArcCompanionState, ms = 1800) => {
+    setMascotFlash(state);
+    if (mascotFlashTimerRef.current !== null) window.clearTimeout(mascotFlashTimerRef.current);
+    mascotFlashTimerRef.current = window.setTimeout(() => {
+      setMascotFlash(null);
+      mascotFlashTimerRef.current = null;
+    }, ms);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (mascotFlashTimerRef.current !== null) window.clearTimeout(mascotFlashTimerRef.current);
+    };
+  }, []);
+
+  // Close expanded focus view with Escape without losing timer state
+  useEffect(() => {
+    if (!focusExpanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFocusExpanded(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [focusExpanded]);
 
   const timerInitRef = useRef(false);
   const completingSessionIdsRef = useRef<Set<string>>(new Set());
   const timerStateRef = useRef(timerState);
+  const profileIdRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     timerStateRef.current = timerState;
   }, [timerState]);
+  useEffect(() => {
+    profileIdRef.current = data?.profile?.id;
+  }, [data?.profile?.id]);
 
   const plannedMins = timerState.plannedMinutes;
   const timerMode = timerState.mode;
@@ -275,6 +320,7 @@ function StudyCenterInner() {
       if (completingSessionIdsRef.current.has(sessionId)) return;
       completingSessionIdsRef.current.add(sessionId);
       setTimerBusy(true);
+      setIsSavingSession(true);
 
       const currentTick = computeTimerTick(targetState, Date.now());
       const actualMins = autoCompleted
@@ -298,7 +344,7 @@ function StudyCenterInner() {
           error?: string;
         };
 
-        const profileId = data?.profile?.id;
+        const profileId = profileIdRef.current;
         if (res.status === 409) {
           if (profileId) window.localStorage.removeItem(getTimerCacheKey(profileId));
           const resetState = createIdleTimerState(
@@ -314,11 +360,20 @@ function StudyCenterInner() {
         }
 
         if (!res.ok) {
-          setError(json.error || 'Could not complete focus session.');
+          const msg = json.error || 'Could not complete focus session.';
+          setSaveFailedState({
+            timerState: targetState,
+            actualMins,
+            message: msg,
+          });
+          flashStudyMascot('error', 3500);
+          setError(msg);
           completingSessionIdsRef.current.delete(sessionId);
           return;
         }
 
+        setSaveFailedState(null);
+        flashStudyMascot('success', 2200);
         if (profileId) {
           window.localStorage.removeItem(getTimerCacheKey(profileId));
         }
@@ -355,11 +410,20 @@ function StudyCenterInner() {
           });
         }
         window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      } catch {
+        setSaveFailedState({
+          timerState: targetState,
+          actualMins,
+          message: 'Network error while saving session. Your progress is safe — retry when online.',
+        });
+        flashStudyMascot('error', 3500);
+        completingSessionIdsRef.current.delete(sessionId);
       } finally {
         setTimerBusy(false);
+        setIsSavingSession(false);
       }
     },
-    [data?.profile?.id, selectedChapterId, selectedSubjectId, showToast]
+    [flashStudyMascot, selectedChapterId, selectedSubjectId, showToast]
   );
 
   const loadStudy = useCallback(async () => {
@@ -555,6 +619,8 @@ function StudyCenterInner() {
 
       const nextState = startTimerStateFromServer(json.session, Date.now());
       setNowMs(Date.now());
+      setSaveFailedState(null);
+      flashStudyMascot('excited', 1100);
       setTimerState(nextState);
       if (data?.profile?.id) saveTimerCache(data.profile.id, nextState);
       setData((prev) =>
@@ -722,11 +788,6 @@ function StudyCenterInner() {
   const secondsLeft = liveTick.remainingSeconds;
   const elapsedSeconds = liveTick.elapsedSeconds;
 
-  const formattedClock = useMemo(
-    () => formatCountdownClock(secondsLeft),
-    [secondsLeft]
-  );
-
   const studyCalendarItems = useMemo<FloatingCalendarItem[]>(() => {
     if (!data) return [];
     const items: FloatingCalendarItem[] = [];
@@ -879,96 +940,212 @@ function StudyCenterInner() {
     (c) => !selectedSubjectId || c.subject_id === selectedSubjectId
   );
 
+  const handlePrefillFromTask = (task: Task) => {
+    if (timerStatus !== 'idle') {
+      showToast({
+        title: 'Timer already running',
+        description: 'Finish or reset your current session to load another task.',
+        tone: 'amber',
+      });
+      return;
+    }
+    setSelectedSubjectId(task.subject_id || '');
+    setSelectedChapterId(task.chapter_id || '');
+    const mins =
+      task.estimated_minutes && task.estimated_minutes >= FOCUS_MIN_MINUTES
+        ? Math.min(FOCUS_MAX_MINUTES, task.estimated_minutes)
+        : 25;
+    selectPresetDuration(mins);
+    setTab('focus');
+    flashStudyMascot('curious', 1500);
+    showToast({
+      title: 'Loaded in Focus Station',
+      description: `${task.title} · ${mins}m ready`,
+      tone: 'green',
+      durationMs: 2000,
+    });
+  };
+
   const activeDaysLast7 = data.analytics.dailyStudySeries.filter((d) => d.actualMinutes > 0).length;
-  const studyStreakScore = Math.round((activeDaysLast7 / 7) * 100);
   const todayTargetMins = data.profile.daily_study_goal_minutes || 180;
-  const todayTargetPct = Math.min(
-    100,
-    Math.round((data.analytics.todayStudyMinutes / todayTargetMins) * 100)
-  );
+  const fmtMinsCompact = (m: number) => {
+    const safe = Math.max(0, Math.round(m));
+    if (safe < 60) return `${safe}m`;
+    const h = Math.floor(safe / 60);
+    const rem = safe % 60;
+    return rem === 0 ? `${h}h 00m` : `${h}h ${rem}m`;
+  };
+  const formattedHeaderDate = (() => {
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+      })
+        .format(new Date(`${data.todayStr}T12:00:00`))
+        .toUpperCase();
+    } catch {
+      return data.todayStr;
+    }
+  })();
+
+  const dueRevsCount =
+    data.analytics.revisionBuckets.overdue.length +
+    data.analytics.revisionBuckets.dueToday.length;
+  const overdueRevsCount = data.analytics.revisionBuckets.overdue.length;
+  const nextPlannedMock = data.mockTests
+    .filter((m) => m.test_date && m.test_date >= data.todayStr)
+    .sort((a, b) => a.test_date.localeCompare(b.test_date))[0] || null;
+
+  const dockVisualState: FocusDockVisualState = isSavingSession
+    ? 'saving'
+    : saveFailedState
+      ? 'error'
+      : timerStatus === 'running'
+        ? 'focus'
+        : timerStatus === 'paused'
+          ? 'paused'
+          : mascotFlash === 'success'
+            ? 'completed'
+            : breakBanner
+              ? 'break'
+              : 'ready';
+
+  const studyMascotState: ArcCompanionState =
+    dockVisualState === 'error'
+      ? 'error'
+      : dockVisualState === 'saving'
+        ? 'thinking'
+        : dockVisualState === 'completed'
+          ? 'success'
+          : dockVisualState === 'focus'
+            ? 'focused'
+            : dockVisualState === 'paused'
+              ? 'curious'
+              : dockVisualState === 'break'
+                ? 'sleepy'
+                : mascotFlash || 'idle';
+
+  const dockTotalSeconds = Math.max(1, plannedMins * 60);
+  const selectedSubjectName =
+    data.subjects.find((s) => s.id === selectedSubjectId)?.name || 'General';
+  const selectedChapterName =
+    data.chapters.find((c) => c.id === selectedChapterId)?.name || 'Any chapter';
+
+  const quickPresets = [25, 45, 60, 90] as const;
 
   return (
-    <div className="space-y-5">
-      {/* Serene Distraction-Free "Study Today" Hero */}
-      <Card className="p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-          <div className="space-y-2 max-w-xl">
-            <div className="arc-mono text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--arc-accent-text)]">
-              Focus Lab · {data.todayStr}
+    <div className="space-y-4 pb-6">
+      {/* ==================== 1. COMPACT STUDY LAB HEADER ==================== */}
+      <section className="arc-bento-card arc-stagger-enter px-5 py-3.5 sm:px-6 sm:py-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          {/* Brand Title */}
+          <div className="min-w-0 shrink-0">
+            <div className="arc-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--arc-accent-text)]">
+              Focus Lab · {formattedHeaderDate}
             </div>
-            <h1 className="font-editorial text-3xl sm:text-4xl font-medium tracking-tight">
-              Study Today
+            <h1 className="font-editorial text-2xl sm:text-[30px] font-medium tracking-tight leading-tight">
+              Study Lab
             </h1>
-            <p className="text-xs sm:text-sm text-[var(--arc-text-secondary)]">
-              <span className="arc-mono font-semibold text-[var(--arc-text)]">
-                {data.analytics.todayStudyMinutes}m
-              </span>{' '}
-              logged today ·{' '}
-              <span className="arc-mono font-semibold text-[var(--arc-text)]">
-                {(data.analytics.weekStudyMinutes / 60).toFixed(1)}h
-              </span>{' '}
-              this week · {data.analytics.syllabusProgress.overallPercent}% syllabus complete
+            <p className="text-[11px] text-[var(--arc-text-muted)]">
+              One session at a time.
             </p>
-            <div className="pt-1 max-w-sm space-y-1.5">
-              <div className="flex justify-between text-[11px] text-[var(--arc-text-muted)]">
-                <span>Daily focus allocation</span>
-                <span className="arc-mono">{todayTargetPct}%</span>
-              </div>
-              <HatchedBar
-                percent={todayTargetPct}
-                color={todayTargetPct >= 80 ? 'green' : 'accent'}
-                heightClass="h-2.5"
-              />
-            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex items-center gap-3 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-4 py-2.5">
-              <div>
-                <div className="arc-mono text-[10px] uppercase tracking-wider text-[var(--arc-text-muted)]">
-                  7-Day Consistency
-                </div>
-                <div className="font-editorial text-xl font-medium">
+          {/* Horizontal Live Stats Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:items-center gap-3 sm:gap-5 lg:gap-6 flex-1 lg:justify-center lg:border-l lg:border-[var(--arc-border)] lg:pl-6">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--arc-text-muted)]">
+                <Target className="h-3.5 w-3.5 text-[var(--arc-accent-text)] shrink-0" />
+                <span>Today</span>
+              </div>
+              <div className="arc-mono text-sm sm:text-[15px] font-bold text-[var(--arc-text)] whitespace-nowrap mt-0.5 tabular-nums">
+                {fmtMinsCompact(data.analytics.todayStudyMinutes)}{' '}
+                <span className="font-normal text-[var(--arc-text-muted)]">
+                  / {fmtMinsCompact(todayTargetMins)}
+                </span>
+              </div>
+            </div>
+
+            <div className="min-w-0 lg:border-l lg:border-[var(--arc-border)] lg:pl-5">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--arc-text-muted)]">
+                <CalendarClock className="h-3.5 w-3.5 text-[var(--arc-accent-text)] shrink-0" />
+                <span>This week</span>
+              </div>
+              <div className="arc-mono text-sm sm:text-[15px] font-bold text-[var(--arc-text)] mt-0.5 tabular-nums">
+                {(data.analytics.weekStudyMinutes / 60).toFixed(1)}h
+              </div>
+            </div>
+
+            <div className="min-w-0 lg:border-l lg:border-[var(--arc-border)] lg:pl-5">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--arc-text-muted)]">
+                <Flame className="h-3.5 w-3.5 text-[var(--arc-accent-text)] shrink-0" />
+                <span>Consistency</span>
+              </div>
+              <div className="mt-0.5 flex items-center gap-2">
+                <span className="arc-mono text-sm sm:text-[15px] font-bold text-[var(--arc-text)] whitespace-nowrap tabular-nums">
                   {activeDaysLast7}/7 days
+                </span>
+                <div className="flex items-center gap-1" aria-label={`${activeDaysLast7} of 7 active days`}>
+                  {data.analytics.dailyStudySeries.map((day) => {
+                    const active = day.actualMinutes > 0;
+                    return (
+                      <span
+                        key={day.date}
+                        title={`${day.label}: ${fmtMinsCompact(day.actualMinutes)}`}
+                        className={cn(
+                          'h-2.5 w-2.5 rounded-full transition-all duration-300',
+                          active
+                            ? 'bg-[var(--arc-accent)] scale-100'
+                            : 'border border-[var(--arc-border-strong)] bg-transparent scale-95'
+                        )}
+                      />
+                    );
+                  })}
                 </div>
               </div>
-              <ReadinessGauge
-                value={studyStreakScore}
-                tone={studyStreakScore >= 70 ? 'green' : 'accent'}
-              />
             </div>
 
-            <Button size="sm" variant="secondary" onClick={() => setExamModalOpen(true)}>
-              <Plus className="h-4 w-4" /> Add Exam
-            </Button>
+            <div className="min-w-0 lg:border-l lg:border-[var(--arc-border)] lg:pl-5">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--arc-text-muted)]">
+                <Layers className="h-3.5 w-3.5 text-[var(--arc-accent-text)] shrink-0" />
+                <span>Syllabus</span>
+              </div>
+              <div className="mt-0.5 flex items-center gap-2">
+                <span className="arc-mono text-sm sm:text-[15px] font-bold text-[var(--arc-text)] tabular-nums">
+                  {data.analytics.syllabusProgress.overallPercent}%
+                </span>
+                <div className="w-16 hidden sm:block">
+                  <HatchedBar
+                    percent={data.analytics.syllabusProgress.overallPercent}
+                    color="accent"
+                    heightClass="h-2"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
+
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setExamModalOpen(true)}
+            className="shrink-0 self-start lg:self-center arc-spring-btn"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add exam
+          </Button>
         </div>
-      </Card>
+      </section>
 
-      {/* ==================== PROMINENT STUDY TO-DO LIST ==================== */}
-      <StudyTodoList
-        tasks={studyTasks}
-        onTasksChange={setStudyTasks}
-        subjects={data.subjects}
-        chapters={data.chapters}
-        todayStr={data.todayStr}
-      />
-
-      {/* Compact Floating Capsule Section Switcher */}
-      <div className="flex justify-start overflow-x-auto pb-1">
-        <FloatingCommandBar className="flex-nowrap">
+      {/* ==================== 2. ROUNDED CAPSULE SECTION TABS ==================== */}
+      <div className="flex justify-start overflow-x-auto pb-0.5">
+        <FloatingCommandBar className="flex-nowrap gap-0.5 p-1">
           {(
             [
               { id: 'focus', label: 'Focus & Exams' },
               { id: 'schedule', label: 'Schedule Grid' },
               { id: 'syllabus', label: 'Syllabus' },
-              {
-                id: 'revisions',
-                label: `Revisions (${
-                  data.analytics.revisionBuckets.overdue.length +
-                  data.analytics.revisionBuckets.dueToday.length
-                })`,
-              },
+              { id: 'revisions', label: `Revisions (${dueRevsCount})` },
               { id: 'mistakes', label: `Mistakes (${data.mistakes.length})` },
               { id: 'mocks', label: `Mocks (${data.mockTests.length})` },
               { id: 'reports', label: 'Materials & Reports' },
@@ -978,11 +1155,12 @@ function StudyCenterInner() {
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`min-h-[34px] shrink-0 rounded px-3 text-xs font-medium transition-colors cursor-pointer ${
+              className={cn(
+                'arc-spring-btn min-h-[34px] shrink-0 rounded-full px-3.5 text-xs font-medium transition-all duration-150 cursor-pointer',
                 tab === t.id
-                  ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                  ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold shadow-sm'
                   : 'text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)] hover:text-[var(--arc-text)]'
-              }`}
+              )}
             >
               {t.label}
             </button>
@@ -991,431 +1169,618 @@ function StudyCenterInner() {
       </div>
 
       {error && (
-        <div className="rounded border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] px-4 py-2.5 text-xs text-[var(--arc-danger)]">
-          {error}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] px-4 py-2.5 text-xs text-[var(--arc-danger)]">
+          <span>{error}</span>
+          {saveFailedState && (
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => void completeTimerSession(saveFailedState.timerState, false)}
+              loading={timerBusy}
+            >
+              Retry Save ({saveFailedState.actualMins}m)
+            </Button>
+          )}
         </div>
       )}
 
-      {/* ==================== INTERACTIVE FLOATING SCHEDULE CALENDAR (Refs 3 & 4) ==================== */}
+      {/* ==================== SCHEDULE GRID TAB (Original Calendar) ==================== */}
       {tab === 'schedule' && (
-        <FloatingScheduleCalendar
-          items={studyCalendarItems}
-          title="Focus & Revision Schedule"
-          defaultView="week"
-          syncState={gcal.syncState}
-          loading={gcal.calLoading}
-          onReschedule={handleCalendarReschedule}
-          onSelectItem={handleCalendarSelect}
-          onQuickAdd={(date) => {
-            setRevDueDate(date);
-            setTab('revisions');
-          }}
-        />
+        <div className="scroll-mt-24">
+          <FloatingScheduleCalendar
+            items={studyCalendarItems}
+            title="Focus & Revision Schedule"
+            defaultView="week"
+            syncState={gcal.syncState}
+            loading={gcal.calLoading}
+            onReschedule={handleCalendarReschedule}
+            onSelectItem={handleCalendarSelect}
+            onQuickAdd={(date) => {
+              setRevDueDate(date);
+              setTab('revisions');
+            }}
+          />
+        </div>
       )}
 
-      {/* ==================== FOCUS & EXAMS TAB ==================== */}
+      {/* ==================== FOCUS & EXAMS TAB (3-Col Overview + Full Calendar Below) ==================== */}
       {tab === 'focus' && (
-        <div className="space-y-5">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card className="arc-liquid-glass relative overflow-hidden space-y-4 rounded-[24px] p-5 sm:p-6">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-20 -right-16 h-48 w-48 rounded-full opacity-[0.14]"
-              style={{
-                background: 'radial-gradient(circle, var(--arc-accent) 0%, transparent 72%)',
-                filter: 'blur(36px)',
-              }}
-            />
-            <div className="relative flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <ArcCompanion
-                  state={
-                    breakBanner
-                      ? 'success'
-                      : timerStatus === 'running'
-                        ? 'thinking'
-                        : 'idle'
-                  }
-                  animate={timerStatus !== 'paused'}
-                  className="h-12 w-12 shrink-0 drop-shadow-[0_8px_16px_rgba(238,89,81,0.28)]"
-                />
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-editorial text-lg font-medium tracking-tight">
-                      Focus &amp; Pomodoro
-                    </h2>
-                    <Badge tone={timerStatus === 'running' ? 'accent' : 'neutral'}>
-                      {timerStatus === 'running'
-                        ? 'Live'
-                        : timerStatus === 'paused'
-                          ? 'Paused'
-                          : `${plannedMins}m block`}
-                    </Badge>
-                  </div>
-                  <p className="text-[11px] text-[var(--arc-text-muted)] truncate">
-                    {timerStatus === 'running'
-                      ? 'Deep focus in progress — ARC is watching the clock'
-                      : timerStatus === 'paused'
-                        ? 'Paused — resume whenever you are ready'
-                        : breakBanner
-                          ? 'Great block! Take a quick breather'
-                          : 'Standalone focus timer · Independent of Study To-Do'}
-                  </p>
-                </div>
-              </div>
-              <div
-                role="tablist"
-                aria-label="Focus timer mode"
-                className="inline-flex items-center gap-1 rounded-full p-1"
-              >
-                {(['focus', 'pomodoro'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="tab"
-                    aria-selected={timerMode === mode}
-                    disabled={timerStatus !== 'idle'}
-                    onClick={() =>
-                      setTimerState((prev) => ({
-                        ...prev,
-                        mode,
-                      }))
-                    }
-                    className={`min-h-[34px] rounded-full px-3.5 py-1 text-xs font-medium capitalize transition-all cursor-pointer disabled:opacity-50 ${
-                      timerMode === mode
-                        ? 'font-semibold'
-                        : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
-                    }`}
-                  >
-                    {mode}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {breakBanner && (
-              <div className="rounded bg-[var(--arc-success-soft)] border border-[var(--arc-success)]/35 p-3 text-xs text-[var(--arc-text)]">
-                Session block complete! Take a short break, hydrate, and stretch before your next block.
-              </div>
-            )}
-
-            {reconciliationNotice && (
-              <div className="rounded bg-[var(--arc-warning-soft)] border border-[var(--arc-warning)]/35 p-2.5 text-xs text-[var(--arc-text)]">
-                {reconciliationNotice}
-              </div>
-            )}
-
-            <div className="relative flex flex-col items-center justify-center rounded-[22px] border border-[var(--arc-border)]/80 bg-[var(--arc-bg)]/55 py-5 px-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-              <FocusRingProgress
-                progressPercent={liveTick.progressPercent}
-                active={timerStatus === 'running'}
-              >
-                <div className="font-mono text-4xl font-bold tracking-tight" data-testid="focus-timer-clock">
-                  {formattedClock}
-                </div>
-                <div className="mt-1 text-[11px] text-[var(--arc-text-muted)]">
-                  {timerStatus === 'idle'
-                    ? `Ready · ${plannedMins}m`
-                    : timerStatus === 'running'
-                    ? `${Math.floor(elapsedSeconds / 60)}m ${elapsedSeconds % 60}s elapsed`
-                    : `Paused · ${Math.floor(elapsedSeconds / 60)}m logged`}
-                </div>
-              </FocusRingProgress>
-              <div className="mt-1 text-[11px] text-[var(--arc-text-muted)] text-center px-3">
-                Wall-clock timestamp recovery keeps active sessions accurate across tabs and screen locks; browser closure pauses alerts until return.
-              </div>
-            </div>
-
-            {/* Duration Presets (1–180m) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] text-[var(--arc-text-muted)]">
-                <span>Quick Duration Presets</span>
-                {timerStatus !== 'idle' && (
-                  <span className="text-[var(--arc-warning)] font-medium">
-                    Reset or complete session to edit duration
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {FOCUS_PRESET_MINUTES.map((mins) => (
-                  <button
-                    key={mins}
-                    type="button"
-                    disabled={timerStatus !== 'idle'}
-                    onClick={() => selectPresetDuration(mins)}
-                    className={`min-h-[36px] rounded-full px-3 text-xs font-medium arc-mono cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                      plannedMins === mins && !durationError
-                        ? 'arc-glass-btn-primary font-semibold'
-                        : 'arc-glass-btn-secondary text-[var(--arc-text-secondary)]'
-                    }`}
-                  >
-                    {mins}m
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--arc-text-muted)]">
-                  Custom Minutes ({FOCUS_MIN_MINUTES}–{FOCUS_MAX_MINUTES})
-                </label>
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min={FOCUS_MIN_MINUTES}
-                  max={FOCUS_MAX_MINUTES}
-                  disabled={timerStatus !== 'idle'}
-                  value={durationDraft}
-                  onChange={(e) => applyCustomDuration(e.target.value)}
-                  aria-label="Custom focus duration minutes"
-                />
-                {durationError && (
-                  <p role="alert" className="mt-1 text-[11px] text-[var(--arc-danger)]">
-                    {durationError}
-                  </p>
-                )}
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--arc-text-muted)]">
-                  Subject
-                </label>
-                <Select
-                  disabled={timerStatus !== 'idle'}
-                  value={selectedSubjectId}
-                  onChange={(e) => {
-                    setSelectedSubjectId(e.target.value);
-                    setSelectedChapterId('');
-                  }}
-                >
-                  <option value="">General</option>
-                  {data.subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--arc-text-muted)]">
-                  Chapter
-                </label>
-                <Select
-                  disabled={timerStatus !== 'idle'}
-                  value={selectedChapterId}
-                  onChange={(e) => setSelectedChapterId(e.target.value)}
-                >
-                  <option value="">Any chapter</option>
-                  {chaptersForSelectedSubject.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {timerStatus === 'idle' ? (
-                <Button
-                  className="flex-1"
-                  onClick={() => void startTimer()}
-                  disabled={Boolean(durationError) || timerBusy}
-                  loading={timerBusy}
-                >
-                  <Play className="h-4 w-4" /> Start {plannedMins}m Focus Session
-                </Button>
-              ) : (
-                <>
-                  <Button
-                    variant="secondary"
-                    className="flex-1"
-                    onClick={() => void pauseOrResumeTimer()}
-                    disabled={timerBusy}
-                  >
-                    {timerStatus === 'running' ? (
-                      <>
-                        <Pause className="h-4 w-4" /> Pause
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-4 w-4" /> Resume
-                      </>
-                    )}
-                  </Button>
-                  <Button
-                    className="flex-1"
-                    onClick={() => void completeTimer()}
-                    disabled={timerBusy}
-                  >
-                    <CheckCircle2 className="h-4 w-4" /> Complete & Log
-                  </Button>
-                  <Button
-                    variant="danger"
-                    onClick={() => void abandonTimer()}
-                    disabled={timerBusy}
-                    aria-label="Reset or abandon active focus session"
-                  >
-                    <Square className="h-4 w-4" /> Reset
-                  </Button>
-                </>
-              )}
-            </div>
-
-            <div className="border-t border-[var(--arc-border)] pt-3">
-              <div className="mb-2 text-xs font-semibold">Recent Sessions</div>
-              {data.sessions.length === 0 ? (
-                <p className="text-xs text-[var(--arc-text-muted)]">
-                  No focus sessions logged yet.
-                </p>
-              ) : (
-                <ul className="space-y-1.5 max-h-48 overflow-y-auto">
-                  {data.sessions.slice(0, 8).map((s) => {
-                    const subj = data.subjects.find((sub) => sub.id === s.subject_id);
-                    return (
-                      <li
-                        key={s.id}
-                        className="flex items-center justify-between rounded-xl bg-[var(--arc-surface-muted)]/60 px-3 py-2 text-xs"
-                      >
-                        <div>
-                          <span className="font-medium">
-                            {subj?.name || 'General Study'}
-                          </span>
-                          <span className="ml-2 text-[var(--arc-text-muted)]">
-                            {s.started_at.slice(0, 10)}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span>{s.actual_minutes}m</span>
-                          <Badge
-                            tone={
-                              s.status === 'completed'
-                                ? 'green'
-                                : s.status === 'abandoned'
-                                ? 'red'
-                                : 'amber'
-                            }
-                          >
-                            {s.status}
-                          </Badge>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </Card>
-
-          {/* Exam Countdowns */}
-          <Card className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Award className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                <h2 className="text-sm font-semibold">Active Exams & Countdowns</h2>
-              </div>
-              <div className="flex gap-1.5">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    void postAction({ action: 'load_jee_presets', preset: 'jee_main' })
-                  }
-                >
-                  + JEE Main
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    void postAction({ action: 'load_jee_presets', preset: 'jee_advanced' })
-                  }
-                >
-                  + JEE Adv
-                </Button>
-              </div>
-            </div>
-
-            {data.exams.length === 0 ? (
-              <EmptyState
-                icon={<Award className="h-5 w-5" />}
-                title="No exams configured"
-                description="Add a custom exam or load JEE Main / JEE Advanced presets and set your official exam dates."
-              />
-            ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-4 items-stretch">
+            {/* COLUMN 1: FOCUS STATION */}
+            <section className="arc-bento-card xl:col-span-4 p-4 sm:p-5 flex flex-col justify-between gap-3 min-w-0">
               <div className="space-y-3">
-                {data.exams.map((exam) => {
-                  const daysLeft = exam.exam_date
-                    ? daysBetweenDateOnly(data.todayStr, exam.exam_date)
-                    : null;
-                  return (
+                {/* Header: Mascot + Label + Mode Toggle + Expand */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ArcCompanion
+                      state={studyMascotState}
+                      followCursor
+                      className="h-10 w-10 shrink-0 drop-shadow-[0_6px_12px_rgba(238,89,81,0.28)]"
+                    />
+                    <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)] truncate">
+                      Focus Station
+                    </h2>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <div
-                      key={exam.id}
-                      className="rounded-xl border border-[var(--arc-border)] p-3.5 space-y-2.5"
+                      role="tablist"
+                      aria-label="Focus timer mode"
+                      className="inline-flex items-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)]/70 p-0.5"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-sm font-semibold">{exam.name}</div>
-                          <div className="text-xs text-[var(--arc-text-muted)]">
-                            {exam.target_score ? `Target: ${exam.target_score}` : ''}
-                            {exam.max_score ? ` / ${exam.max_score}` : ''}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {daysLeft !== null ? (
-                            <Badge withStatusIcon tone={daysLeft <= 30 ? 'amber' : 'accent'}>
-                              {daysLeft >= 0 ? `${daysLeft}d left` : `${Math.abs(daysLeft)}d ago`}
-                            </Badge>
-                          ) : (
-                            <Badge tone="neutral">Set date</Badge>
+                      {(['focus', 'pomodoro'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="tab"
+                          aria-selected={timerMode === mode}
+                          disabled={timerStatus !== 'idle'}
+                          onClick={() => setTimerState((prev) => ({ ...prev, mode }))}
+                          className={cn(
+                            'arc-spring-btn min-h-[28px] rounded-full px-2.5 text-[11px] font-medium capitalize cursor-pointer disabled:opacity-50',
+                            timerMode === mode
+                              ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold shadow-xs'
+                              : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void deleteStudyItem('exams', exam.id)}
-                            aria-label="Delete exam"
-                            className="text-[var(--arc-text-muted)] hover:text-[var(--arc-danger)] cursor-pointer"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFocusExpanded(true)}
+                      aria-label="Expand distraction-free Focus Mode"
+                      title="Distraction-free Focus Mode"
+                      className="arc-spring-btn flex h-7 w-7 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:border-[var(--arc-accent)] cursor-pointer"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {breakBanner && (
+                  <div className="rounded-xl bg-[var(--arc-success-soft)] border border-[var(--arc-success)]/35 px-3 py-2 text-[11px] text-[var(--arc-text)]">
+                    Session logged! Take a short break, hydrate, and stretch.
+                  </div>
+                )}
+
+                {reconciliationNotice && (
+                  <div className="rounded-xl bg-[var(--arc-warning-soft)] border border-[var(--arc-warning)]/35 px-3 py-2 text-[11px] text-[var(--arc-text)]">
+                    {reconciliationNotice}
+                  </div>
+                )}
+
+                {/* Tactile Retro Split-Flap ARC Focus Dock */}
+                <div className="pt-1 pb-0.5">
+                  <StudyFocusDock
+                    remainingSeconds={secondsLeft}
+                    elapsedSeconds={elapsedSeconds}
+                    totalSeconds={dockTotalSeconds}
+                    visualState={dockVisualState}
+                    mascotState={studyMascotState}
+                    size="compact"
+                    followCursor
+                  />
+                </div>
+
+                {/* Duration Presets (25/45/60/90/Custom in one clean tactile row) */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {quickPresets.map((mins) => (
+                      <button
+                        key={mins}
+                        type="button"
+                        disabled={timerStatus !== 'idle'}
+                        onClick={() => selectPresetDuration(mins)}
+                        className={cn(
+                          'arc-spring-btn min-h-[32px] rounded-full px-3.5 text-xs font-semibold tabular-nums cursor-pointer disabled:opacity-45',
+                          plannedMins === mins && !durationError
+                            ? 'arc-dock-preset-active'
+                            : 'arc-dock-preset hover:border-[var(--arc-accent)]'
+                        )}
+                      >
+                        {mins}m
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={timerStatus !== 'idle'}
+                      onClick={() => setCustomDurationOpen((v) => !v)}
+                      className={cn(
+                        'arc-spring-btn min-h-[32px] rounded-full px-3.5 text-xs font-semibold cursor-pointer disabled:opacity-45',
+                        customDurationOpen
+                          ? 'arc-dock-preset-active'
+                          : 'arc-dock-preset hover:border-[var(--arc-accent)]'
+                      )}
+                      title="Set custom duration (1–180m)"
+                    >
+                      Custom
+                    </button>
+                  </div>
+
+                  {customDurationOpen && (
+                    <div className="space-y-1">
+                      <Input
+                        type="number"
+                        inputMode="numeric"
+                        min={FOCUS_MIN_MINUTES}
+                        max={FOCUS_MAX_MINUTES}
+                        disabled={timerStatus !== 'idle'}
+                        value={durationDraft}
+                        onChange={(e) => applyCustomDuration(e.target.value)}
+                        placeholder={`Minutes (${FOCUS_MIN_MINUTES}–${FOCUS_MAX_MINUTES})`}
+                        aria-label="Custom focus duration minutes"
+                        className="min-h-[34px] text-xs py-1"
+                      />
+                      {durationError && (
+                        <p role="alert" className="text-[11px] text-[var(--arc-danger)]">
+                          {durationError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Subject & Chapter Selectors */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--arc-text-muted)]">
+                      Subject
+                    </label>
+                    <Select
+                      disabled={timerStatus !== 'idle'}
+                      value={selectedSubjectId}
+                      onChange={(e) => {
+                        setSelectedSubjectId(e.target.value);
+                        setSelectedChapterId('');
+                      }}
+                      className="min-h-[36px] text-xs py-1"
+                    >
+                      <option value="">General</option>
+                      {data.subjects.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--arc-text-muted)]">
+                      Chapter
+                    </label>
+                    <Select
+                      disabled={timerStatus !== 'idle'}
+                      value={selectedChapterId}
+                      onChange={(e) => setSelectedChapterId(e.target.value)}
+                      className="min-h-[36px] text-xs py-1"
+                    >
+                      <option value="">Any chapter</option>
+                      {chaptersForSelectedSubject.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons + Expandable Recent History */}
+              <div className="space-y-2.5 pt-1">
+                {saveFailedState && (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    className="w-full arc-spring-btn"
+                    onClick={() => void completeTimerSession(saveFailedState.timerState, false)}
+                    loading={timerBusy}
+                  >
+                    Retry Save ({saveFailedState.actualMins}m)
+                  </Button>
+                )}
+                {timerStatus === 'idle' ? (
+                  <button
+                    type="button"
+                    onClick={() => void startTimer()}
+                    disabled={Boolean(durationError) || timerBusy}
+                    className="arc-spring-btn w-full h-10 inline-flex items-center justify-center gap-2 rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] text-sm font-semibold text-[var(--arc-accent-ink)] shadow-[0_10px_22px_-10px_rgba(255,109,31,0.75)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    {timerBusy ? 'Starting…' : 'Start focus'}
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="flex-1 arc-spring-btn"
+                      onClick={() => void pauseOrResumeTimer()}
+                      disabled={timerBusy}
+                    >
+                      {timerStatus === 'running' ? (
+                        <>
+                          <Pause className="h-3.5 w-3.5" /> Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5" /> Resume
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="flex-1 arc-spring-btn"
+                      onClick={() => void completeTimer()}
+                      disabled={timerBusy}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Complete
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      className="arc-spring-btn"
+                      onClick={() => void abandonTimer()}
+                      disabled={timerBusy}
+                      aria-label="End active focus session"
+                    >
+                      <Square className="h-3.5 w-3.5" /> End
+                    </Button>
+                  </div>
+                )}
+
+                {data.sessions.length > 0 && (
+                  <div className="border-t border-[var(--arc-border)]/70 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setRecentSessionsOpen((v) => !v)}
+                      aria-expanded={recentSessionsOpen}
+                      className="flex w-full items-center justify-between text-[11px] font-medium text-[var(--arc-text-muted)] hover:text-[var(--arc-text)] cursor-pointer"
+                    >
+                      <span>Recent sessions ({Math.min(8, data.sessions.length)})</span>
+                      <ChevronDown
+                        className={cn(
+                          'h-3.5 w-3.5 transition-transform duration-200',
+                          recentSessionsOpen && 'rotate-180'
+                        )}
+                      />
+                    </button>
+                    {recentSessionsOpen && (
+                      <ul className="mt-2 space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                        {data.sessions.slice(0, 8).map((s) => {
+                          const subj = data.subjects.find((sub) => sub.id === s.subject_id);
+                          return (
+                            <li
+                              key={s.id}
+                              className="flex items-center justify-between rounded-lg bg-[var(--arc-bg)]/65 px-2.5 py-1.5 text-[11px]"
+                            >
+                              <span className="truncate font-medium">
+                                {subj?.name || 'General'} ·{' '}
+                                <span className="font-normal text-[var(--arc-text-muted)]">
+                                  {s.started_at.slice(5, 10)}
+                                </span>
+                              </span>
+                              <span className="arc-mono shrink-0 text-[var(--arc-text-secondary)]">
+                                {s.actual_minutes}m
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* COLUMN 2: STUDY TO-DO LIST (Complete Independent Feature!) */}
+            <div className="xl:col-span-5 min-w-0">
+              <StudyTodoList
+                tasks={studyTasks}
+                onTasksChange={setStudyTasks}
+                subjects={data.subjects}
+                chapters={data.chapters}
+                todayStr={data.todayStr}
+                onPrefillFocus={handlePrefillFromTask}
+              />
+            </div>
+
+            {/* COLUMN 3: EXAM GOALS + REVIEW QUEUE */}
+            <div className="md:col-span-2 xl:col-span-3 flex flex-col gap-4 min-w-0">
+              {/* Exam Goals */}
+              <section className="arc-bento-card p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3 min-w-0">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Award className="h-4 w-4 shrink-0 text-[var(--arc-accent-text)]" />
+                      <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)] truncate">
+                        Exam Goals
+                      </h2>
+                    </div>
+                    {data.exams.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setExamModalOpen(true)}
+                        className="text-[11px] font-semibold text-[var(--arc-accent-text)] hover:underline cursor-pointer"
+                      >
+                        + Add
+                      </button>
+                    )}
+                  </div>
+
+                  {data.exams.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[var(--arc-border)] bg-[var(--arc-bg)]/45 px-3 py-5 text-center space-y-2.5">
+                      <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]">
+                        <Award className="h-5 w-5" />
                       </div>
-                      <div className="flex items-center gap-2">
-                        <label className="text-xs text-[var(--arc-text-muted)] shrink-0">
-                          Exam Date:
-                        </label>
-                        <Input
-                          type="date"
-                          value={exam.exam_date || ''}
-                          onChange={(e) =>
-                            void postAction({
-                              action: 'update_exam',
-                              id: exam.id,
-                              exam_date: e.target.value || null,
-                            })
+                      <p className="text-xs font-medium text-[var(--arc-text-secondary)]">
+                        No exams configured
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void postAction({ action: 'load_jee_presets', preset: 'jee_main' })
+                        }
+                        className="arc-spring-btn inline-flex items-center rounded-full border border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] px-3.5 py-1.5 text-xs font-semibold text-[var(--arc-text)] hover:border-[var(--arc-accent)] cursor-pointer"
+                      >
+                        Configure JEE Main
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {data.exams.slice(0, 2).map((exam) => {
+                        const daysLeft = exam.exam_date
+                          ? daysBetweenDateOnly(data.todayStr, exam.exam_date)
+                          : null;
+                        return (
+                          <div
+                            key={exam.id}
+                            className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-bg)]/55 p-3 space-y-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold truncate">{exam.name}</div>
+                                <div className="text-[10px] text-[var(--arc-text-muted)]">
+                                  Syllabus {data.analytics.syllabusProgress.overallPercent}%
+                                  {nextPlannedMock ? ` · Next mock ${nextPlannedMock.test_date.slice(5)}` : ''}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {daysLeft !== null ? (
+                                  <Badge tone={daysLeft <= 30 ? 'amber' : 'accent'}>
+                                    {daysLeft >= 0 ? `${daysLeft}d` : `${Math.abs(daysLeft)}d ago`}
+                                  </Badge>
+                                ) : (
+                                  <Badge tone="neutral">No date</Badge>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void deleteStudyItem('exams', exam.id)}
+                                  aria-label={`Delete ${exam.name}`}
+                                  className="text-[var(--arc-text-muted)] hover:text-[var(--arc-danger)] cursor-pointer"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                            <Input
+                              type="date"
+                              value={exam.exam_date || ''}
+                              onChange={(e) =>
+                                void postAction({
+                                  action: 'update_exam',
+                                  id: exam.id,
+                                  exam_date: e.target.value || null,
+                                })
+                              }
+                              aria-label={`Exam date for ${exam.name}`}
+                              className="min-h-[32px] text-[11px] py-0.5"
+                            />
+                          </div>
+                        );
+                      })}
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void postAction({ action: 'load_jee_presets', preset: 'jee_advanced' })
                           }
-                          className="min-h-[38px] text-xs"
-                        />
+                          className="text-[10px] font-medium text-[var(--arc-text-muted)] hover:text-[var(--arc-accent-text)] cursor-pointer"
+                        >
+                          + JEE Adv
+                        </button>
                       </div>
                     </div>
-                  );
-                })}
+                  )}
+                </div>
+              </section>
+
+              {/* Review Queue */}
+              <section className="arc-bento-card p-4 sm:p-5 space-y-3 min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <RotateCcw className="h-4 w-4 shrink-0 text-[var(--arc-accent-text)]" />
+                  <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)]">
+                    Review Queue
+                  </h2>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setTab('revisions')}
+                  className="w-full text-center py-1 cursor-pointer group"
+                >
+                  <div
+                    className={cn(
+                      'arc-mono text-2xl font-bold leading-none tabular-nums',
+                      overdueRevsCount > 0 ? 'text-[var(--arc-danger)]' : 'text-[var(--arc-text)]'
+                    )}
+                  >
+                    {dueRevsCount}{' '}
+                    <span className="font-editorial text-sm font-medium text-[var(--arc-text-secondary)] group-hover:text-[var(--arc-accent-text)]">
+                      revision{dueRevsCount === 1 ? '' : 's'} due
+                    </span>
+                  </div>
+                  {overdueRevsCount > 0 && (
+                    <p className="mt-1 text-[10px] font-semibold text-[var(--arc-warning)]">
+                      {overdueRevsCount} overdue — prioritize first
+                    </p>
+                  )}
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab('mistakes')}
+                    className="arc-spring-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 text-xs font-medium text-[var(--arc-text)] hover:border-[var(--arc-accent)] cursor-pointer"
+                  >
+                    <XCircle className="h-3.5 w-3.5 text-[var(--arc-danger)]" />
+                    Mistakes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('mocks')}
+                    className="arc-spring-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 text-xs font-medium text-[var(--arc-text)] hover:border-[var(--arc-accent)] cursor-pointer"
+                  >
+                    <Layers className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" />
+                    Mocks
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          {/* ORIGINAL CALENDAR — PRESERVED EXACTLY AT FULL WIDTH BELOW */}
+          <div className="scroll-mt-24">
+            <FloatingScheduleCalendar
+              items={studyCalendarItems}
+              title="Weekly Focus & Study Timeline"
+              defaultView="week"
+              syncState={gcal.syncState}
+              loading={gcal.calLoading}
+              onReschedule={handleCalendarReschedule}
+              onSelectItem={handleCalendarSelect}
+              onQuickAdd={(date) => {
+                setRevDueDate(date);
+                setTab('revisions');
+              }}
+            />
+          </div>
+
+          {/* Distraction-Free Full-Screen Focus Mode Expansion */}
+          {focusExpanded && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Distraction-free Focus Mode"
+              className="arc-focus-overlay-enter fixed inset-0 z-50 flex flex-col items-center justify-between bg-[var(--arc-bg)]/98 backdrop-blur-md p-6 sm:p-10"
+            >
+              <div className="flex w-full max-w-2xl items-center justify-between">
+                <span className="arc-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--arc-accent-text)]">
+                  Focus Mode · {timerMode}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFocusExpanded(false)}
+                  className="arc-spring-btn inline-flex items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+                >
+                  <Minimize2 className="h-3.5 w-3.5" /> Minimize
+                </button>
               </div>
-            )}
-          </Card>
-        </div>
-        <FloatingScheduleCalendar
-          items={studyCalendarItems}
-          title="Weekly Focus & Study Timeline"
-          defaultView="week"
-          syncState={gcal.syncState}
-          loading={gcal.calLoading}
-          onReschedule={handleCalendarReschedule}
-          onSelectItem={handleCalendarSelect}
-          onQuickAdd={(date) => {
-            setRevDueDate(date);
-            setTab('revisions');
-          }}
-        />
+
+              <div className="flex flex-col items-center gap-6 my-auto text-center w-full max-w-2xl">
+                <StudyFocusDock
+                  remainingSeconds={secondsLeft}
+                  elapsedSeconds={elapsedSeconds}
+                  totalSeconds={dockTotalSeconds}
+                  visualState={dockVisualState}
+                  mascotState={studyMascotState}
+                  size="expanded"
+                  followCursor
+                />
+
+                <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)]/80 px-4 py-1.5 text-xs text-[var(--arc-text-secondary)]">
+                  <span className="font-semibold text-[var(--arc-text)]">{selectedSubjectName}</span>
+                  <span aria-hidden="true" className="text-[var(--arc-text-muted)]">·</span>
+                  <span>{selectedChapterName}</span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  {saveFailedState && (
+                    <Button
+                      variant="danger"
+                      onClick={() => void completeTimerSession(saveFailedState.timerState, false)}
+                      loading={timerBusy}
+                    >
+                      Retry Save ({saveFailedState.actualMins}m)
+                    </Button>
+                  )}
+                  {timerStatus === 'idle' ? (
+                    <button
+                      type="button"
+                      onClick={() => void startTimer()}
+                      disabled={Boolean(durationError) || timerBusy}
+                      className="arc-spring-btn inline-flex h-12 items-center gap-2 rounded-full bg-[var(--arc-accent)] px-8 font-editorial text-base font-semibold text-[var(--arc-accent-ink)] shadow-lg cursor-pointer"
+                    >
+                      <Play className="h-4 w-4 fill-current" /> Start focus
+                    </button>
+                  ) : (
+                    <>
+                      <Button
+                        variant="secondary"
+                        onClick={() => void pauseOrResumeTimer()}
+                        disabled={timerBusy}
+                      >
+                        {timerStatus === 'running' ? (
+                          <>
+                            <Pause className="h-4 w-4" /> Pause
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-4 w-4" /> Resume
+                          </>
+                        )}
+                      </Button>
+                      <Button onClick={() => void completeTimer()} disabled={timerBusy}>
+                        <CheckCircle2 className="h-4 w-4" /> Complete &amp; Log
+                      </Button>
+                      <Button
+                        variant="danger"
+                        onClick={() => void abandonTimer()}
+                        disabled={timerBusy}
+                      >
+                        <Square className="h-4 w-4" /> End
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <p className="arc-mono text-[10px] uppercase tracking-widest text-[var(--arc-text-muted)]">
+                Press Esc to minimize · Timer keeps running accurately
+              </p>
+            </div>
+          )}
         </div>
       )}
 

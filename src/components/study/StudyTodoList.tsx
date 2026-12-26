@@ -2,25 +2,34 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  Atom,
+  BookOpen,
+  CalendarPlus,
   Check,
-  CheckCircle2,
   ChevronDown,
-  Circle,
+  ChevronUp,
+  Filter,
+  FlaskConical,
   ListTodo,
+  MoreVertical,
   Pencil,
+  Play,
   Plus,
+  Search,
+  Send,
+  Sigma,
   Trash2,
   X,
 } from 'lucide-react';
 import {
-  Badge,
   Button,
-  Card,
   EmptyState,
   Input,
   Select,
+  cn,
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
+import { addDaysToDateOnly } from '@/lib/domain/calculations';
 import {
   encodeStudyTaskDescription,
   getVisibleStudyTaskNotes,
@@ -31,9 +40,9 @@ import {
   restoreTaskSnapshot,
   TaskMutationTracker,
 } from '@/lib/domain/task-optimistic';
-import type { Chapter, Subject, Task } from '@/lib/types';
+import type { Chapter, Subject, Task, TaskPriority } from '@/lib/types';
 
-type StudyTodoFilter = 'all' | 'pending' | 'completed';
+type StudyTodoFilter = 'today' | 'pending' | 'completed' | 'all';
 
 interface StudyTodoListProps {
   tasks: Task[];
@@ -41,6 +50,40 @@ interface StudyTodoListProps {
   subjects: Subject[];
   chapters: Chapter[];
   todayStr: string;
+  /** Optional callback to prefill Subject/Chapter/Duration in Focus Station without coupling completion. */
+  onPrefillFocus?: (task: Task) => void;
+}
+
+function getSubjectBadgeMeta(subjectName: string | undefined) {
+  const n = (subjectName || '').toLowerCase();
+  if (n.includes('phys')) {
+    return {
+      icon: Send,
+      cls: 'bg-[#e7f0ff] text-[#2f6fdf] dark:bg-[#1e2f4a] dark:text-[#7fb1ff]',
+    };
+  }
+  if (n.includes('math')) {
+    return {
+      icon: Sigma,
+      cls: 'bg-[#f1eaff] text-[#7c3aed] dark:bg-[#2d2144] dark:text-[#c4b5fd]',
+    };
+  }
+  if (n.includes('chem')) {
+    return {
+      icon: FlaskConical,
+      cls: 'bg-[#e4f7ee] text-[#15803d] dark:bg-[#193529] dark:text-[#6ee7b7]',
+    };
+  }
+  if (n.includes('bio')) {
+    return {
+      icon: Atom,
+      cls: 'bg-[#fef2e4] text-[#c2410c] dark:bg-[#3a2617] dark:text-[#fdba74]',
+    };
+  }
+  return {
+    icon: BookOpen,
+    cls: 'bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]',
+  };
 }
 
 export function StudyTodoList({
@@ -49,41 +92,33 @@ export function StudyTodoList({
   subjects,
   chapters,
   todayStr,
+  onPrefillFocus,
 }: StudyTodoListProps) {
   const { showToast } = useToast();
   const trackerRef = useRef(new TaskMutationTracker());
   const contentId = useId();
 
-  // Collapsed by default so the Focus & Pomodoro Timer stays visible without heavy scrolling
-  const [expanded, setExpanded] = useState(false);
-  const [completedExpanded, setCompletedExpanded] = useState(false);
+  // Expanded by default inside the 3-column Study Lab grid
+  const [expanded, setExpanded] = useState(true);
+  const [showFullList, setShowFullList] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [showSubjectFilter, setShowSubjectFilter] = useState(false);
 
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem('arc-study-todo-expanded');
-      if (saved === 'true') queueMicrotask(() => setExpanded(true));
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+  const [filter, setFilter] = useState<StudyTodoFilter>('today');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [subjectFilterId, setSubjectFilterId] = useState('');
+  const [recentlyDoneIds, setRecentlyDoneIds] = useState<Set<string>>(new Set());
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
 
-  const toggleExpanded = () => {
-    setExpanded((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('arc-study-todo-expanded', String(next));
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  };
-
-  const [filter, setFilter] = useState<StudyTodoFilter>('all');
+  // Add form state
   const [title, setTitle] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [chapterId, setChapterId] = useState('');
-  const [dueDate, setDueDate] = useState('');
+  const [dueDate, setDueDate] = useState(todayStr);
+  const [priority, setPriority] = useState<TaskPriority>('medium');
+  const [estMinutes, setEstMinutes] = useState('');
   const [creating, setCreating] = useState(false);
   const [actionError, setActionError] = useState('');
 
@@ -93,7 +128,19 @@ export function StudyTodoList({
   const [editSubjectId, setEditSubjectId] = useState('');
   const [editChapterId, setEditChapterId] = useState('');
   const [editDueDate, setEditDueDate] = useState('');
+  const [editEstMinutes, setEditEstMinutes] = useState('');
   const [editNotes, setEditNotes] = useState('');
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onPointer = (e: MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setOpenMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', onPointer);
+    return () => document.removeEventListener('mousedown', onPointer);
+  }, [openMenuId]);
 
   const { pending, completed } = useMemo(() => partitionStudyTasks(tasks), [tasks]);
 
@@ -107,6 +154,57 @@ export function StudyTodoList({
     [chapters, editSubjectId]
   );
 
+  const filteredTasks = useMemo(() => {
+    let base: Task[];
+    if (filter === 'today') {
+      const dueOrOverdue = pending.filter(
+        (t) => Boolean(t.due_date && t.due_date <= todayStr)
+      );
+      base = dueOrOverdue.length > 0 ? dueOrOverdue : pending;
+    } else if (filter === 'pending') {
+      base = pending;
+    } else if (filter === 'completed') {
+      base = completed;
+    } else {
+      base = [...pending, ...completed];
+    }
+
+    if (subjectFilterId) {
+      base = base.filter((t) => t.subject_id === subjectFilterId);
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      base = base.filter((t) => {
+        const subj = subjects.find((s) => s.id === t.subject_id)?.name || '';
+        return (
+          t.title.toLowerCase().includes(q) ||
+          subj.toLowerCase().includes(q) ||
+          getVisibleStudyTaskNotes(t.description).toLowerCase().includes(q)
+        );
+      });
+    }
+
+    // Deduplicate identical titles only in the compact preview so users never see duplicate
+    // suggested rows; "View full list" always shows every underlying database record.
+    if (!showFullList && filter === 'today' && !q) {
+      const seen = new Set<string>();
+      const deduped: Task[] = [];
+      for (const task of base) {
+        const key = `${task.subject_id || ''}:${task.title.trim().toLowerCase().replace(/\s+/g, ' ')}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(task);
+      }
+      return deduped;
+    }
+
+    return base;
+  }, [completed, filter, pending, searchQuery, showFullList, subjectFilterId, subjects, todayStr]);
+
+  const visibleTasks = showFullList ? filteredTasks : filteredTasks.slice(0, 5);
+  const hiddenCount = Math.max(0, filteredTasks.length - visibleTasks.length);
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = title.trim();
@@ -118,6 +216,7 @@ export function StudyTodoList({
       const description = encodeStudyTaskDescription('', {
         hasSyllabusLink: Boolean(subjectId || chapterId),
       });
+      const mins = Number.parseInt(estMinutes, 10);
       const res = await fetch('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -127,7 +226,8 @@ export function StudyTodoList({
           subject_id: subjectId || null,
           chapter_id: chapterId || null,
           due_date: dueDate || null,
-          priority: 'medium',
+          priority,
+          estimated_minutes: Number.isFinite(mins) && mins > 0 ? Math.min(600, mins) : null,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as { task?: Task; error?: string };
@@ -141,7 +241,8 @@ export function StudyTodoList({
       onTasksChange((prev) => [json.task!, ...prev]);
       setTitle('');
       setChapterId('');
-      setDueDate('');
+      setEstMinutes('');
+      setShowAddForm(false);
       showToast({ title: 'Study task added', description: json.task.title, tone: 'green' });
     } catch {
       const msg = 'Network error while adding study task.';
@@ -161,7 +262,18 @@ export function StudyTodoList({
     const nextStatus = task.status === 'done' ? 'todo' : 'done';
     const nextCompletedAt = nextStatus === 'done' ? new Date().toISOString() : null;
 
-    // Immediate optimistic update (decoupled strictly from Focus Timer)
+    if (nextStatus === 'done') {
+      setRecentlyDoneIds((prev) => new Set(prev).add(task.id));
+      window.setTimeout(() => {
+        setRecentlyDoneIds((prev) => {
+          const next = new Set(prev);
+          next.delete(task.id);
+          return next;
+        });
+      }, 450);
+    }
+
+    // Immediate optimistic update (strictly decoupled from Focus Timer!)
     onTasksChange((prev) =>
       applyOptimisticTaskPatch(prev, task.id, {
         status: nextStatus,
@@ -191,6 +303,12 @@ export function StudyTodoList({
         onTasksChange((prev) =>
           prev.map((t) => (t.id === task.id ? json.task! : t))
         );
+        showToast({
+          title: nextStatus === 'done' ? 'Task completed' : 'Task reopened',
+          description: task.title,
+          tone: nextStatus === 'done' ? 'green' : 'neutral',
+          durationMs: 2200,
+        });
       }
     } catch {
       const { shouldRollback } = tracker.finishError(task.id, 'toggle', beg.seq);
@@ -203,7 +321,41 @@ export function StudyTodoList({
     }
   };
 
+  const handleReschedule = async (task: Task, newDate: string, label: string) => {
+    setOpenMenuId(null);
+    const tracker = trackerRef.current;
+    const beg = tracker.begin(task.id, 'edit', task);
+    if (!beg.accepted || !beg.snapshot) return;
+
+    onTasksChange((prev) =>
+      applyOptimisticTaskPatch(prev, task.id, { due_date: newDate })
+    );
+    try {
+      const res = await fetch(`/api/tasks/${task.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ due_date: newDate }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { task?: Task; error?: string };
+      if (!res.ok || !json.task) {
+        const { shouldRollback } = tracker.finishError(task.id, 'edit', beg.seq);
+        if (shouldRollback) onTasksChange((prev) => restoreTaskSnapshot(prev, beg.snapshot!));
+        showToast({ title: 'Could not reschedule', tone: 'red' });
+        return;
+      }
+      if (tracker.finishSuccess(task.id, 'edit', beg.seq)) {
+        onTasksChange((prev) => prev.map((t) => (t.id === task.id ? json.task! : t)));
+        showToast({ title: `Moved to ${label}`, description: task.title, tone: 'green', durationMs: 1800 });
+      }
+    } catch {
+      const { shouldRollback } = tracker.finishError(task.id, 'edit', beg.seq);
+      if (shouldRollback) onTasksChange((prev) => restoreTaskSnapshot(prev, beg.snapshot!));
+      showToast({ title: 'Network error — reverted', tone: 'red' });
+    }
+  };
+
   const handleDelete = async (task: Task) => {
+    setOpenMenuId(null);
     const tracker = trackerRef.current;
     const beg = tracker.begin(task.id, 'delete', task);
     if (!beg.accepted || !beg.snapshot) return;
@@ -235,6 +387,7 @@ export function StudyTodoList({
         return;
       }
       tracker.finishSuccess(task.id, 'delete', beg.seq);
+      showToast({ title: 'Task deleted', description: task.title, tone: 'neutral', durationMs: 1800 });
     } catch {
       const { shouldRollback } = tracker.finishError(task.id, 'delete', beg.seq);
       if (shouldRollback) {
@@ -247,11 +400,13 @@ export function StudyTodoList({
   };
 
   const startEdit = (task: Task) => {
+    setOpenMenuId(null);
     setEditingId(task.id);
     setEditTitle(task.title);
     setEditSubjectId(task.subject_id || '');
     setEditChapterId(task.chapter_id || '');
     setEditDueDate(task.due_date || '');
+    setEditEstMinutes(task.estimated_minutes ? String(task.estimated_minutes) : '');
     setEditNotes(getVisibleStudyTaskNotes(task.description));
   };
 
@@ -264,6 +419,8 @@ export function StudyTodoList({
     if (!beg.accepted || !beg.snapshot) return;
 
     setActionError('');
+    const mins = Number.parseInt(editEstMinutes, 10);
+    const nextEst = Number.isFinite(mins) && mins > 0 ? Math.min(600, mins) : null;
     const nextDescription = encodeStudyTaskDescription(editNotes, {
       hasSyllabusLink: Boolean(editSubjectId || editChapterId),
       existingDescription: task.description,
@@ -276,6 +433,7 @@ export function StudyTodoList({
         subject_id: editSubjectId || null,
         chapter_id: editChapterId || null,
         due_date: editDueDate || null,
+        estimated_minutes: nextEst,
       })
     );
     setEditingId(null);
@@ -290,6 +448,7 @@ export function StudyTodoList({
           subject_id: editSubjectId || null,
           chapter_id: editChapterId || null,
           due_date: editDueDate || null,
+          estimated_minutes: nextEst,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as { task?: Task; error?: string };
@@ -323,25 +482,28 @@ export function StudyTodoList({
 
   const renderTaskRow = (task: Task) => {
     const subj = subjects.find((s) => s.id === task.subject_id);
-    const chap = chapters.find((c) => c.id === task.chapter_id);
-    const visibleNotes = getVisibleStudyTaskNotes(task.description);
+    const subjMeta = getSubjectBadgeMeta(subj?.name);
+    const SubjIcon = subjMeta.icon;
     const isDone = task.status === 'done';
     const isOverdue = !isDone && Boolean(task.due_date && task.due_date < todayStr);
     const isEditing = editingId === task.id;
+    const isPopping = recentlyDoneIds.has(task.id);
+    const menuOpen = openMenuId === task.id;
 
     if (isEditing) {
       return (
         <li
           key={task.id}
-          className="rounded-lg border border-[var(--arc-accent)]/50 bg-[var(--arc-surface-elevated)] p-3 space-y-2.5"
+          className="rounded-xl border border-[var(--arc-accent)]/50 bg-[var(--arc-surface-elevated)] p-3 space-y-2"
         >
           <Input
             value={editTitle}
             onChange={(e) => setEditTitle(e.target.value)}
             placeholder="Study task title..."
             aria-label="Edit study task title"
+            className="min-h-[38px] text-xs"
           />
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <Select
               value={editSubjectId}
               onChange={(e) => {
@@ -349,6 +511,7 @@ export function StudyTodoList({
                 setEditChapterId('');
               }}
               aria-label="Edit subject"
+              className="min-h-[36px] text-xs py-1"
             >
               <option value="">General Study</option>
               {subjects.map((s) => (
@@ -361,6 +524,7 @@ export function StudyTodoList({
               value={editChapterId}
               onChange={(e) => setEditChapterId(e.target.value)}
               aria-label="Edit chapter"
+              className="min-h-[36px] text-xs py-1"
             >
               <option value="">Any chapter</option>
               {chaptersForEditSubject.map((c) => (
@@ -374,6 +538,17 @@ export function StudyTodoList({
               value={editDueDate}
               onChange={(e) => setEditDueDate(e.target.value)}
               aria-label="Edit due date"
+              className="min-h-[36px] text-xs py-1"
+            />
+            <Input
+              type="number"
+              min={5}
+              max={600}
+              value={editEstMinutes}
+              onChange={(e) => setEditEstMinutes(e.target.value)}
+              placeholder="Est. min"
+              aria-label="Edit estimated minutes"
+              className="min-h-[36px] text-xs py-1"
             />
           </div>
           <Input
@@ -381,14 +556,10 @@ export function StudyTodoList({
             onChange={(e) => setEditNotes(e.target.value)}
             placeholder="Optional notes..."
             aria-label="Edit task notes"
+            className="min-h-[36px] text-xs py-1"
           />
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => setEditingId(null)}
-            >
+          <div className="flex justify-end gap-1.5">
+            <Button type="button" size="sm" variant="secondary" onClick={() => setEditingId(null)}>
               <X className="h-3.5 w-3.5" /> Cancel
             </Button>
             <Button
@@ -408,291 +579,442 @@ export function StudyTodoList({
       <li
         key={task.id}
         data-testid={`study-todo-item-${task.id}`}
-        className="flex items-start gap-2.5 rounded-lg border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2.5 transition-colors hover:border-[var(--arc-border-strong)]"
+        className={cn(
+          'group relative flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-all duration-150',
+          isOverdue
+            ? 'border-[var(--arc-warning)]/45 bg-[var(--arc-warning-soft)]/50'
+            : isDone
+              ? 'border-[var(--arc-border)]/70 bg-[var(--arc-bg)]/45 opacity-70'
+              : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-border-strong)]'
+        )}
       >
         <button
           type="button"
           onClick={() => void handleToggle(task)}
           aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
           aria-pressed={isDone}
-          className="flex h-11 w-11 -my-1.5 -ml-1.5 shrink-0 items-center justify-center rounded-lg text-[var(--arc-accent-text)] hover:bg-[var(--arc-surface)] cursor-pointer transition-transform active:scale-95"
-        >
-          {isDone ? (
-            <CheckCircle2 className="h-5 w-5 text-[var(--arc-success)]" />
-          ) : (
-            <Circle className="h-5 w-5" />
+          className={cn(
+            'arc-spring-btn flex h-5 w-5 shrink-0 items-center justify-center rounded-md border cursor-pointer transition-colors',
+            isDone
+              ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-[#FAF3E1]'
+              : isOverdue
+                ? 'border-[var(--arc-warning)] bg-[var(--arc-surface)] hover:border-[var(--arc-accent)]'
+                : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface)] hover:border-[var(--arc-accent)]',
+            isPopping && 'arc-check-pop'
           )}
+        >
+          {isDone && <Check className="h-3.5 w-3.5 stroke-[2.8]" />}
         </button>
 
-        <div className="min-w-0 flex-1 pt-0.5">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
+            subjMeta.cls
+          )}
+        >
+          <SubjIcon className="h-3.5 w-3.5" />
+        </span>
+
+        <button
+          type="button"
+          onClick={() => startEdit(task)}
+          className="min-w-0 flex-1 text-left cursor-pointer"
+        >
           <div
-            className={`text-sm font-medium break-words ${
+            className={cn(
+              'text-[13px] font-medium truncate',
               isDone ? 'line-through text-[var(--arc-text-muted)]' : 'text-[var(--arc-text)]'
-            }`}
+            )}
           >
             {task.title}
           </div>
-          {(subj || chap || task.due_date || visibleNotes) && (
-            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-              {subj && <Badge tone="neutral">{subj.name}</Badge>}
-              {chap && (
-                <span className="text-[var(--arc-text-secondary)] truncate max-w-[180px]">
-                  · {chap.name}
+          {(isOverdue || task.priority === 'urgent') && (
+            <div className="flex items-center gap-1.5 text-[10px] leading-tight mt-0.5">
+              {isOverdue && (
+                <span className="font-semibold text-[var(--arc-warning)]">
+                  Overdue · {task.due_date}
                 </span>
               )}
-              {task.due_date && (
-                <Badge tone={isOverdue ? 'red' : 'neutral'} withStatusIcon={isOverdue}>
-                  Due {task.due_date}
-                </Badge>
-              )}
-              {visibleNotes && (
-                <span className="text-[var(--arc-text-muted)] truncate max-w-full">
-                  {visibleNotes}
-                </span>
+              {!isOverdue && task.priority === 'urgent' && (
+                <span className="font-semibold text-[var(--arc-danger)]">Urgent</span>
               )}
             </div>
           )}
-        </div>
+        </button>
 
-        <div className="flex shrink-0 items-center gap-0.5 -mr-1">
+        <span className="shrink-0 rounded-full bg-[var(--arc-surface-muted)] px-2 py-0.5 arc-mono text-[10px] font-medium text-[var(--arc-text-secondary)]">
+          {task.estimated_minutes
+            ? `${task.estimated_minutes}m`
+            : task.due_date === todayStr
+              ? 'Today'
+              : task.priority}
+        </span>
+
+        <div className="relative shrink-0" ref={menuOpen ? menuWrapRef : undefined}>
           <button
             type="button"
-            onClick={() => startEdit(task)}
-            aria-label={`Edit ${task.title}`}
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface)] hover:text-[var(--arc-text)] cursor-pointer"
+            onClick={() => setOpenMenuId(menuOpen ? null : task.id)}
+            aria-label={`Actions for ${task.title}`}
+            aria-expanded={menuOpen}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--arc-text-muted)] hover:bg-[var(--arc-surface-muted)] hover:text-[var(--arc-text)] cursor-pointer"
           >
-            <Pencil className="h-4 w-4" />
+            <MoreVertical className="h-3.5 w-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => void handleDelete(task)}
-            aria-label={`Delete ${task.title}`}
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--arc-text-muted)] hover:bg-[var(--arc-danger-soft)] hover:text-[var(--arc-danger)] cursor-pointer"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+
+          {menuOpen && (
+            <div
+              role="menu"
+              className="arc-modal-enter absolute right-0 top-8 z-30 w-44 rounded-xl border border-[var(--arc-border-strong)] bg-[var(--arc-surface-elevated)] p-1 shadow-xl"
+            >
+              {onPrefillFocus && !isDone && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenuId(null);
+                    onPrefillFocus(task);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--arc-accent-text)] hover:bg-[var(--arc-accent-soft)] cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5" /> Load in Focus Station
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => startEdit(task)}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--arc-text)] hover:bg-[var(--arc-surface-muted)] cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleReschedule(task, todayStr, 'Today')}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--arc-text)] hover:bg-[var(--arc-surface-muted)] cursor-pointer"
+              >
+                <CalendarPlus className="h-3.5 w-3.5" /> Move to Today
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  void handleReschedule(task, addDaysToDateOnly(todayStr, 1), 'Tomorrow')
+                }
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--arc-text)] hover:bg-[var(--arc-surface-muted)] cursor-pointer"
+              >
+                <CalendarPlus className="h-3.5 w-3.5" /> Move to Tomorrow
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleDelete(task)}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--arc-danger)] hover:bg-[var(--arc-danger-soft)] cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete
+              </button>
+            </div>
+          )}
         </div>
       </li>
     );
   };
 
   return (
-    <Card className="p-4 sm:p-5" data-testid="study-todo-section">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={toggleExpanded}
-          aria-expanded={expanded}
-          aria-controls={contentId}
-          className="group flex flex-1 min-w-0 items-center justify-between gap-3 text-left cursor-pointer"
-        >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <ListTodo className="h-4 w-4 shrink-0 text-[var(--arc-accent-text)]" />
-              <h2 className="font-editorial text-lg sm:text-xl font-medium tracking-tight">
-                Study To-Do List
-              </h2>
-              <Badge tone={pending.length > 0 ? 'accent' : 'green'}>
-                {pending.length} pending
-              </Badge>
-              {completed.length > 0 && (
-                <Badge tone="neutral">{completed.length} done</Badge>
-              )}
-            </div>
-            <p className="mt-0.5 text-xs text-[var(--arc-text-muted)] truncate">
-              {expanded
-                ? 'Plan chapters, problem sets, and revision deliverables · Independent from Focus Timer'
-                : 'Collapsed for quick access to the Focus Timer · Click to expand'}
-            </p>
-          </div>
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--arc-text-secondary)] transition-colors group-hover:border-[var(--arc-accent)]/50 group-hover:text-[var(--arc-text)]">
-            <span>{expanded ? 'Collapse' : 'Expand'}</span>
-            <ChevronDown
-              className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                expanded ? 'rotate-180' : 'rotate-0'
-              }`}
-            />
-          </span>
-        </button>
-      </div>
-
-      {/* Smooth animated collapsible body */}
-      <div
-        id={contentId}
-        aria-hidden={!expanded}
-        inert={!expanded}
-        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
-          expanded ? 'grid-rows-[1fr] opacity-100 mt-4' : 'grid-rows-[0fr] opacity-0 mt-0 pointer-events-none'
-        }`}
-      >
-        <div className="overflow-hidden space-y-4 min-h-0">
-          <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--arc-border)]">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
-              Filter tasks
+    <section
+      data-testid="study-todo-section"
+      className="arc-bento-card p-4 sm:p-5 flex flex-col justify-between gap-3 h-full min-w-0"
+    >
+      <div className="space-y-3 min-w-0">
+        {/* Card Header */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <ListTodo className="h-4 w-4 shrink-0 text-[var(--arc-accent-text)]" />
+            <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--arc-text-secondary)]">
+              Study To-Do List
+            </h2>
+            <span className="rounded-full bg-[var(--arc-accent-soft)] px-2 py-0.5 arc-mono text-[10px] font-semibold text-[var(--arc-accent-text)]">
+              {pending.length} pending
             </span>
-            <div
-              role="tablist"
-              aria-label="Filter study tasks"
-              className="inline-flex rounded-lg border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-0.5"
-            >
-              {(
-                [
-                  { id: 'all', label: `All (${pending.length + completed.length})` },
-                  { id: 'pending', label: `Pending (${pending.length})` },
-                  { id: 'completed', label: `Completed (${completed.length})` },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === f.id}
-                  onClick={() => setFilter(f.id)}
-                  className={`min-h-[34px] rounded-md px-3 text-xs font-medium transition-colors cursor-pointer ${
-                    filter === f.id
-                      ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
-                      : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
+            <span className="rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2 py-0.5 arc-mono text-[10px] font-medium text-[var(--arc-text-secondary)]">
+              {completed.length} done
+            </span>
           </div>
 
-          {/* Quick Add Study To-Do Form */}
-          <form
-            onSubmit={(e) => void handleCreate(e)}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5"
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-controls={contentId}
+            aria-label={expanded ? 'Collapse Study To-Do List' : 'Expand Study To-Do List'}
+            className="arc-spring-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)] cursor-pointer"
           >
-            <div className="lg:col-span-5">
-              <Input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Add study task (e.g., Rotational Dynamics PYQs)..."
-                aria-label="New study task title"
-              />
-            </div>
-            <div className="lg:col-span-2">
-              <Select
-                value={subjectId}
-                onChange={(e) => {
-                  setSubjectId(e.target.value);
-                  setChapterId('');
-                }}
-                aria-label="Study task subject"
+            {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+
+        {/* Collapsible Content */}
+        <div
+          id={contentId}
+          aria-hidden={!expanded}
+          className={cn(
+            'grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+            expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+          )}
+        >
+          <div className="overflow-hidden space-y-2.5 min-h-0">
+            {/* Filter Pills + Search + Subject Filter + Add */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="tablist"
+                aria-label="Filter study tasks"
+                className="inline-flex items-center gap-0.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)]/70 p-0.5"
               >
-                <option value="">General Study</option>
+                {(
+                  [
+                    { id: 'today', label: 'Today' },
+                    { id: 'pending', label: 'Pending' },
+                    { id: 'completed', label: 'Done' },
+                    { id: 'all', label: 'All' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === f.id}
+                    onClick={() => setFilter(f.id)}
+                    className={cn(
+                      'arc-spring-btn min-h-[28px] rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors',
+                      filter === f.id
+                        ? 'bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold shadow-xs'
+                        : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setShowSearch((v) => !v)}
+                  aria-label="Search study tasks"
+                  className={cn(
+                    'arc-spring-btn flex h-7 w-7 items-center justify-center rounded-full border cursor-pointer',
+                    showSearch || searchQuery
+                      ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
+                      : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)]'
+                  )}
+                >
+                  <Search className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSubjectFilter((v) => !v)}
+                  aria-label="Filter by subject"
+                  className={cn(
+                    'arc-spring-btn flex h-7 w-7 items-center justify-center rounded-full border cursor-pointer',
+                    showSubjectFilter || subjectFilterId
+                      ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
+                      : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)]'
+                  )}
+                >
+                  <Filter className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddForm((v) => !v)}
+                  className="arc-spring-btn inline-flex h-7 items-center gap-1 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 text-[11px] font-semibold text-[var(--arc-text)] hover:border-[var(--arc-accent)] cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" /> Add
+                </button>
+              </div>
+            </div>
+
+            {showSearch && (
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search study tasks..."
+                aria-label="Search study tasks"
+                className="min-h-[36px] text-xs py-1"
+                autoFocus
+              />
+            )}
+
+            {showSubjectFilter && (
+              <Select
+                value={subjectFilterId}
+                onChange={(e) => setSubjectFilterId(e.target.value)}
+                aria-label="Filter tasks by subject"
+                className="min-h-[36px] text-xs py-1"
+              >
+                <option value="">All subjects</option>
                 {subjects.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
                   </option>
                 ))}
               </Select>
-            </div>
-            <div className="lg:col-span-2">
-              <Select
-                value={chapterId}
-                onChange={(e) => setChapterId(e.target.value)}
-                aria-label="Study task chapter"
+            )}
+
+            {showAddForm && (
+              <form
+                onSubmit={(e) => void handleCreate(e)}
+                className="rounded-xl border border-[var(--arc-accent)]/35 bg-[var(--arc-bg)]/60 p-2.5 space-y-2"
               >
-                <option value="">Any chapter</option>
-                {chaptersForNewSubject.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div className="lg:col-span-2">
-              <Input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                aria-label="Study task due date"
-              />
-            </div>
-            <div className="lg:col-span-1">
-              <Button
-                type="submit"
-                loading={creating}
-                disabled={!title.trim()}
-                aria-label="Add study task"
-                className="w-full"
-              >
-                <Plus className="h-4 w-4" />
-                <span className="lg:hidden">Add Task</span>
-              </Button>
-            </div>
-          </form>
-
-          {actionError && (
-            <div
-              role="alert"
-              className="rounded border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs text-[var(--arc-danger)]"
-            >
-              {actionError}
-            </div>
-          )}
-
-          {/* Pending & Completed Task Sections */}
-          {pending.length === 0 && completed.length === 0 ? (
-            <EmptyState
-              icon={<ListTodo className="h-5 w-5" />}
-              title="No study tasks yet"
-              description="Add your next chapter assignment, practice set, or revision deliverable above."
-            />
-          ) : (
-            <div className="space-y-4 max-h-[420px] overflow-y-auto pr-1">
-              {filter !== 'completed' && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-semibold text-[var(--arc-text-secondary)]">
-                    <span>Pending Study Tasks</span>
-                    <span className="arc-mono text-[11px]">{pending.length}</span>
-                  </div>
-                  {pending.length === 0 ? (
-                    <p className="rounded border border-dashed border-[var(--arc-border)] px-3 py-3 text-center text-xs text-[var(--arc-text-muted)]">
-                      All caught up — no pending study tasks right now.
-                    </p>
-                  ) : (
-                    <ul className="space-y-2">{pending.map(renderTaskRow)}</ul>
-                  )}
-                </div>
-              )}
-
-              {filter !== 'pending' && completed.length > 0 && (
-                <div className="space-y-2 border-t border-[var(--arc-border)] pt-3">
-                  <button
-                    type="button"
-                    onClick={() => setCompletedExpanded((v) => !v)}
-                    aria-expanded={filter === 'completed' || completedExpanded}
-                    className="flex w-full items-center justify-between text-xs font-semibold text-[var(--arc-text-muted)] hover:text-[var(--arc-text)] cursor-pointer"
+                <Input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Task title (e.g., Rotational Dynamics PYQs)"
+                  aria-label="New study task title"
+                  className="min-h-[36px] text-xs py-1"
+                  autoFocus
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Select
+                    value={subjectId}
+                    onChange={(e) => {
+                      setSubjectId(e.target.value);
+                      setChapterId('');
+                    }}
+                    aria-label="Study task subject"
+                    className="min-h-[34px] text-xs py-1"
                   >
-                    <span className="inline-flex items-center gap-1.5">
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                          filter === 'completed' || completedExpanded ? 'rotate-180' : ''
-                        }`}
-                      />
-                      Completed Study Tasks
-                    </span>
-                    <span className="arc-mono text-[11px]">{completed.length}</span>
-                  </button>
-                  {(filter === 'completed' || completedExpanded) && (
-                    <ul className="space-y-2">{completed.map(renderTaskRow)}</ul>
-                  )}
+                    <option value="">General</option>
+                    {subjects.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    value={chapterId}
+                    onChange={(e) => setChapterId(e.target.value)}
+                    aria-label="Study task chapter"
+                    className="min-h-[34px] text-xs py-1"
+                  >
+                    <option value="">Any chapter</option>
+                    {chaptersForNewSubject.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <Input
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    aria-label="Study task due date"
+                    className="min-h-[34px] text-xs py-1"
+                  />
+                  <div className="flex gap-1.5">
+                    <Select
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value as TaskPriority)}
+                      aria-label="Task priority"
+                      className="min-h-[34px] text-xs py-1"
+                    >
+                      <option value="low">Low</option>
+                      <option value="medium">Med</option>
+                      <option value="high">High</option>
+                      <option value="urgent">Urgent</option>
+                    </Select>
+                    <Input
+                      type="number"
+                      min={5}
+                      max={600}
+                      value={estMinutes}
+                      onChange={(e) => setEstMinutes(e.target.value)}
+                      placeholder="min"
+                      aria-label="Estimated minutes"
+                      className="min-h-[34px] w-16 text-xs py-1 px-2"
+                    />
+                  </div>
                 </div>
-              )}
+                <div className="flex justify-end gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setShowAddForm(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    loading={creating}
+                    disabled={!title.trim()}
+                  >
+                    Save Task
+                  </Button>
+                </div>
+              </form>
+            )}
 
-              {filter === 'completed' && completed.length === 0 && (
-                <p className="rounded border border-dashed border-[var(--arc-border)] px-3 py-3 text-center text-xs text-[var(--arc-text-muted)]">
-                  No completed study tasks yet.
-                </p>
-              )}
-            </div>
-          )}
+            {actionError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] px-2.5 py-1.5 text-[11px] text-[var(--arc-danger)]"
+              >
+                {actionError}
+              </div>
+            )}
+
+            {visibleTasks.length === 0 ? (
+              <EmptyState
+                icon={<ListTodo className="h-5 w-5" />}
+                title={filter === 'completed' ? 'No completed tasks yet' : 'No matching study tasks'}
+                description={
+                  searchQuery || subjectFilterId
+                    ? 'Try clearing your search or subject filter.'
+                    : 'Click + Add to capture your next chapter problem set or revision.'
+                }
+              />
+            ) : (
+              <ul
+                className={cn(
+                  'space-y-1.5 pr-0.5',
+                  showFullList && 'max-h-[420px] overflow-y-auto'
+                )}
+              >
+                {visibleTasks.map(renderTaskRow)}
+              </ul>
+            )}
+          </div>
         </div>
       </div>
-    </Card>
+
+      {/* Footer Toggle */}
+      {expanded && filteredTasks.length > 0 && (
+        <div className="flex items-center justify-between pt-2 border-t border-[var(--arc-border)]/70">
+          <button
+            type="button"
+            onClick={() => setShowFullList((v) => !v)}
+            className="text-xs font-semibold text-[var(--arc-text)] hover:text-[var(--arc-accent-text)] transition-colors cursor-pointer"
+          >
+            {showFullList
+              ? 'Show compact view ↑'
+              : `View full list${hiddenCount > 0 ? ` (+${hiddenCount})` : ''} →`}
+          </button>
+          {(subjectFilterId || searchQuery) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSubjectFilterId('');
+                setSearchQuery('');
+              }}
+              className="text-[11px] text-[var(--arc-accent-text)] hover:underline cursor-pointer"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

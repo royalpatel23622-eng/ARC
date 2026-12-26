@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { cn } from '@/components/ui/Primitives';
 
 export type ArcCompanionState =
@@ -28,6 +28,8 @@ export interface ArcCompanionProps {
   className?: string;
   /** Set true to skip rendering the grain filter at ultra-tiny icon sizes if needed. */
   preserveGrain?: boolean;
+  /** Enables subtle cursor-tracking eye motion (respects reduced motion). */
+  followCursor?: boolean;
 }
 
 /**
@@ -43,7 +45,9 @@ export function ArcCompanion({
   description = 'Coral-red arch-shaped mascot with glossy eyes, raised brow, smirk and goatee.',
   className,
   preserveGrain = true,
+  followCursor = false,
 }: ArcCompanionProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
 
@@ -120,8 +124,60 @@ export function ArcCompanion({
     };
   }, [animate, state]);
 
+  // Subtle cursor-tracking eye gaze using CSS custom properties (zero React re-renders)
+  useEffect(() => {
+    if (!followCursor || !animate || typeof window === 'undefined') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (mq.matches) return;
+
+    let rafId = 0;
+    let lastX = 0;
+    let lastY = 0;
+
+    const applyGaze = () => {
+      rafId = 0;
+      const el = svgRef.current;
+      if (!el || mq.matches) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.46;
+      const dx = lastX - cx;
+      const dy = lastY - cy;
+      const dist = Math.hypot(dx, dy);
+      const maxOffset = 11;
+      const strength = Math.min(1, dist / 260);
+      const nx = dist > 1 ? (dx / dist) * maxOffset * strength : 0;
+      const ny = dist > 1 ? (dy / dist) * (maxOffset * 0.78) * strength : 0;
+      el.style.setProperty('--arc-eye-dx', `${nx.toFixed(1)}px`);
+      el.style.setProperty('--arc-eye-dy', `${ny.toFixed(1)}px`);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (!rafId) rafId = window.requestAnimationFrame(applyGaze);
+    };
+
+    const onPointerLeave = () => {
+      const el = svgRef.current;
+      if (!el) return;
+      el.style.setProperty('--arc-eye-dx', '0px');
+      el.style.setProperty('--arc-eye-dy', '0px');
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    document.addEventListener('pointerleave', onPointerLeave);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('pointerleave', onPointerLeave);
+    };
+  }, [animate, followCursor]);
+
   return (
     <svg
+      ref={svgRef}
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 768 768"
       role="img"
@@ -196,8 +252,12 @@ export function ArcCompanion({
         )}
       </g>
 
-      <g className="arc-companion-face" data-part="face">
-        <g className="arc-companion-left-eye" data-part="left-eye">
+      <g
+        className="arc-companion-face"
+        data-part="face"
+      >
+        <g className={cn(followCursor && 'arc-companion-gaze')} data-part="eye-gaze">
+          <g className="arc-companion-left-eye" data-part="left-eye">
           <ellipse
             cx="283"
             cy="362"
@@ -227,6 +287,7 @@ export function ArcCompanion({
           <ellipse cx="469" cy="343" rx="12" ry="12.8" fill="#fff" opacity=".96" />
           <ellipse cx="505" cy="358" rx="9" ry="8" fill="#e8e2e2" opacity=".8" />
           <circle cx="498" cy="375" r="4.7" fill="#fff" />
+        </g>
         </g>
 
         <g
