@@ -1,6 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
@@ -25,11 +32,54 @@ import {
   EmptyState,
   Input,
   LoadingCards,
+  Select,
   cn,
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
 import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
+import {
+  chunkSpeechText,
+  formatVoiceLabel,
+  isNaturalVoice,
+  pickNaturalVoice,
+  rankNaturalVoices,
+} from '@/lib/ai/voice-selector';
 import type { BriefingReport, BriefingReportType } from '@/lib/types';
+
+const VOICE_URI_STORAGE_KEY = 'arc-briefing-voice-uri';
+const VOICE_RATE_STORAGE_KEY = 'arc-briefing-voice-rate';
+const VOICE_PREF_EVENT = 'arc-briefing-voice-pref';
+const VOICE_RATE_OPTIONS = [0.85, 0.98, 1.1, 1.25] as const;
+const DEFAULT_VOICE_RATE = 0.98;
+
+function subscribeVoicePrefs(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('storage', callback);
+  window.addEventListener(VOICE_PREF_EVENT, callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener(VOICE_PREF_EVENT, callback);
+  };
+}
+
+function readStoredVoiceUri(): string {
+  try {
+    return window.localStorage.getItem(VOICE_URI_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function readStoredVoiceRate(): number {
+  try {
+    const parsed = Number(window.localStorage.getItem(VOICE_RATE_STORAGE_KEY));
+    return Number.isFinite(parsed) && parsed >= 0.7 && parsed <= 1.5
+      ? parsed
+      : DEFAULT_VOICE_RATE;
+  } catch {
+    return DEFAULT_VOICE_RATE;
+  }
+}
 
 export function BriefingsWorkspace() {
   const router = useRouter();
@@ -45,6 +95,18 @@ export function BriefingsWorkspace() {
 
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [ttsError, setTtsError] = useState('');
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const selectedVoiceUri = useSyncExternalStore(
+    subscribeVoicePrefs,
+    readStoredVoiceUri,
+    () => ''
+  );
+  const voiceRate = useSyncExternalStore(
+    subscribeVoicePrefs,
+    readStoredVoiceRate,
+    () => DEFAULT_VOICE_RATE
+  );
+  const speechSessionRef = useRef(0);
 
   const [questionInput, setQuestionInput] = useState('');
   const [asking, setAsking] = useState(false);
@@ -53,6 +115,7 @@ export function BriefingsWorkspace() {
   >([]);
 
   const stopSpeech = useCallback(() => {
+    speechSessionRef.current += 1;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -60,12 +123,71 @@ export function BriefingsWorkspace() {
   }, []);
 
   useEffect(() => {
-    return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    const loadVoices = () => {
+      const next = synth.getVoices();
+      if (next.length > 0) {
+        setAvailableVoices(next);
       }
     };
+    loadVoices();
+    synth.addEventListener?.('voiceschanged', loadVoices);
+    const prevHandler = synth.onvoiceschanged;
+    if (!synth.addEventListener) {
+      synth.onvoiceschanged = loadVoices;
+    }
+
+    return () => {
+      speechSessionRef.current += 1;
+      synth.removeEventListener?.('voiceschanged', loadVoices);
+      if (!synth.addEventListener) {
+        synth.onvoiceschanged = prevHandler ?? null;
+      }
+      synth.cancel();
+    };
   }, []);
+
+  const rankedVoices = useMemo(
+    () => rankNaturalVoices(availableVoices, 'en'),
+    [availableVoices]
+  );
+
+  const pickerVoices = useMemo(() => {
+    const english = rankedVoices.filter((v) =>
+      v.lang.toLowerCase().replace('_', '-').startsWith('en')
+    );
+    return english.length > 0 ? english.slice(0, 24) : rankedVoices.slice(0, 24);
+  }, [rankedVoices]);
+
+  const activeVoice = useMemo(
+    () => pickNaturalVoice(availableVoices, selectedVoiceUri || null, 'en'),
+    [availableVoices, selectedVoiceUri]
+  );
+
+  const activeVoiceIsNatural = activeVoice ? isNaturalVoice(activeVoice) : false;
+
+  const handleVoiceChange = (nextUri: string) => {
+    try {
+      if (nextUri) {
+        window.localStorage.setItem(VOICE_URI_STORAGE_KEY, nextUri);
+      } else {
+        window.localStorage.removeItem(VOICE_URI_STORAGE_KEY);
+      }
+      window.dispatchEvent(new Event(VOICE_PREF_EVENT));
+    } catch {
+      // Ignore storage errors.
+    }
+  };
+
+  const handleRateChange = (nextRate: number) => {
+    try {
+      window.localStorage.setItem(VOICE_RATE_STORAGE_KEY, String(nextRate));
+      window.dispatchEvent(new Event(VOICE_PREF_EVENT));
+    } catch {
+      // Ignore storage errors.
+    }
+  };
 
   const loadBriefings = useCallback(
     async (reportIdToLoad?: string) => {
@@ -165,14 +287,60 @@ export function BriefingsWorkspace() {
     const cleaned = cleanTextForSpeech(rawSpeech, { maxLength: 2400 });
     if (!cleaned) return;
 
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(cleaned);
-    utterance.rate = 1.0;
-    utterance.pitch = 1.0;
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
+    const chunks = chunkSpeechText(cleaned, 220);
+    if (chunks.length === 0) return;
+
+    const synth = window.speechSynthesis;
+    const liveVoices = synth.getVoices();
+    const pool = liveVoices.length > 0 ? liveVoices : availableVoices;
+    if (liveVoices.length > 0 && availableVoices.length === 0) {
+      setAvailableVoices(liveVoices);
+    }
+
+    const chosenVoice = pickNaturalVoice(pool, selectedVoiceUri || null, 'en');
+    const sessionId = speechSessionRef.current + 1;
+    speechSessionRef.current = sessionId;
+
+    synth.cancel();
     setIsSpeaking(true);
-    window.speechSynthesis.speak(utterance);
+
+    const speakChunk = (index: number) => {
+      if (speechSessionRef.current !== sessionId) return;
+      if (index >= chunks.length) {
+        setIsSpeaking(false);
+        return;
+      }
+
+      const utterance = new SpeechSynthesisUtterance(chunks[index]);
+      if (chosenVoice) {
+        utterance.voice = chosenVoice;
+        utterance.lang = chosenVoice.lang || 'en-US';
+      } else {
+        utterance.lang = 'en-US';
+      }
+      utterance.rate = voiceRate;
+      utterance.pitch = 1.0;
+
+      utterance.onend = () => {
+        if (speechSessionRef.current !== sessionId) return;
+        speakChunk(index + 1);
+      };
+
+      utterance.onerror = (event) => {
+        if (speechSessionRef.current !== sessionId) return;
+        const code = event?.error;
+        if (code === 'canceled' || code === 'interrupted') {
+          setIsSpeaking(false);
+          return;
+        }
+        setTtsError('Could not finish reading the briefing aloud. Try switching the voice.');
+        setIsSpeaking(false);
+      };
+
+      synth.speak(utterance);
+    };
+
+    speakChunk(0);
   };
 
   const handleAskSubmit = async (e?: React.FormEvent, presetQuestion?: string) => {
@@ -313,40 +481,88 @@ export function BriefingsWorkspace() {
         </div>
       )}
 
-      {/* Quick switcher between latest Morning / Nightly */}
-      {(latestMorning || latestNightly) && (
-        <div className="flex flex-wrap items-center gap-2">
-          {latestMorning && (
-            <button
-              type="button"
-              onClick={() => handleSelectReport(latestMorning)}
-              className={cn(
-                'inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors',
-                selectedReport?.id === latestMorning.id
-                  ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
-                  : 'border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-border-strong)]'
+      {/* Quick switcher between latest Morning / Nightly + Voice picker */}
+      {(latestMorning || latestNightly || selectedReport) && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {latestMorning && (
+              <button
+                type="button"
+                onClick={() => handleSelectReport(latestMorning)}
+                className={cn(
+                  'inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors',
+                  selectedReport?.id === latestMorning.id
+                    ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
+                    : 'border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-border-strong)]'
+                )}
+              >
+                <Sun className="h-3.5 w-3.5" />
+                Morning · {latestMorning.report_date}
+              </button>
+            )}
+            {latestNightly && (
+              <button
+                type="button"
+                onClick={() => handleSelectReport(latestNightly)}
+                className={cn(
+                  'inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors',
+                  selectedReport?.id === latestNightly.id
+                    ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
+                    : 'border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-border-strong)]'
+                )}
+              >
+                <Moon className="h-3.5 w-3.5" />
+                Nightly · {latestNightly.report_date}
+              </button>
+            )}
+          </div>
+
+          {selectedReport && (
+            <div className="arc-liquid-glass flex flex-wrap items-center gap-2 rounded-2xl sm:rounded-full px-2.5 py-1.5 max-w-full">
+              <Volume2 className="h-3.5 w-3.5 shrink-0 text-[var(--arc-accent-text)]" />
+              <Select
+                aria-label="Briefing voice"
+                value={selectedVoiceUri}
+                onChange={(e) => handleVoiceChange(e.target.value)}
+                className="min-h-[34px] h-[34px] w-auto min-w-[160px] max-w-[230px] rounded-full py-1 pl-2.5 pr-7 text-xs"
+              >
+                <option value="">
+                  {activeVoice && !selectedVoiceUri
+                    ? `Auto · ${formatVoiceLabel(activeVoice)}`
+                    : 'Auto (Best Natural)'}
+                </option>
+                {pickerVoices.map((voice) => (
+                  <option key={voice.voiceURI} value={voice.voiceURI}>
+                    {formatVoiceLabel(voice)}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                aria-label="Briefing voice speed"
+                value={String(voiceRate)}
+                onChange={(e) => handleRateChange(Number(e.target.value))}
+                className="min-h-[34px] h-[34px] w-[74px] rounded-full py-1 pl-2.5 pr-6 text-xs tabular-nums"
+              >
+                {VOICE_RATE_OPTIONS.map((rate) => (
+                  <option key={rate} value={String(rate)}>
+                    {rate}×
+                  </option>
+                ))}
+              </Select>
+              {availableVoices.length > 0 && (
+                <Badge tone={activeVoiceIsNatural ? 'green' : 'neutral'}>
+                  {activeVoiceIsNatural ? 'Natural' : 'Standard'}
+                </Badge>
               )}
-            >
-              <Sun className="h-3.5 w-3.5" />
-              Morning · {latestMorning.report_date}
-            </button>
-          )}
-          {latestNightly && (
-            <button
-              type="button"
-              onClick={() => handleSelectReport(latestNightly)}
-              className={cn(
-                'inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors',
-                selectedReport?.id === latestNightly.id
-                  ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
-                  : 'border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-border-strong)]'
-              )}
-            >
-              <Moon className="h-3.5 w-3.5" />
-              Nightly · {latestNightly.report_date}
-            </button>
+            </div>
           )}
         </div>
+      )}
+
+      {selectedReport && availableVoices.length > 0 && !activeVoiceIsNatural && (
+        <p className="text-[11px] text-[var(--arc-text-muted)] -mt-3">
+          Tip: Your browser only exposed standard OS voices here. Open ARC in Microsoft Edge (free Online Natural voices) or install an Enhanced voice on macOS/iOS for the most human briefing voice.
+        </p>
       )}
 
       {!selectedReport ? (
