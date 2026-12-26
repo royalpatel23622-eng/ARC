@@ -79,8 +79,8 @@ async function ensurePrivateBucket(client: SupabaseClient): Promise<boolean> {
       BRIEFING_AUDIO_BUCKET,
       {
         public: false,
-        fileSizeLimit: 2_000_000,
-        allowedMimeTypes: ['audio/mpeg', 'audio/mp3'],
+        fileSizeLimit: 6_000_000,
+        allowedMimeTypes: ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav'],
       }
     );
     if (!createErr || /already exists|duplicate/i.test(createErr.message || '')) {
@@ -102,12 +102,14 @@ async function ensurePrivateBucket(client: SupabaseClient): Promise<boolean> {
 export async function getPersistentBriefingAudio(
   userId: string,
   cacheKey: string,
-  opts?: PersistentAudioCacheOptions
+  opts?: PersistentAudioCacheOptions & { extension?: 'mp3' | 'wav'; contentType?: string }
 ): Promise<PersistentAudioHit | null> {
   const uid = (userId || '').trim();
   if (!uid || !isValidHash(cacheKey)) return null;
 
-  const objectPath = `${safeUserPrefix(uid)}/${cacheKey}.mp3`;
+  const ext = opts?.extension || 'mp3';
+  const ct = opts?.contentType || (ext === 'wav' ? 'audio/wav' : 'audio/mpeg');
+  const objectPath = `${safeUserPrefix(uid)}/${cacheKey}.${ext}`;
 
   if (shouldUseSupabaseStorage(opts)) {
     try {
@@ -122,7 +124,7 @@ export async function getPersistentBriefingAudio(
       if (audioBytes.byteLength === 0) return null;
       return {
         audioBytes,
-        contentType: 'audio/mpeg',
+        contentType: ct,
         source: 'supabase_storage',
       };
     } catch {
@@ -131,12 +133,12 @@ export async function getPersistentBriefingAudio(
   }
 
   try {
-    const filePath = path.join(resolveLocalCacheRoot(opts), safeUserPrefix(uid), `${cacheKey}.mp3`);
+    const filePath = path.join(resolveLocalCacheRoot(opts), safeUserPrefix(uid), `${cacheKey}.${ext}`);
     const buf = await fs.readFile(/*turbopackIgnore: true*/ filePath);
     if (buf.byteLength === 0) return null;
     return {
       audioBytes: new Uint8Array(buf),
-      contentType: 'audio/mpeg',
+      contentType: ct,
       source: 'local_disk',
     };
   } catch {
@@ -148,12 +150,14 @@ export async function savePersistentBriefingAudio(
   userId: string,
   cacheKey: string,
   audioBytes: Uint8Array,
-  opts?: PersistentAudioCacheOptions
+  opts?: PersistentAudioCacheOptions & { extension?: 'mp3' | 'wav'; contentType?: string }
 ): Promise<boolean> {
   const uid = (userId || '').trim();
   if (!uid || !isValidHash(cacheKey) || audioBytes.byteLength === 0) return false;
 
-  const objectPath = `${safeUserPrefix(uid)}/${cacheKey}.mp3`;
+  const ext = opts?.extension || 'mp3';
+  const ct = opts?.contentType || (ext === 'wav' ? 'audio/wav' : 'audio/mpeg');
+  const objectPath = `${safeUserPrefix(uid)}/${cacheKey}.${ext}`;
 
   if (shouldUseSupabaseStorage(opts)) {
     try {
@@ -161,10 +165,15 @@ export async function savePersistentBriefingAudio(
       if (!client) return false;
       const ready = await ensurePrivateBucket(client);
       if (!ready) return false;
+      await client.storage.updateBucket(BRIEFING_AUDIO_BUCKET, {
+        public: false,
+        fileSizeLimit: 6_000_000,
+        allowedMimeTypes: ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav'],
+      }).catch(() => {});
       const { error } = await client.storage
         .from(BRIEFING_AUDIO_BUCKET)
         .upload(objectPath, Buffer.from(audioBytes), {
-          contentType: 'audio/mpeg',
+          contentType: ct,
           upsert: true,
           cacheControl: '31536000',
         });
@@ -177,7 +186,7 @@ export async function savePersistentBriefingAudio(
   try {
     const dir = path.join(resolveLocalCacheRoot(opts), safeUserPrefix(uid));
     await fs.mkdir(/*turbopackIgnore: true*/ dir, { recursive: true });
-    const filePath = path.join(dir, `${cacheKey}.mp3`);
+    const filePath = path.join(dir, `${cacheKey}.${ext}`);
     const tmpPath = `${filePath}.${crypto.randomUUID()}.tmp`;
     await fs.writeFile(/*turbopackIgnore: true*/ tmpPath, Buffer.from(audioBytes));
     await fs.rename(/*turbopackIgnore: true*/ tmpPath, /*turbopackIgnore: true*/ filePath);

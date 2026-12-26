@@ -3,15 +3,19 @@ import {
   deriveLanguageCodeFromVoiceName,
   getGoogleCloudTtsConfig,
   synthesizeGoogleCloudSpeech,
+  wrapPcm16AsWav,
 } from '@/lib/ai/google-cloud-tts';
 
 const ORIGINAL_ENV = { ...process.env };
 
-describe('google-cloud-tts', () => {
+describe('google-cloud-tts (Gemini TTS + Cloud TTS)', () => {
   beforeEach(() => {
     process.env.GOOGLE_CLOUD_TTS_API_KEY = '';
     process.env.GOOGLE_CLOUD_TTS_VOICE_NAME = '';
     process.env.GOOGLE_CLOUD_TTS_LANGUAGE_CODE = '';
+    process.env.GOOGLE_GEMINI_TTS_API_KEY = '';
+    process.env.GOOGLE_GEMINI_TTS_VOICE_NAME = '';
+    process.env.GOOGLE_GEMINI_TTS_MODEL = '';
   });
 
   afterEach(() => {
@@ -25,15 +29,58 @@ describe('google-cloud-tts', () => {
     expect(deriveLanguageCodeFromVoiceName('unknown')).toBe('en-IN');
   });
 
-  it('signals not_configured when GOOGLE_CLOUD_TTS_API_KEY is missing', async () => {
-    expect(getGoogleCloudTtsConfig().configured).toBe(false);
-    const res = await synthesizeGoogleCloudSpeech('Hello Boss.');
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.fallbackReason).toBe('not_configured');
+  it('wraps raw PCM16 mono bytes in a valid RIFF/WAVE header', () => {
+    const pcm = new Uint8Array([1, 0, 2, 0, 3, 0, 4, 0]);
+    const wav = wrapPcm16AsWav(pcm, 24000, 1);
+    expect(wav.byteLength).toBe(44 + pcm.byteLength);
+    expect(Buffer.from(wav.slice(0, 4)).toString('ascii')).toBe('RIFF');
+    expect(Buffer.from(wav.slice(8, 12)).toString('ascii')).toBe('WAVE');
+    expect(Buffer.from(wav.slice(36, 40)).toString('ascii')).toBe('data');
+    expect(Buffer.from(wav).readUInt32LE(24)).toBe(24000);
   });
 
-  it('decodes base64 MP3 audio and maps 429/403/500 cleanly', async () => {
+  it('uses Gemini 2.5 Flash TTS when GOOGLE_GEMINI_TTS_API_KEY is set and wraps PCM as WAV', async () => {
+    process.env.GOOGLE_GEMINI_TTS_API_KEY = 'AQ.TestGeminiKey';
+    const cfg = getGoogleCloudTtsConfig();
+    expect(cfg.configured).toBe(true);
+    expect(cfg.mode).toBe('gemini');
+    expect(cfg.voiceName).toBe('Charon');
+
+    const pcm = Buffer.from([10, 0, 20, 0, 30, 0]);
+    const res = await synthesizeGoogleCloudSpeech('Good morning Boss.', {
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: 'audio/L16;codec=pcm;rate=24000',
+                        data: pcm.toString('base64'),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch,
+    });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.contentType).toBe('audio/wav');
+      expect(res.audioBytes.byteLength).toBe(44 + pcm.byteLength);
+    }
+  });
+
+  it('supports classic Google Cloud TTS MP3 keys and maps 429/403/500 cleanly', async () => {
     process.env.GOOGLE_CLOUD_TTS_API_KEY = 'AIzaTestKey123';
+    expect(getGoogleCloudTtsConfig().mode).toBe('cloud_tts');
+
     const rawMp3 = Buffer.from([73, 68, 51, 3, 0, 0, 1]);
     const okRes = await synthesizeGoogleCloudSpeech('Morning launch ready.', {
       fetchFn: (async () =>

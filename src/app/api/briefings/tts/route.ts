@@ -26,12 +26,13 @@ function audioResponse(
   bytes: Uint8Array,
   provider: 'cartesia' | 'google',
   cacheStatus: 'persistent' | 'memory' | 'miss',
-  charsUsed: number
+  charsUsed: number,
+  contentType = 'audio/mpeg'
 ) {
   return new NextResponse(Buffer.from(bytes), {
     status: 200,
     headers: {
-      'Content-Type': 'audio/mpeg',
+      'Content-Type': contentType,
       'Cache-Control': 'private, max-age=86400',
       'X-ARC-TTS-Provider': provider,
       'X-ARC-TTS-Cache': cacheStatus,
@@ -122,19 +123,41 @@ export async function POST(req: NextRequest) {
 
   const tryGoogle = async () => {
     if (!google.configured) return null;
+    const isGemini = google.mode === 'gemini';
+    const ext = isGemini ? 'wav' : 'mp3';
+    const ct = isGemini ? 'audio/wav' : 'audio/mpeg';
     const key = buildPersistentAudioKey({
       provider: 'google',
-      voiceKey: google.voiceName,
+      voiceKey: `${google.mode}:${google.modelId}:${google.voiceName}`,
       transcript: cleaned,
     });
-    const persisted = await getPersistentBriefingAudio(auth.user.id, key);
+    const persisted = await getPersistentBriefingAudio(auth.user.id, key, {
+      extension: ext,
+      contentType: ct,
+    });
     if (persisted) {
-      return audioResponse(persisted.audioBytes, 'google', 'persistent', 0);
+      return audioResponse(
+        persisted.audioBytes,
+        'google',
+        'persistent',
+        0,
+        persisted.contentType
+      );
     }
     const result = await synthesizeGoogleCloudSpeech(cleaned);
     if (result.ok) {
-      void savePersistentBriefingAudio(auth.user.id, key, result.audioBytes);
-      return audioResponse(result.audioBytes, 'google', 'miss', result.charsUsed);
+      const saveExt = result.contentType.includes('wav') ? 'wav' : 'mp3';
+      void savePersistentBriefingAudio(auth.user.id, key, result.audioBytes, {
+        extension: saveExt,
+        contentType: result.contentType,
+      });
+      return audioResponse(
+        result.audioBytes,
+        'google',
+        'miss',
+        result.charsUsed,
+        result.contentType
+      );
     }
     return { fallbackResult: result };
   };
