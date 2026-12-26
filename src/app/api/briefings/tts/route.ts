@@ -5,20 +5,62 @@ import {
   getCartesiaConfig,
   synthesizeCartesiaSpeech,
 } from '@/lib/ai/cartesia-tts';
+import {
+  getGoogleCloudTtsConfig,
+  synthesizeGoogleCloudSpeech,
+} from '@/lib/ai/google-cloud-tts';
+import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
+import {
+  buildPersistentAudioKey,
+  getPersistentBriefingAudio,
+  isPersistentAudioCacheSupabaseReady,
+  savePersistentBriefingAudio,
+} from '@/lib/ai/tts-audio-cache';
 
 const ttsRequestSchema = z.object({
   text: z.string().trim().min(1).max(2400),
+  preferredProvider: z.enum(['auto', 'cartesia', 'google']).optional(),
 });
+
+function audioResponse(
+  bytes: Uint8Array,
+  provider: 'cartesia' | 'google',
+  cacheStatus: 'persistent' | 'memory' | 'miss',
+  charsUsed: number
+) {
+  return new NextResponse(Buffer.from(bytes), {
+    status: 200,
+    headers: {
+      'Content-Type': 'audio/mpeg',
+      'Cache-Control': 'private, max-age=86400',
+      'X-ARC-TTS-Provider': provider,
+      'X-ARC-TTS-Cache': cacheStatus,
+      'X-ARC-TTS-Chars': String(charsUsed),
+    },
+  });
+}
 
 export async function GET() {
   const auth = await requireApiAuth();
   if (auth.errorResponse) return auth.errorResponse;
 
-  const cfg = getCartesiaConfig();
+  const cartesia = getCartesiaConfig();
+  const google = getGoogleCloudTtsConfig();
+
   return NextResponse.json({
-    configured: cfg.configured,
-    provider: cfg.configured ? 'cartesia' : 'browser',
-    modelId: cfg.configured ? cfg.modelId : null,
+    configured: cartesia.configured || google.configured,
+    cartesiaConfigured: cartesia.configured,
+    googleCloudConfigured: google.configured,
+    provider: cartesia.configured
+      ? 'cartesia'
+      : google.configured
+        ? 'google'
+        : 'browser',
+    modelId: cartesia.configured ? cartesia.modelId : null,
+    googleVoiceName: google.configured ? google.voiceName : null,
+    persistentCache: isPersistentAudioCacheSupabaseReady()
+      ? 'supabase_storage'
+      : 'local_disk',
   });
 }
 
@@ -41,26 +83,88 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const result = await synthesizeCartesiaSpeech(parsed.data.text);
-  if (!result.ok) {
-    // Return 200 with structured fallback signal so the client switches seamlessly
-    // to the free natural browser voice without noisy console/network errors.
+  const cleaned = cleanTextForSpeech(parsed.data.text, { maxLength: 1200 });
+  if (!cleaned) {
     return NextResponse.json({
       fallback: true,
-      reason: result.fallbackReason,
-      message: result.message,
-      status: result.status,
+      reason: 'empty_text',
+      message: 'No speakable text provided.',
     });
   }
 
-  return new NextResponse(Buffer.from(result.audioBytes), {
-    status: 200,
-    headers: {
-      'Content-Type': result.contentType,
-      'Cache-Control': 'private, max-age=86400',
-      'X-ARC-TTS-Provider': 'cartesia',
-      'X-ARC-TTS-Cached': result.cached ? '1' : '0',
-      'X-ARC-TTS-Chars': String(result.charsUsed),
-    },
+  const preferred = parsed.data.preferredProvider || 'auto';
+  const cartesia = getCartesiaConfig();
+  const google = getGoogleCloudTtsConfig();
+
+  const tryCartesia = async () => {
+    if (!cartesia.configured) return null;
+    const key = buildPersistentAudioKey({
+      provider: 'cartesia',
+      voiceKey: `${cartesia.modelId}:${cartesia.voiceId}`,
+      transcript: cleaned,
+    });
+    const persisted = await getPersistentBriefingAudio(auth.user.id, key);
+    if (persisted) {
+      return audioResponse(persisted.audioBytes, 'cartesia', 'persistent', 0);
+    }
+    const result = await synthesizeCartesiaSpeech(cleaned);
+    if (result.ok) {
+      void savePersistentBriefingAudio(auth.user.id, key, result.audioBytes);
+      return audioResponse(
+        result.audioBytes,
+        'cartesia',
+        result.cached ? 'memory' : 'miss',
+        result.charsUsed
+      );
+    }
+    return { fallbackResult: result };
+  };
+
+  const tryGoogle = async () => {
+    if (!google.configured) return null;
+    const key = buildPersistentAudioKey({
+      provider: 'google',
+      voiceKey: google.voiceName,
+      transcript: cleaned,
+    });
+    const persisted = await getPersistentBriefingAudio(auth.user.id, key);
+    if (persisted) {
+      return audioResponse(persisted.audioBytes, 'google', 'persistent', 0);
+    }
+    const result = await synthesizeGoogleCloudSpeech(cleaned);
+    if (result.ok) {
+      void savePersistentBriefingAudio(auth.user.id, key, result.audioBytes);
+      return audioResponse(result.audioBytes, 'google', 'miss', result.charsUsed);
+    }
+    return { fallbackResult: result };
+  };
+
+  const sequence =
+    preferred === 'google'
+      ? [tryGoogle, tryCartesia]
+      : preferred === 'cartesia'
+        ? [tryCartesia]
+        : [tryCartesia, tryGoogle];
+
+  let lastReason = 'not_configured';
+  let lastMessage = 'No cloud TTS provider configured — using free browser voice.';
+  let lastStatus: number | null = null;
+
+  for (const runner of sequence) {
+    const attempt = await runner();
+    if (!attempt) continue;
+    if (attempt instanceof NextResponse) {
+      return attempt;
+    }
+    lastReason = attempt.fallbackResult.fallbackReason;
+    lastMessage = attempt.fallbackResult.message;
+    lastStatus = attempt.fallbackResult.status;
+  }
+
+  return NextResponse.json({
+    fallback: true,
+    reason: lastReason,
+    message: lastMessage,
+    status: lastStatus,
   });
 }

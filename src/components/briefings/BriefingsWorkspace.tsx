@@ -183,8 +183,9 @@ export function BriefingsWorkspace() {
   const [ttsError, setTtsError] = useState('');
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [cartesiaConfigured, setCartesiaConfigured] = useState(false);
+  const [googleCloudConfigured, setGoogleCloudConfigured] = useState(false);
   const [cartesiaFallbackActive, setCartesiaFallbackActive] = useState(false);
-  const [activeAudioProvider, setActiveAudioProvider] = useState<'cartesia' | 'browser'>('browser');
+  const [activeAudioProvider, setActiveAudioProvider] = useState<'cartesia' | 'google' | 'browser'>('browser');
   const [companionTapMood, setCompanionTapMood] = useState<ArcCompanionState | null>(null);
   const [completedTaskIds, setCompletedTaskIds] = useState<Record<string, boolean>>({});
   const [completedRevIds, setCompletedRevIds] = useState<Record<string, boolean>>({});
@@ -245,11 +246,19 @@ export function BriefingsWorkspace() {
     let active = true;
     fetch('/api/briefings/tts')
       .then((res) => (res.ok ? res.json() : null))
-      .then((json: { configured?: boolean } | null) => {
-        if (active && json) {
-          setCartesiaConfigured(Boolean(json.configured));
+      .then(
+        (
+          json: {
+            cartesiaConfigured?: boolean;
+            googleCloudConfigured?: boolean;
+          } | null
+        ) => {
+          if (active && json) {
+            setCartesiaConfigured(Boolean(json.cartesiaConfigured));
+            setGoogleCloudConfigured(Boolean(json.googleCloudConfigured));
+          }
         }
-      })
+      )
       .catch(() => {});
     return () => {
       active = false;
@@ -567,17 +576,21 @@ export function BriefingsWorkspace() {
         speakChunksWithSession(rawText, sessionId, onComplete);
       };
 
-      const shouldTryCartesia =
+      const anyCloudConfigured = cartesiaConfigured || googleCloudConfigured;
+      const shouldTryCloud =
         ttsEngineChoice === 'auto' &&
-        cartesiaConfigured &&
+        anyCloudConfigured &&
         !cartesiaExhaustedRef.current;
 
-      if (!shouldTryCartesia) {
+      if (!shouldTryCloud) {
         playBrowserVoice();
         return;
       }
 
-      const playCachedUrl = (audioUrl: string): boolean => {
+      const playCachedUrl = (
+        audioUrl: string,
+        provider: 'cartesia' | 'google' = 'cartesia'
+      ): boolean => {
         if (speechSessionRef.current !== sessionId) return true;
         try {
           if (activeAudioRef.current) {
@@ -588,7 +601,7 @@ export function BriefingsWorkspace() {
           const audio = new Audio(audioUrl);
           audio.playbackRate = voiceRate;
           activeAudioRef.current = audio;
-          setActiveAudioProvider('cartesia');
+          setActiveAudioProvider(provider);
 
           audio.onended = () => {
             if (speechSessionRef.current !== sessionId) return;
@@ -627,13 +640,17 @@ export function BriefingsWorkspace() {
         if (speechSessionRef.current !== sessionId) return;
 
         const contentType = res.headers.get('content-type') || '';
+        const respProvider =
+          res.headers.get('x-arc-tts-provider') === 'google'
+            ? 'google'
+            : 'cartesia';
         if (res.ok && contentType.startsWith('audio/')) {
           const blob = await res.blob();
           if (speechSessionRef.current !== sessionId) return;
           if (blob.size > 0) {
             const url = URL.createObjectURL(blob);
             audioCacheRef.current.set(cleaned, url);
-            if (playCachedUrl(url)) return;
+            if (playCachedUrl(url, respProvider)) return;
           }
           playBrowserVoice();
           return;
@@ -668,7 +685,7 @@ export function BriefingsWorkspace() {
         playBrowserVoice();
       }
     },
-    [cartesiaConfigured, showToast, speakChunksWithSession, ttsEngineChoice, voiceRate]
+    [cartesiaConfigured, googleCloudConfigured, showToast, speakChunksWithSession, ttsEngineChoice, voiceRate]
   );
 
   const playFromChapter = useCallback(
@@ -1008,7 +1025,7 @@ export function BriefingsWorkspace() {
                     </option>
                   ))}
                 </Select>
-                {cartesiaConfigured ? (
+                {cartesiaConfigured || googleCloudConfigured ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -1026,10 +1043,10 @@ export function BriefingsWorkspace() {
                     }}
                     title={
                       cartesiaFallbackActive
-                        ? 'Cartesia free quota reached — using free voice. Click to retry Cartesia.'
+                        ? 'Cloud voice quota reached — using free browser voice. Click to retry.'
                         : ttsEngineChoice === 'auto'
-                          ? 'Using Cartesia AI voice (auto-falls back to free voice if out of credits). Click to switch to Free mode.'
-                          : 'Saving Cartesia credits by using free browser voice. Click to enable Cartesia.'
+                          ? 'Cloud voice active with persistent MP3 caching (auto-falls back to free voice if out of credits). Click to switch to Free mode.'
+                          : 'Saving cloud credits with free browser voice. Click to re-enable cloud voice.'
                     }
                     className={cn(
                       'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium cursor-pointer transition-colors',
@@ -1043,7 +1060,11 @@ export function BriefingsWorkspace() {
                     {cartesiaFallbackActive
                       ? 'Free fallback'
                       : ttsEngineChoice === 'auto'
-                        ? 'Cartesia · Auto'
+                        ? cartesiaConfigured && googleCloudConfigured
+                          ? 'Cloud · Auto'
+                          : cartesiaConfigured
+                            ? 'Cartesia · Auto'
+                            : 'Google · Auto'
                         : 'Free mode'}
                   </button>
                 ) : (
@@ -1836,7 +1857,11 @@ export function BriefingsWorkspace() {
                   {currentChapter.label} · {creative.personaLabel}
                 </span>
                 <span className="arc-mono text-[10px] text-[var(--arc-text-muted)] shrink-0">
-                  {activeAudioProvider === 'cartesia' ? 'Cartesia · ' : 'Free · '}
+                  {activeAudioProvider === 'cartesia'
+                    ? 'Cartesia · '
+                    : activeAudioProvider === 'google'
+                      ? 'Google · '
+                      : 'Free · '}
                   {safeChapterIdx + 1}/{creative.chapters.length}
                 </span>
               </div>
