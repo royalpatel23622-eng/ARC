@@ -66,9 +66,12 @@ import type { BriefingReport, BriefingReportType } from '@/lib/types';
 const VOICE_URI_STORAGE_KEY = 'arc-briefing-voice-uri';
 const VOICE_RATE_STORAGE_KEY = 'arc-briefing-voice-rate';
 const PERSONA_STORAGE_KEY = 'arc-briefing-persona';
+const TTS_ENGINE_STORAGE_KEY = 'arc-briefing-tts-engine';
 const PREF_EVENT = 'arc-briefing-voice-pref';
 const VOICE_RATE_OPTIONS = [0.85, 0.98, 1.1, 1.25] as const;
 const DEFAULT_VOICE_RATE = 0.98;
+
+type BriefingTtsEngineChoice = 'auto' | 'browser';
 
 const PERSONA_OPTIONS: Array<{ value: BriefingPersonaChoice; label: string }> = [
   { value: 'auto', label: 'Auto' },
@@ -138,6 +141,16 @@ function readStoredPersona(): BriefingPersonaChoice {
   }
 }
 
+function readStoredTtsEngine(): BriefingTtsEngineChoice {
+  try {
+    return window.localStorage.getItem(TTS_ENGINE_STORAGE_KEY) === 'browser'
+      ? 'browser'
+      : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
 function writeBriefingPref(key: string, value: string | null) {
   try {
     if (value === null) {
@@ -169,6 +182,9 @@ export function BriefingsWorkspace() {
   const [activeChapterIdx, setActiveChapterIdx] = useState(0);
   const [ttsError, setTtsError] = useState('');
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [cartesiaConfigured, setCartesiaConfigured] = useState(false);
+  const [cartesiaFallbackActive, setCartesiaFallbackActive] = useState(false);
+  const [activeAudioProvider, setActiveAudioProvider] = useState<'cartesia' | 'browser'>('browser');
   const [companionTapMood, setCompanionTapMood] = useState<ArcCompanionState | null>(null);
   const [completedTaskIds, setCompletedTaskIds] = useState<Record<string, boolean>>({});
   const [completedRevIds, setCompletedRevIds] = useState<Record<string, boolean>>({});
@@ -188,9 +204,18 @@ export function BriefingsWorkspace() {
     readStoredPersona,
     () => 'auto'
   );
+  const ttsEngineChoice = useSyncExternalStore<BriefingTtsEngineChoice>(
+    subscribeBriefingPrefs,
+    readStoredTtsEngine,
+    () => 'auto'
+  );
 
   const speechSessionRef = useRef(0);
   const tapTimerRef = useRef<number | null>(null);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCacheRef = useRef<Map<string, string>>(new Map());
+  const cartesiaExhaustedRef = useRef(false);
+  const fallbackToastShownRef = useRef(false);
 
   const [questionInput, setQuestionInput] = useState('');
   const [asking, setAsking] = useState(false);
@@ -200,6 +225,12 @@ export function BriefingsWorkspace() {
 
   const stopSpeech = useCallback((hidePlayer = true) => {
     speechSessionRef.current += 1;
+    if (activeAudioRef.current) {
+      activeAudioRef.current.onended = null;
+      activeAudioRef.current.onerror = null;
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -211,19 +242,39 @@ export function BriefingsWorkspace() {
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const synth = window.speechSynthesis;
+    let active = true;
+    fetch('/api/briefings/tts')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { configured?: boolean } | null) => {
+        if (active && json) {
+          setCartesiaConfigured(Boolean(json.configured));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const cache = audioCacheRef.current;
+    if (typeof window === 'undefined') return;
+    const hasSynth = 'speechSynthesis' in window;
+    const synth = hasSynth ? window.speechSynthesis : null;
     const loadVoices = () => {
+      if (!synth) return;
       const next = synth.getVoices();
       if (next.length > 0) {
         setAvailableVoices(next);
       }
     };
-    loadVoices();
-    synth.addEventListener?.('voiceschanged', loadVoices);
-    const prevHandler = synth.onvoiceschanged;
-    if (!synth.addEventListener) {
-      synth.onvoiceschanged = loadVoices;
+    const prevHandler = synth?.onvoiceschanged ?? null;
+    if (synth) {
+      loadVoices();
+      synth.addEventListener?.('voiceschanged', loadVoices);
+      if (!synth.addEventListener) {
+        synth.onvoiceschanged = loadVoices;
+      }
     }
 
     return () => {
@@ -231,11 +282,23 @@ export function BriefingsWorkspace() {
       if (tapTimerRef.current) {
         window.clearTimeout(tapTimerRef.current);
       }
-      synth.removeEventListener?.('voiceschanged', loadVoices);
-      if (!synth.addEventListener) {
-        synth.onvoiceschanged = prevHandler ?? null;
+      if (activeAudioRef.current) {
+        activeAudioRef.current.onended = null;
+        activeAudioRef.current.onerror = null;
+        activeAudioRef.current.pause();
+        activeAudioRef.current = null;
       }
-      synth.cancel();
+      for (const objectUrl of cache.values()) {
+        URL.revokeObjectURL(objectUrl);
+      }
+      cache.clear();
+      if (synth) {
+        synth.removeEventListener?.('voiceschanged', loadVoices);
+        if (!synth.addEventListener) {
+          synth.onvoiceschanged = prevHandler;
+        }
+        synth.cancel();
+      }
     };
   }, []);
 
@@ -485,13 +548,132 @@ export function BriefingsWorkspace() {
     [availableVoices, selectedVoiceUri, voiceRate]
   );
 
+  const speakWithFallback = useCallback(
+    async (rawText: string, sessionId: number, onComplete: () => void) => {
+      const cleaned = cleanTextForSpeech(rawText, { maxLength: 1200 });
+      if (!cleaned) {
+        onComplete();
+        return;
+      }
+
+      const playBrowserVoice = () => {
+        if (speechSessionRef.current !== sessionId) return;
+        setActiveAudioProvider('browser');
+        if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+          setTtsError('Speech synthesis is unavailable in this browser.');
+          setIsSpeaking(false);
+          return;
+        }
+        speakChunksWithSession(rawText, sessionId, onComplete);
+      };
+
+      const shouldTryCartesia =
+        ttsEngineChoice === 'auto' &&
+        cartesiaConfigured &&
+        !cartesiaExhaustedRef.current;
+
+      if (!shouldTryCartesia) {
+        playBrowserVoice();
+        return;
+      }
+
+      const playCachedUrl = (audioUrl: string): boolean => {
+        if (speechSessionRef.current !== sessionId) return true;
+        try {
+          if (activeAudioRef.current) {
+            activeAudioRef.current.onended = null;
+            activeAudioRef.current.onerror = null;
+            activeAudioRef.current.pause();
+          }
+          const audio = new Audio(audioUrl);
+          audio.playbackRate = voiceRate;
+          activeAudioRef.current = audio;
+          setActiveAudioProvider('cartesia');
+
+          audio.onended = () => {
+            if (speechSessionRef.current !== sessionId) return;
+            if (activeAudioRef.current === audio) activeAudioRef.current = null;
+            onComplete();
+          };
+          audio.onerror = () => {
+            if (speechSessionRef.current !== sessionId) return;
+            if (activeAudioRef.current === audio) activeAudioRef.current = null;
+            playBrowserVoice();
+          };
+
+          void audio.play().catch(() => {
+            if (speechSessionRef.current !== sessionId) return;
+            if (activeAudioRef.current === audio) activeAudioRef.current = null;
+            playBrowserVoice();
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      const cachedUrl = audioCacheRef.current.get(cleaned);
+      if (cachedUrl && playCachedUrl(cachedUrl)) {
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/briefings/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: cleaned }),
+        });
+
+        if (speechSessionRef.current !== sessionId) return;
+
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.startsWith('audio/')) {
+          const blob = await res.blob();
+          if (speechSessionRef.current !== sessionId) return;
+          if (blob.size > 0) {
+            const url = URL.createObjectURL(blob);
+            audioCacheRef.current.set(cleaned, url);
+            if (playCachedUrl(url)) return;
+          }
+          playBrowserVoice();
+          return;
+        }
+
+        const data = (await res.json().catch(() => null)) as {
+          fallback?: boolean;
+          reason?: string;
+          message?: string;
+        } | null;
+
+        if (
+          data?.reason === 'quota_exhausted' ||
+          data?.reason === 'auth_failed'
+        ) {
+          cartesiaExhaustedRef.current = true;
+          setCartesiaFallbackActive(true);
+          if (!fallbackToastShownRef.current) {
+            fallbackToastShownRef.current = true;
+            showToast({
+              title: 'Switched to free natural voice',
+              description:
+                data.reason === 'quota_exhausted'
+                  ? 'Cartesia free usage reached — continuing seamlessly with your browser voice.'
+                  : 'Cartesia key unavailable — continuing with your free browser voice.',
+              tone: 'amber',
+            });
+          }
+        }
+        playBrowserVoice();
+      } catch {
+        playBrowserVoice();
+      }
+    },
+    [cartesiaConfigured, showToast, speakChunksWithSession, ttsEngineChoice, voiceRate]
+  );
+
   const playFromChapter = useCallback(
     (startIndex: number) => {
       setTtsError('');
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        setTtsError('Speech synthesis is unavailable in this browser.');
-        return;
-      }
       if (!creative || creative.chapters.length === 0) return;
 
       const clampedStart = Math.max(
@@ -501,7 +683,15 @@ export function BriefingsWorkspace() {
       const sessionId = speechSessionRef.current + 1;
       speechSessionRef.current = sessionId;
 
-      window.speechSynthesis.cancel();
+      if (activeAudioRef.current) {
+        activeAudioRef.current.onended = null;
+        activeAudioRef.current.onerror = null;
+        activeAudioRef.current.pause();
+        activeAudioRef.current = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
       setPlayerVisible(true);
       setIsSpeaking(true);
 
@@ -513,27 +703,31 @@ export function BriefingsWorkspace() {
           return;
         }
         setActiveChapterIdx(idx);
-        speakChunksWithSession(creative.chapters[idx].text, sessionId, () => {
+        void speakWithFallback(creative.chapters[idx].text, sessionId, () => {
           playChapter(idx + 1);
         });
       };
 
       playChapter(clampedStart);
     },
-    [creative, speakChunksWithSession]
+    [creative, speakWithFallback]
   );
 
   const speakSingleText = (rawSpeech: string) => {
     setTtsError('');
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      setTtsError('Speech synthesis is unavailable in this browser.');
-      return;
-    }
     const sessionId = speechSessionRef.current + 1;
     speechSessionRef.current = sessionId;
-    window.speechSynthesis.cancel();
+    if (activeAudioRef.current) {
+      activeAudioRef.current.onended = null;
+      activeAudioRef.current.onerror = null;
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     setIsSpeaking(true);
-    speakChunksWithSession(rawSpeech, sessionId, () => setIsSpeaking(false));
+    void speakWithFallback(rawSpeech, sessionId, () => setIsSpeaking(false));
   };
 
   const handleToggleTaskDone = async (taskId: string, title: string) => {
@@ -814,10 +1008,50 @@ export function BriefingsWorkspace() {
                     </option>
                   ))}
                 </Select>
-                {availableVoices.length > 0 && (
-                  <Badge tone={activeVoiceIsNatural ? 'green' : 'neutral'}>
-                    {activeVoiceIsNatural ? 'Natural' : 'Standard'}
-                  </Badge>
+                {cartesiaConfigured ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (cartesiaFallbackActive) {
+                        cartesiaExhaustedRef.current = false;
+                        fallbackToastShownRef.current = false;
+                        setCartesiaFallbackActive(false);
+                        writeBriefingPref(TTS_ENGINE_STORAGE_KEY, 'auto');
+                      } else {
+                        writeBriefingPref(
+                          TTS_ENGINE_STORAGE_KEY,
+                          ttsEngineChoice === 'auto' ? 'browser' : 'auto'
+                        );
+                      }
+                    }}
+                    title={
+                      cartesiaFallbackActive
+                        ? 'Cartesia free quota reached — using free voice. Click to retry Cartesia.'
+                        : ttsEngineChoice === 'auto'
+                          ? 'Using Cartesia AI voice (auto-falls back to free voice if out of credits). Click to switch to Free mode.'
+                          : 'Saving Cartesia credits by using free browser voice. Click to enable Cartesia.'
+                    }
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium cursor-pointer transition-colors',
+                      cartesiaFallbackActive
+                        ? 'border-[var(--arc-amber)]/40 bg-[var(--arc-amber-soft)] text-[var(--arc-amber)]'
+                        : ttsEngineChoice === 'auto'
+                          ? 'border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
+                          : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)]'
+                    )}
+                  >
+                    {cartesiaFallbackActive
+                      ? 'Free fallback'
+                      : ttsEngineChoice === 'auto'
+                        ? 'Cartesia · Auto'
+                        : 'Free mode'}
+                  </button>
+                ) : (
+                  availableVoices.length > 0 && (
+                    <Badge tone={activeVoiceIsNatural ? 'green' : 'neutral'}>
+                      {activeVoiceIsNatural ? 'Natural' : 'Standard'}
+                    </Badge>
+                  )
                 )}
               </div>
             )}
@@ -1602,6 +1836,7 @@ export function BriefingsWorkspace() {
                   {currentChapter.label} · {creative.personaLabel}
                 </span>
                 <span className="arc-mono text-[10px] text-[var(--arc-text-muted)] shrink-0">
+                  {activeAudioProvider === 'cartesia' ? 'Cartesia · ' : 'Free · '}
                   {safeChapterIdx + 1}/{creative.chapters.length}
                 </span>
               </div>
