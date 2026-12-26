@@ -8,7 +8,7 @@ if (typeof window !== 'undefined') {
 const DEFAULT_CARTESIA_ENDPOINT = 'https://api.cartesia.ai/tts/bytes';
 const DEFAULT_CARTESIA_API_VERSION = '2026-08-14';
 const DEFAULT_CARTESIA_MODEL_ID = 'sonic-3.6';
-const DEFAULT_CARTESIA_VOICE_ID = 'db6b0ed5-d5d3-463d-ae85-518a07d3c2b4';
+const DEFAULT_CARTESIA_VOICE_ID = '2a12b36c-7f9b-4c3a-9f7a-72731b15323a';
 const DEFAULT_MAX_CHARS_PER_REQUEST = 1200;
 const MAX_CACHE_ENTRIES = 24;
 
