@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
-import { getAllowedEmail, getSupabasePublicConfig, isEmailAllowed, missingOwnerEmailError } from '@/lib/config';
+import { getAllowedEmails, getSupabasePublicConfig, isEmailAllowed, missingOwnerEmailError } from '@/lib/config';
 import { LOCAL_SESSION_COOKIE } from '@/lib/auth/cookie-name';
 import { sanitizePostLoginRedirect } from '@/lib/auth/redirect';
 
@@ -37,7 +37,7 @@ export async function proxy(request: NextRequest) {
   const sbConfig = getSupabasePublicConfig();
 
   // Fail loudly on partial or invalid Supabase configuration rather than falling back silently
-  if (sbConfig.partial || (sbConfig.configured && !getAllowedEmail())) {
+  if (sbConfig.partial || (sbConfig.configured && getAllowedEmails().length === 0)) {
     if (pathname.startsWith('/api/')) {
       return NextResponse.json(
         { error: sbConfig.error || missingOwnerEmailError },

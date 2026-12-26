@@ -7,7 +7,12 @@ import {
   extractSafeErrorInfo,
   logAuthDiagnostic,
 } from '@/lib/auth/diagnostics';
-import { getAllowedEmail, getSupabasePublicConfig, isEmailAllowed, missingOwnerEmailError } from '@/lib/config';
+import {
+  getAllowedEmails,
+  getSupabasePublicConfig,
+  isEmailAllowed,
+  missingOwnerEmailError,
+} from '@/lib/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
 import { LOCAL_SESSION_COOKIE } from './cookie-name';
@@ -80,10 +85,10 @@ export async function verifyOrInitializeLocalCredentials(
   loopbackSetup = false
 ): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
   if (localConfigError()) return { ok: false, error: localPasswordRequired };
-  const allowedEmail = getAllowedEmail();
-  const normalizedEmail = (emailInput || allowedEmail || 'commander@arc.local').trim().toLowerCase();
-  if (allowedEmail && normalizedEmail !== allowedEmail) {
-    return { ok: false, error: 'Access restricted to the configured private email address.' };
+  const allowedEmails = getAllowedEmails();
+  const normalizedEmail = (emailInput || allowedEmails[0] || 'commander@arc.local').trim().toLowerCase();
+  if (allowedEmails.length > 0 && !isEmailAllowed(normalizedEmail)) {
+    return { ok: false, error: 'Access restricted to approved private workspace emails.' };
   }
   if (!passwordInput || passwordInput.length < 12) {
     return { ok: false, error: 'Passphrase must be at least 12 characters.' };
@@ -149,8 +154,8 @@ export async function verifyLocalSessionToken(token: string): Promise<AuthUser |
       exp: number;
     };
     if (!parsed.uid || !parsed.exp || Date.now() > parsed.exp) return null;
-    const allowedEmail = getAllowedEmail();
-    if (allowedEmail && parsed.email.toLowerCase() !== allowedEmail) return null;
+    const allowedEmails = getAllowedEmails();
+    if (allowedEmails.length > 0 && !isEmailAllowed(parsed.email)) return null;
     return { id: parsed.uid, email: parsed.email, mode: 'local' };
   } catch {
     return null;
@@ -161,7 +166,7 @@ export { isEmailAllowed };
 
 export async function getAuthenticatedUser(): Promise<AuthUser | null> {
   const sb = getSupabasePublicConfig();
-  if (sb.partial || (sb.configured && !getAllowedEmail())) {
+  if (sb.partial || (sb.configured && getAllowedEmails().length === 0)) {
     return null;
   }
   if (sb.configured) {
@@ -220,7 +225,7 @@ export async function requireApiAuth(): Promise<
   { user: AuthUser; errorResponse?: never } | { user?: never; errorResponse: NextResponse }
 > {
   const sb = getSupabasePublicConfig();
-  if (sb.partial || (sb.configured && !getAllowedEmail())) {
+  if (sb.partial || (sb.configured && getAllowedEmails().length === 0)) {
     return {
       errorResponse: NextResponse.json(
         { error: sb.error || missingOwnerEmailError },

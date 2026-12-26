@@ -14,7 +14,7 @@ import {
   LOCAL_USER_ID,
   verifyOrInitializeLocalCredentials,
 } from '@/lib/auth/session';
-import { getAllowedEmail, missingOwnerEmailError, getSupabasePublicConfig } from '@/lib/config';
+import { getAllowedEmails, missingOwnerEmailError, getSupabasePublicConfig } from '@/lib/config';
 import { getRepository } from '@/lib/db';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     if (!parsed.success) return invalid();
 
     const sb = getSupabasePublicConfig();
-    if (sb.configured && !getAllowedEmail()) {
+    if (sb.configured && getAllowedEmails().length === 0) {
       release();
       return NextResponse.json({ error: missingOwnerEmailError }, { status: 500 });
     }

@@ -60,13 +60,13 @@ export function CornerActionLink({
       href={href}
       aria-label={label}
       className={cn(
-        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors',
+        'group inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all duration-150 active:scale-95',
         onAccent
           ? 'border-[#222222]/25 bg-[#222222]/12 text-[#222222] hover:bg-[#222222]/22'
-          : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)] hover:text-[var(--arc-text)]'
+          : 'arc-glass-btn-secondary text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
       )}
     >
-      <ArrowUpRight className="h-4 w-4" />
+      <ArrowUpRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-[1px] group-hover:-translate-y-[1px]" />
     </Link>
   );
 }
@@ -195,7 +195,7 @@ export function Input({
   return (
     <input
       className={cn(
-        'w-full min-h-[44px] rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3.5 py-2 text-sm text-[var(--arc-text)] placeholder:text-[var(--arc-text-muted)] transition-colors focus:border-[var(--arc-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--arc-accent)]/40',
+        'arc-glass-input w-full min-h-[44px] rounded-xl px-3.5 py-2 text-sm text-[var(--arc-text)] placeholder:text-[var(--arc-text-muted)]',
         className
       )}
       {...props}
@@ -211,7 +211,7 @@ export function Select({
   return (
     <select
       className={cn(
-        'w-full min-h-[44px] rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2 text-sm text-[var(--arc-text)] transition-colors focus:border-[var(--arc-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--arc-accent)]/40',
+        'arc-glass-input w-full min-h-[44px] rounded-xl px-3 py-2 text-sm text-[var(--arc-text)]',
         className
       )}
       {...props}
@@ -228,7 +228,7 @@ export function Textarea({
   return (
     <textarea
       className={cn(
-        'w-full rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--arc-text)] placeholder:text-[var(--arc-text-muted)] transition-colors focus:border-[var(--arc-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--arc-accent)]/40',
+        'arc-glass-input w-full rounded-xl px-3.5 py-2.5 text-sm text-[var(--arc-text)] placeholder:text-[var(--arc-text-muted)]',
         className
       )}
       {...props}
@@ -288,7 +288,7 @@ export function FloatingCommandBar({
   return (
     <div
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] px-2.5 py-1.5 shadow-lg',
+        'arc-liquid-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5',
         className
       )}
     >

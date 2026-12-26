@@ -108,16 +108,42 @@ export function isAiConfigured(): boolean {
   return Boolean(process.env.GROQ_API_KEY?.trim());
 }
 
-export function getAllowedEmail(): string | null {
-  const email = process.env.ARC_ALLOWED_EMAIL?.trim().toLowerCase();
-  return email && email.length > 0 ? email : null;
+export const MAX_ALLOWLISTED_USERS = 4;
+
+/**
+ * Parses up to MAX_ALLOWLISTED_USERS (4) unique, lowercase allowlisted emails from
+ * `ARC_ALLOWED_EMAILS` and/or `ARC_ALLOWED_EMAIL` (comma, semicolon, or newline separated).
+ */
+export function getAllowedEmails(): string[] {
+  const combined = [
+    process.env.ARC_ALLOWED_EMAIL || '',
+    process.env.ARC_ALLOWED_EMAILS || '',
+  ].join(',');
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of combined.split(/[,;\r\n]+/)) {
+    const clean = part.trim().toLowerCase();
+    if (!clean || !clean.includes('@') || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_ALLOWLISTED_USERS) break;
+  }
+  return out;
 }
 
-export const missingOwnerEmailError = 'Set ARC_ALLOWED_EMAIL to the owner email address to enable Supabase sign-in.';
+export function getAllowedEmail(): string | null {
+  return getAllowedEmails()[0] ?? null;
+}
+
+export const missingOwnerEmailError =
+  'Set ARC_ALLOWED_EMAIL (or ARC_ALLOWED_EMAILS with up to 4 comma-separated emails) to enable Supabase sign-in.';
 
 export function isEmailAllowed(email: string | null | undefined): boolean {
-  const allowed = getAllowedEmail();
-  return allowed !== null && email?.trim().toLowerCase() === allowed;
+  const allowed = getAllowedEmails();
+  if (allowed.length === 0) return false;
+  const normalized = email?.trim().toLowerCase();
+  if (!normalized) return false;
+  return allowed.includes(normalized);
 }
 
 export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';

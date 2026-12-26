@@ -1,7 +1,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
-  getAllowedEmail,
+  getAllowedEmails,
   getSupabasePublicConfig,
+  isEmailAllowed,
 } from '@/lib/config';
 import { getRepository } from '@/lib/db';
 import type { ArcRepository, TableMap, UserTableName } from '@/lib/db/repository';
@@ -137,7 +138,7 @@ export function createRepositoryBriefingStore(
         const prefs = Array.isArray(parsed.tables?.notification_preferences)
           ? parsed.tables!.notification_preferences!
           : [];
-        const allowedEmail = getAllowedEmail();
+        const allowedEmails = getAllowedEmails();
 
         const results: Array<{
           userId: string;
@@ -148,7 +149,7 @@ export function createRepositoryBriefingStore(
         for (const pref of prefs) {
           const prof = profiles.find((p) => p.id === pref.user_id);
           if (!prof) continue;
-          if (allowedEmail && prof.email.toLowerCase() !== allowedEmail) continue;
+          if (allowedEmails.length > 0 && !isEmailAllowed(prof.email)) continue;
           results.push({
             userId: prof.id,
             email: prof.email,
@@ -331,7 +332,7 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
         profMap.set(prof.id, prof);
       }
 
-      const allowedEmail = getAllowedEmail();
+      const allowedEmails = getAllowedEmails();
       const results: Array<{
         userId: string;
         email: string;
@@ -342,7 +343,7 @@ export function createSupabaseCronBriefingStore(): BriefingStoreAdapter {
       for (const pref of prefList) {
         const prof = profMap.get(pref.user_id);
         if (!prof) continue;
-        if (!allowedEmail || prof.email.toLowerCase() !== allowedEmail) continue;
+        if (allowedEmails.length === 0 || !isEmailAllowed(prof.email)) continue;
         results.push({
           userId: prof.id,
           email: prof.email,

@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { sanitizePostLoginRedirect } from '@/lib/auth/redirect';
 import {
   ArrowRight,
-  Lock,
   Moon,
   ShieldCheck,
   Sparkles,
@@ -13,9 +12,9 @@ import {
 } from 'lucide-react';
 import {
   OnboardingCharmIllustration,
-  WinkCharacter,
 } from '@/components/brand/ArcCharacters';
 import { ArcLogo } from '@/components/brand/ArcLogo';
+import { ArcCompanion } from '@/components/brand/ArcCompanion';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { Badge, Button, Card, Input } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
@@ -129,7 +128,7 @@ export default function LoginPage() {
         <button
           type="button"
           onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-[var(--arc-border)] bg-[var(--arc-surface)] px-3 text-xs font-medium text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)] cursor-pointer transition-colors"
+          className="arc-glass-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-medium cursor-pointer"
           aria-label="Toggle theme"
         >
           {resolvedTheme === 'dark' ? (
@@ -161,10 +160,10 @@ export default function LoginPage() {
                 <OnboardingCharmIllustration className="h-60 sm:h-64" />
               ) : (
                 <div className="flex h-60 sm:h-64 w-full flex-col items-center justify-center gap-4">
-                  <div className="relative flex h-40 w-40 items-center justify-center rounded-full bg-[#F5E7C6]">
-                    <WinkCharacter mood="happy" size={88} className="arc-float-slow" />
+                  <div className="relative flex h-40 w-40 items-center justify-center rounded-full bg-[#F5E7C6] shadow-inner">
+                    <ArcCompanion state={loading ? 'thinking' : error ? 'error' : 'wink'} className="h-28 w-28" />
                     <span className="arc-float-alt -right-2 -top-1 absolute rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#FF6D1F] shadow-sm">
-                      FOCUS MODE
+                      4-SEAT OS
                     </span>
                   </div>
                   <p className="max-w-[240px] text-xs font-medium text-[var(--arc-text-secondary)]">
@@ -245,10 +244,13 @@ export default function LoginPage() {
               </button>
             </div>
 
-            <Card className="rounded-[24px] p-5 sm:p-7 space-y-5 shadow-[0_24px_60px_-32px_rgba(0,0,0,0.28)]">
+            <Card className="arc-liquid-glass-panel rounded-[26px] p-5 sm:p-7 space-y-5">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--arc-border)] pb-3.5">
-                <div className="flex items-center gap-2 text-sm font-semibold">
-                  <Lock className="h-4 w-4 text-[var(--arc-accent-text)]" />
+                <div className="flex items-center gap-2.5 text-sm font-semibold">
+                  <ArcCompanion
+                    state={loading ? 'thinking' : error ? 'error' : 'idle'}
+                    className="h-7 w-7"
+                  />
                   <span>{needsInit ? 'Initialize Private Access' : 'Authenticate Session'}</span>
                 </div>
                 {!statusLoading && (
@@ -325,7 +327,7 @@ export default function LoginPage() {
               <div className="flex items-center gap-2 border-t border-[var(--arc-border)] pt-3.5 text-[11px] text-[var(--arc-text-muted)]">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--arc-success)]" />
                 <span>
-                  Allowlisted single-user boundary. Public sign-ups are permanently disabled.
+                  Private 4-seat allowlisted workspace. Public sign-ups are permanently disabled.
                 </span>
               </div>
             </Card>
