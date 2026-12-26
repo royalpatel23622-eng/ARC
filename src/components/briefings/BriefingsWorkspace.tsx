@@ -71,7 +71,7 @@ const PREF_EVENT = 'arc-briefing-voice-pref';
 const VOICE_RATE_OPTIONS = [0.85, 0.98, 1.1, 1.25] as const;
 const DEFAULT_VOICE_RATE = 0.98;
 
-type BriefingTtsEngineChoice = 'auto' | 'browser';
+type BriefingTtsEngineChoice = 'auto' | 'cartesia' | 'google' | 'browser';
 
 const PERSONA_OPTIONS: Array<{ value: BriefingPersonaChoice; label: string }> = [
   { value: 'auto', label: 'Auto' },
@@ -143,9 +143,11 @@ function readStoredPersona(): BriefingPersonaChoice {
 
 function readStoredTtsEngine(): BriefingTtsEngineChoice {
   try {
-    return window.localStorage.getItem(TTS_ENGINE_STORAGE_KEY) === 'browser'
-      ? 'browser'
-      : 'auto';
+    const raw = window.localStorage.getItem(TTS_ENGINE_STORAGE_KEY);
+    if (raw === 'cartesia' || raw === 'google' || raw === 'browser' || raw === 'auto') {
+      return raw;
+    }
+    return 'auto';
   } catch {
     return 'auto';
   }
@@ -577,15 +579,27 @@ export function BriefingsWorkspace() {
       };
 
       const anyCloudConfigured = cartesiaConfigured || googleCloudConfigured;
+      const requestedConfigured =
+        ttsEngineChoice === 'cartesia'
+          ? cartesiaConfigured
+          : ttsEngineChoice === 'google'
+            ? googleCloudConfigured
+            : anyCloudConfigured;
       const shouldTryCloud =
-        ttsEngineChoice === 'auto' &&
-        anyCloudConfigured &&
-        !cartesiaExhaustedRef.current;
+        ttsEngineChoice !== 'browser' &&
+        requestedConfigured &&
+        !(ttsEngineChoice === 'auto' && cartesiaExhaustedRef.current);
 
       if (!shouldTryCloud) {
         playBrowserVoice();
         return;
       }
+
+      const preferredProvider: 'auto' | 'cartesia' | 'google' =
+        ttsEngineChoice === 'cartesia' || ttsEngineChoice === 'google'
+          ? ttsEngineChoice
+          : 'auto';
+      const clientCacheKey = `${preferredProvider}:${cleaned}`;
 
       const playCachedUrl = (
         audioUrl: string,
@@ -625,8 +639,14 @@ export function BriefingsWorkspace() {
         }
       };
 
-      const cachedUrl = audioCacheRef.current.get(cleaned);
-      if (cachedUrl && playCachedUrl(cachedUrl)) {
+      const cachedUrl = audioCacheRef.current.get(clientCacheKey);
+      if (
+        cachedUrl &&
+        playCachedUrl(
+          cachedUrl,
+          preferredProvider === 'google' ? 'google' : 'cartesia'
+        )
+      ) {
         return;
       }
 
@@ -634,7 +654,7 @@ export function BriefingsWorkspace() {
         const res = await fetch('/api/briefings/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: cleaned }),
+          body: JSON.stringify({ text: cleaned, preferredProvider }),
         });
 
         if (speechSessionRef.current !== sessionId) return;
@@ -649,7 +669,8 @@ export function BriefingsWorkspace() {
           if (speechSessionRef.current !== sessionId) return;
           if (blob.size > 0) {
             const url = URL.createObjectURL(blob);
-            audioCacheRef.current.set(cleaned, url);
+            audioCacheRef.current.set(clientCacheKey, url);
+            audioCacheRef.current.set(`${respProvider}:${cleaned}`, url);
             if (playCachedUrl(url, respProvider)) return;
           }
           playBrowserVoice();
@@ -666,16 +687,18 @@ export function BriefingsWorkspace() {
           data?.reason === 'quota_exhausted' ||
           data?.reason === 'auth_failed'
         ) {
-          cartesiaExhaustedRef.current = true;
-          setCartesiaFallbackActive(true);
+          if (ttsEngineChoice === 'auto') {
+            cartesiaExhaustedRef.current = true;
+            setCartesiaFallbackActive(true);
+          }
           if (!fallbackToastShownRef.current) {
             fallbackToastShownRef.current = true;
             showToast({
               title: 'Switched to free natural voice',
               description:
                 data.reason === 'quota_exhausted'
-                  ? 'Cartesia free usage reached — continuing seamlessly with your browser voice.'
-                  : 'Cartesia key unavailable — continuing with your free browser voice.',
+                  ? 'Cloud voice limit reached — continuing seamlessly with your free browser voice.'
+                  : 'Cloud voice unavailable — continuing with your free browser voice.',
               tone: 'amber',
             });
           }
@@ -1026,47 +1049,30 @@ export function BriefingsWorkspace() {
                   ))}
                 </Select>
                 {cartesiaConfigured || googleCloudConfigured ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (cartesiaFallbackActive) {
-                        cartesiaExhaustedRef.current = false;
-                        fallbackToastShownRef.current = false;
-                        setCartesiaFallbackActive(false);
-                        writeBriefingPref(TTS_ENGINE_STORAGE_KEY, 'auto');
-                      } else {
-                        writeBriefingPref(
-                          TTS_ENGINE_STORAGE_KEY,
-                          ttsEngineChoice === 'auto' ? 'browser' : 'auto'
-                        );
-                      }
+                  <Select
+                    aria-label="Audio voice engine"
+                    value={cartesiaFallbackActive && ttsEngineChoice === 'auto' ? 'browser' : ttsEngineChoice}
+                    onChange={(e) => {
+                      const next = e.target.value as BriefingTtsEngineChoice;
+                      cartesiaExhaustedRef.current = false;
+                      fallbackToastShownRef.current = false;
+                      setCartesiaFallbackActive(false);
+                      writeBriefingPref(TTS_ENGINE_STORAGE_KEY, next);
                     }}
-                    title={
-                      cartesiaFallbackActive
-                        ? 'Cloud voice quota reached — using free browser voice. Click to retry.'
-                        : ttsEngineChoice === 'auto'
-                          ? 'Cloud voice active with persistent MP3 caching (auto-falls back to free voice if out of credits). Click to switch to Free mode.'
-                          : 'Saving cloud credits with free browser voice. Click to re-enable cloud voice.'
-                    }
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium cursor-pointer transition-colors',
-                      cartesiaFallbackActive
-                        ? 'border-[var(--arc-amber)]/40 bg-[var(--arc-amber-soft)] text-[var(--arc-amber)]'
-                        : ttsEngineChoice === 'auto'
-                          ? 'border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
-                          : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] text-[var(--arc-text-secondary)]'
+                      'min-h-[34px] h-[34px] w-auto min-w-[104px] rounded-full py-1 pl-2.5 pr-6 text-xs font-medium',
+                      cartesiaFallbackActive && ttsEngineChoice === 'auto'
+                        ? 'text-[var(--arc-amber)]'
+                        : ttsEngineChoice !== 'browser'
+                          ? 'text-[var(--arc-accent-text)]'
+                          : 'text-[var(--arc-text-secondary)]'
                     )}
                   >
-                    {cartesiaFallbackActive
-                      ? 'Free fallback'
-                      : ttsEngineChoice === 'auto'
-                        ? cartesiaConfigured && googleCloudConfigured
-                          ? 'Cloud · Auto'
-                          : cartesiaConfigured
-                            ? 'Cartesia · Auto'
-                            : 'Google · Auto'
-                        : 'Free mode'}
-                  </button>
+                    <option value="auto">Auto</option>
+                    {cartesiaConfigured && <option value="cartesia">Cartesia</option>}
+                    {googleCloudConfigured && <option value="google">Google (Kore)</option>}
+                    <option value="browser">Free</option>
+                  </Select>
                 ) : (
                   availableVoices.length > 0 && (
                     <Badge tone={activeVoiceIsNatural ? 'green' : 'neutral'}>

@@ -7,7 +7,7 @@ if (typeof window !== 'undefined') {
 const GOOGLE_CLOUD_TTS_ENDPOINT = 'https://texttospeech.googleapis.com/v1/text:synthesize';
 const DEFAULT_CLOUD_VOICE_NAME = 'en-IN-Neural2-B';
 const DEFAULT_GEMINI_TTS_MODEL = 'gemini-2.5-flash-preview-tts';
-const DEFAULT_GEMINI_VOICE_NAME = 'Charon';
+const DEFAULT_GEMINI_VOICE_NAME = 'Kore';
 const DEFAULT_MAX_CHARS_PER_REQUEST = 1200;
 
 export type GoogleTtsFallbackReason =

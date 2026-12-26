@@ -44,7 +44,7 @@ describe('google-cloud-tts (Gemini TTS + Cloud TTS)', () => {
     const cfg = getGoogleCloudTtsConfig();
     expect(cfg.configured).toBe(true);
     expect(cfg.mode).toBe('gemini');
-    expect(cfg.voiceName).toBe('Charon');
+    expect(cfg.voiceName).toBe('Kore');
 
     const pcm = Buffer.from([10, 0, 20, 0, 30, 0]);
     const res = await synthesizeGoogleCloudSpeech('Good morning Boss.', {
