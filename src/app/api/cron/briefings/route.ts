@@ -7,6 +7,7 @@ import {
 } from '@/lib/briefings/diagnostics';
 import { runScheduledBriefingsForUser } from '@/lib/briefings/scheduler';
 import { getCronSecret } from '@/lib/config';
+import { runPendingTaskPushReminder } from '@/lib/push/pending-task-alerts';
 
 function isAuthorizedCronRequest(req: NextRequest): {
   ok: boolean;
@@ -69,9 +70,65 @@ async function handleCronInvocation(req: NextRequest) {
         preferences: user.preferences,
         now,
       });
+      let pendingTaskReminder: string | null = null;
+      try {
+        const [tasks, revisions, subscriptions, recentDeliveries] =
+          await Promise.all([
+            store.list('tasks', user.userId),
+            store.list('revisions', user.userId),
+            store.listPushSubscriptions(user.userId),
+            store.list('notification_deliveries', user.userId).catch(() => []),
+          ]);
+        const reminderOutcome = await runPendingTaskPushReminder({
+          userId: user.userId,
+          preferences: user.preferences,
+          tasks,
+          revisions,
+          subscriptions,
+          recentDeliveries,
+          now,
+          onSubscriptionResult: async (sub, patch) => {
+            await store.updatePushSubscription(user.userId, sub.id, patch);
+          },
+          recordDelivery: async (payload) =>
+            store.upsertNotificationDelivery(
+              user.userId,
+              payload.delivery_key,
+              payload.channel,
+              {
+                report_id: payload.report_id,
+                notification_type: payload.notification_type,
+                title: payload.title,
+                body: payload.body,
+                target_url: payload.target_url,
+                status: payload.status,
+                attempt_count: payload.attempt_count,
+                devices_attempted: payload.devices_attempted,
+                devices_succeeded: payload.devices_succeeded,
+                last_error_code: payload.last_error_code,
+                scheduled_for: payload.scheduled_for,
+                delivered_at: payload.delivered_at,
+              }
+            ),
+        });
+        pendingTaskReminder = reminderOutcome.action;
+      } catch (reminderErr) {
+        const rInfo = extractSafeBriefingErrorInfo(
+          reminderErr,
+          'web_push_dispatch'
+        );
+        logBriefingDiagnostic('warn', 'pending_task_reminder_skipped', {
+          correlationId,
+          stage: rInfo.stage,
+          message: rInfo.message,
+        });
+        pendingTaskReminder = 'error';
+      }
+
       results.push({
         reportDate: outcome.reportDate,
         timezone: outcome.timezone,
+        pendingTaskReminder,
         slots: outcome.slots.map((s) => ({
           reportType: s.reportType,
           deliveryKey: s.deliveryKey,

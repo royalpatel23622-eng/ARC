@@ -146,7 +146,7 @@ export interface WebPushPayload {
   title: string;
   body: string;
   reportId: string | null;
-  reportType: 'morning' | 'nightly' | 'test';
+  reportType: 'morning' | 'nightly' | 'test' | 'reminder';
   targetUrl: string;
   tag: string;
   timestamp: string;
@@ -194,6 +194,12 @@ export function sanitizeInternalTargetUrl(targetUrl: string): string {
     }
     if (parsed.pathname === '/settings') {
       return '/settings';
+    }
+    if (parsed.pathname === '/tasks') {
+      return '/tasks';
+    }
+    if (parsed.pathname === '/study') {
+      return '/study';
     }
     return '/briefings';
   } catch {

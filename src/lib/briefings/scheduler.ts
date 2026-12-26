@@ -55,17 +55,56 @@ function buildSafePushAnnouncement(report: BriefingReport): {
   tag: string;
 } {
   // Privacy rule: NEVER leak personal email subjects, calendar attendee names, or task contents in push payload!
-  const title =
-    report.report_type === 'morning'
-      ? `ARC Morning Briefing · ${report.report_date}`
-      : `ARC Nightly Review · ${report.report_date}`;
-  const body =
-    report.report_type === 'morning'
-      ? 'Your morning schedule, priorities & study briefing is ready. Tap to open ARC.'
+  const openCount = report.sections.prioritiesAndTasks.totalOpenCount;
+  const overdueCount = report.sections.prioritiesAndTasks.overdue.length;
+  const eventCount = report.sections.calendarSummary.events.length;
+  const unreadEmailCount = report.sections.gmailHighlights.connected
+    ? report.sections.gmailHighlights.messages.filter((m) => m.isUnread !== false).length
+    : 0;
+  const completedCount = report.sections.prioritiesAndTasks.completedToday?.length || 0;
+  const studyMinutes = report.sections.studySummary.completedTodayMinutes;
+
+  if (report.report_type === 'morning') {
+    const bits: string[] = [];
+    if (eventCount > 0) bits.push(`${eventCount} calendar event${eventCount === 1 ? '' : 's'}`);
+    if (openCount > 0) {
+      bits.push(
+        `${openCount} task${openCount === 1 ? '' : 's'}${overdueCount > 0 ? ` (${overdueCount} overdue)` : ''}`
+      );
+    }
+    if (unreadEmailCount > 0) {
+      bits.push(`${unreadEmailCount} unread email${unreadEmailCount === 1 ? '' : 's'}`);
+    }
+    const hook =
+      bits.length > 0
+        ? `${bits.join(' · ')}. Tap to launch your plan.`
+        : 'Your morning schedule, priorities & study briefing is ready. Tap to open ARC.';
+    return {
+      title: `ARC Morning Launch · ${report.report_date}`,
+      body: hook.slice(0, 190),
+      targetUrl: `/briefings?reportId=${encodeURIComponent(report.id)}`,
+      tag: `arc-briefing-${report.report_type}-${report.report_date}`,
+    };
+  }
+
+  const nightlyBits: string[] = [];
+  if (completedCount > 0) {
+    nightlyBits.push(`${completedCount} task${completedCount === 1 ? '' : 's'} closed`);
+  }
+  if (studyMinutes > 0) {
+    nightlyBits.push(`${studyMinutes}m focus logged`);
+  }
+  if (overdueCount > 0) {
+    nightlyBits.push(`${overdueCount} overdue left`);
+  }
+  const nightlyHook =
+    nightlyBits.length > 0
+      ? `${nightlyBits.join(' · ')}. Tap for your verdict & tomorrow preview.`
       : 'Your nightly review & tomorrow preview is ready. Tap to open ARC.';
+
   return {
-    title,
-    body,
+    title: `ARC Nightly Debrief · ${report.report_date}`,
+    body: nightlyHook.slice(0, 190),
     targetUrl: `/briefings?reportId=${encodeURIComponent(report.id)}`,
     tag: `arc-briefing-${report.report_type}-${report.report_date}`,
   };

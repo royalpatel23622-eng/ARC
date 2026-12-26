@@ -1,5 +1,6 @@
 import { findFreeTimeSlots, findSchedulingConflicts } from '@/lib/ai/calendar-intelligence';
 import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
+import { buildCreativeBriefingView } from '@/lib/briefings/creative';
 import type { BriefingStoreAdapter } from '@/lib/briefings/cron-store';
 import {
   extractSafeBriefingErrorInfo,
@@ -130,6 +131,7 @@ export async function generateAndSaveBriefingReport(
     calendars,
     calendarEvents,
     connections,
+    existingBriefings,
   ] = await Promise.all([
     params.store.list('tasks', params.userId),
     params.store.list('study_sessions', params.userId),
@@ -144,6 +146,7 @@ export async function generateAndSaveBriefingReport(
     params.store.list('google_calendars', params.userId),
     params.store.list('google_calendar_events', params.userId),
     params.store.list('integration_connections', params.userId),
+    params.store.list('briefing_reports', params.userId).catch(() => []),
   ]).catch((err) => {
     throw wrapBriefingStageError('load_user_data', err);
   });
@@ -604,6 +607,39 @@ export async function generateAndSaveBriefingReport(
     attentionAreas,
   };
 
+  const todayMorningBenchmark =
+    params.reportType === 'nightly'
+      ? existingBriefings.find(
+          (b) => b.report_type === 'morning' && b.report_date === reportDate
+        ) || null
+      : null;
+
+  const draftForCreative: BriefingReport = {
+    id: 'draft',
+    user_id: params.userId,
+    report_type: params.reportType,
+    report_date: reportDate,
+    timezone: tz,
+    title,
+    summary_text: summaryText,
+    recommended_first_priority: recommendedFirstPriority,
+    sections,
+    speech_text: speechText,
+    source_metadata: {},
+    generated_by: params.generatedBy || 'manual',
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+
+  const creative = buildCreativeBriefingView(
+    draftForCreative,
+    'auto',
+    todayMorningBenchmark
+  );
+  const conversationalSpeechText = cleanTextForSpeech(creative.spokenScript, {
+    maxLength: 2400,
+  });
+
   try {
     return await params.store.upsertBriefingReport(
       params.userId,
@@ -615,14 +651,20 @@ export async function generateAndSaveBriefingReport(
         summary_text: summaryText,
         recommended_first_priority: recommendedFirstPriority,
         sections,
-        speech_text: speechText,
+        speech_text: conversationalSpeechText || speechText,
         source_metadata: {
           generatedAt: new Date().toISOString(),
           calendarConnected,
           gmailConnected: gmailHighlights.connected,
+          gmailUnreadCount: gmailHighlights.messages.filter((m) => m.isUnread !== false).length,
           taskCountEvaluated: tasks.length,
           calendarEventsTodayCount: todayEvents.length,
           completedTodayEvidenceCount: completedTodayTasks.length,
+          autoPersona: creative.persona,
+          autoPersonaReason: creative.autoReason,
+          dayTheme: creative.dayTheme.label,
+          oneBoldMove: creative.oneBoldMove,
+          morningPriorityCheck: creative.morningVerdict,
         },
         generated_by: params.generatedBy || 'manual',
       }

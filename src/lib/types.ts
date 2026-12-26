@@ -848,7 +848,15 @@ export interface BriefingReport {
     gmailHighlights: {
       connected: boolean;
       statusNote: string;
-      messages: Array<{ id: string; subject: string; from: string; date: string; snippet: string }>;
+      messages: Array<{
+        id: string;
+        subject: string;
+        from: string;
+        date: string;
+        snippet: string;
+        isUnread?: boolean;
+        category?: 'deadline' | 'academic' | 'finance' | 'actionable' | 'fyi';
+      }>;
     };
     tomorrowPreview?: {
       date: string;

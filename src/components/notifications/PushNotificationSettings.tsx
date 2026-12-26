@@ -99,6 +99,7 @@ export function PushNotificationSettings({
   const [browserHasSub, setBrowserHasSub] = useState(false);
   const [subscribing, setSubscribing] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [nudgingTasks, setNudgingTasks] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [prefsSavedMsg, setPrefsSavedMsg] = useState('');
 
@@ -320,6 +321,53 @@ export function PushNotificationSettings({
     }
   };
 
+  const handlePushPendingTasksNow = async () => {
+    setNudgingTasks(true);
+    try {
+      const res = await fetch('/api/push/pending-tasks', { method: 'POST' });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        action?: string;
+        message?: string;
+        error?: string;
+        summary?: { openCount: number; overdueCount: number; dueRevisionsCount: number };
+        result?: { succeeded: number; attempted: number; lastErrorCode: string | null };
+      };
+      if (!res.ok) {
+        showToast({
+          title: 'Pending-task push not sent',
+          description: data.error || 'Register an active device first.',
+          tone: 'amber',
+        });
+        return;
+      }
+      await refreshPushState();
+      if (data.action === 'no_pending_items') {
+        showToast({
+          title: 'All clear — nothing pending',
+          description: data.message || 'Zero pending tasks or due revisions right now.',
+          tone: 'green',
+        });
+        return;
+      }
+      if (data.ok) {
+        showToast({
+          title: 'Pending-task nudge sent',
+          description: `Alerted ${data.result?.succeeded || 0}/${data.result?.attempted || 0} device(s) · ${data.summary?.openCount || 0} pending task(s).`,
+          tone: 'green',
+        });
+      } else {
+        showToast({
+          title: 'Pending-task push failed',
+          description: data.result?.lastErrorCode || 'Push gateway rejected delivery.',
+          tone: 'red',
+        });
+      }
+    } finally {
+      setNudgingTasks(false);
+    }
+  };
+
   const handleSavePreferences = async () => {
     if (!preferences) return;
     setSavingPrefs(true);
@@ -441,6 +489,18 @@ export function PushNotificationSettings({
         >
           <Send className="h-4 w-4" />
           Send Test Notification
+        </Button>
+
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={() => void handlePushPendingTasksNow()}
+          loading={nudgingTasks}
+          disabled={!configured || subscriptions.filter((s) => s.is_active).length === 0}
+        >
+          <Bell className="h-4 w-4 text-[var(--arc-accent-text)]" />
+          Push Pending Tasks Now
         </Button>
 
         <Button
@@ -670,7 +730,7 @@ export function PushNotificationSettings({
               </span>
             ) : (
               <span className="text-[11px] text-[var(--arc-text-muted)]">
-                Defaults: 07:00 Morning Briefing · 21:00 Nightly Review (Asia/Kolkata).
+                Defaults: 07:00 Morning · 21:00 Nightly. Automatic pending-task nudges follow the Tasks &amp; Deadlines toggle (turn Quiet Hours off for 24/7 alerts).
               </span>
             )}
             <Button

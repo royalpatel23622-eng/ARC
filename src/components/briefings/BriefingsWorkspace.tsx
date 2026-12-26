@@ -8,23 +8,35 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
+  Bell,
   BookOpen,
   Briefcase,
   CalendarDays,
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   FileText,
+  Flame,
   Mail,
   Moon,
+  Pause,
+  Play,
+  RefreshCw,
   Send,
+  ShieldAlert,
   Sparkles,
   Square,
   Sun,
   Volume2,
+  Zap,
 } from 'lucide-react';
+import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
 import {
   Badge,
   Button,
@@ -44,21 +56,47 @@ import {
   pickNaturalVoice,
   rankNaturalVoices,
 } from '@/lib/ai/voice-selector';
+import {
+  buildCreativeBriefingView,
+  type BriefingChapter,
+  type BriefingPersonaChoice,
+} from '@/lib/briefings/creative';
 import type { BriefingReport, BriefingReportType } from '@/lib/types';
 
 const VOICE_URI_STORAGE_KEY = 'arc-briefing-voice-uri';
 const VOICE_RATE_STORAGE_KEY = 'arc-briefing-voice-rate';
-const VOICE_PREF_EVENT = 'arc-briefing-voice-pref';
+const PERSONA_STORAGE_KEY = 'arc-briefing-persona';
+const PREF_EVENT = 'arc-briefing-voice-pref';
 const VOICE_RATE_OPTIONS = [0.85, 0.98, 1.1, 1.25] as const;
 const DEFAULT_VOICE_RATE = 0.98;
 
-function subscribeVoicePrefs(callback: () => void): () => void {
+const PERSONA_OPTIONS: Array<{ value: BriefingPersonaChoice; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'executive', label: 'Executive' },
+  { value: 'witty', label: 'Witty' },
+  { value: 'calm', label: 'Calm' },
+  { value: 'flash', label: '30s Flash' },
+  { value: 'victory', label: 'Victory' },
+];
+
+const GMAIL_CATEGORY_META: Record<
+  string,
+  { label: string; tone: 'red' | 'accent' | 'amber' | 'green' | 'neutral' }
+> = {
+  deadline: { label: 'Deadline', tone: 'red' },
+  academic: { label: 'Academic', tone: 'accent' },
+  finance: { label: 'Finance', tone: 'amber' },
+  actionable: { label: 'Action', tone: 'green' },
+  fyi: { label: 'FYI', tone: 'neutral' },
+};
+
+function subscribeBriefingPrefs(callback: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
   window.addEventListener('storage', callback);
-  window.addEventListener(VOICE_PREF_EVENT, callback);
+  window.addEventListener(PREF_EVENT, callback);
   return () => {
     window.removeEventListener('storage', callback);
-    window.removeEventListener(VOICE_PREF_EVENT, callback);
+    window.removeEventListener(PREF_EVENT, callback);
   };
 }
 
@@ -81,6 +119,38 @@ function readStoredVoiceRate(): number {
   }
 }
 
+function readStoredPersona(): BriefingPersonaChoice {
+  try {
+    const raw = window.localStorage.getItem(PERSONA_STORAGE_KEY);
+    if (
+      raw === 'auto' ||
+      raw === 'executive' ||
+      raw === 'witty' ||
+      raw === 'calm' ||
+      raw === 'flash' ||
+      raw === 'victory'
+    ) {
+      return raw;
+    }
+    return 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+function writeBriefingPref(key: string, value: string | null) {
+  try {
+    if (value === null) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, value);
+    }
+    window.dispatchEvent(new Event(PREF_EVENT));
+  } catch {
+    // Ignore storage errors in restricted browsers.
+  }
+}
+
 export function BriefingsWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -92,21 +162,35 @@ export function BriefingsWorkspace() {
   const [selectedReport, setSelectedReport] = useState<BriefingReport | null>(null);
   const [missingReportNotice, setMissingReportNotice] = useState('');
   const [generatingType, setGeneratingType] = useState<BriefingReportType | null>(null);
+  const [nudgingTasks, setNudgingTasks] = useState(false);
 
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [playerVisible, setPlayerVisible] = useState(false);
+  const [activeChapterIdx, setActiveChapterIdx] = useState(0);
   const [ttsError, setTtsError] = useState('');
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [companionTapMood, setCompanionTapMood] = useState<ArcCompanionState | null>(null);
+  const [completedTaskIds, setCompletedTaskIds] = useState<Record<string, boolean>>({});
+  const [completedRevIds, setCompletedRevIds] = useState<Record<string, boolean>>({});
+
   const selectedVoiceUri = useSyncExternalStore(
-    subscribeVoicePrefs,
+    subscribeBriefingPrefs,
     readStoredVoiceUri,
     () => ''
   );
   const voiceRate = useSyncExternalStore(
-    subscribeVoicePrefs,
+    subscribeBriefingPrefs,
     readStoredVoiceRate,
     () => DEFAULT_VOICE_RATE
   );
+  const personaChoice = useSyncExternalStore<BriefingPersonaChoice>(
+    subscribeBriefingPrefs,
+    readStoredPersona,
+    () => 'auto'
+  );
+
   const speechSessionRef = useRef(0);
+  const tapTimerRef = useRef<number | null>(null);
 
   const [questionInput, setQuestionInput] = useState('');
   const [asking, setAsking] = useState(false);
@@ -114,12 +198,16 @@ export function BriefingsWorkspace() {
     Array<{ id: string; question: string; answer: string; speechText: string; usedAi: boolean }>
   >([]);
 
-  const stopSpeech = useCallback(() => {
+  const stopSpeech = useCallback((hidePlayer = true) => {
     speechSessionRef.current += 1;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
+    if (hidePlayer) {
+      setPlayerVisible(false);
+      setActiveChapterIdx(0);
+    }
   }, []);
 
   useEffect(() => {
@@ -140,6 +228,9 @@ export function BriefingsWorkspace() {
 
     return () => {
       speechSessionRef.current += 1;
+      if (tapTimerRef.current) {
+        window.clearTimeout(tapTimerRef.current);
+      }
       synth.removeEventListener?.('voiceschanged', loadVoices);
       if (!synth.addEventListener) {
         synth.onvoiceschanged = prevHandler ?? null;
@@ -167,79 +258,91 @@ export function BriefingsWorkspace() {
 
   const activeVoiceIsNatural = activeVoice ? isNaturalVoice(activeVoice) : false;
 
-  const handleVoiceChange = (nextUri: string) => {
-    try {
-      if (nextUri) {
-        window.localStorage.setItem(VOICE_URI_STORAGE_KEY, nextUri);
-      } else {
-        window.localStorage.removeItem(VOICE_URI_STORAGE_KEY);
-      }
-      window.dispatchEvent(new Event(VOICE_PREF_EVENT));
-    } catch {
-      // Ignore storage errors.
-    }
+  const morningBenchmark = useMemo(() => {
+    if (!selectedReport || selectedReport.report_type !== 'nightly') return null;
+    return (
+      reports.find(
+        (r) => r.report_type === 'morning' && r.report_date === selectedReport.report_date
+      ) || null
+    );
+  }, [reports, selectedReport]);
+
+  const creative = useMemo(() => {
+    if (!selectedReport) return null;
+    return buildCreativeBriefingView(selectedReport, personaChoice, morningBenchmark);
+  }, [selectedReport, personaChoice, morningBenchmark]);
+
+  const safeChapterIdx = useMemo(() => {
+    if (!creative || creative.chapters.length === 0) return 0;
+    return Math.min(activeChapterIdx, creative.chapters.length - 1);
+  }, [activeChapterIdx, creative]);
+
+  const currentChapter: BriefingChapter | null = creative
+    ? creative.chapters[safeChapterIdx] || creative.chapters[0] || null
+    : null;
+
+  const companionMood: ArcCompanionState =
+    companionTapMood ||
+    (isSpeaking && currentChapter ? currentChapter.mood : null) ||
+    creative?.defaultMood ||
+    'idle';
+
+  const triggerCompanionWink = () => {
+    if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+    setCompanionTapMood('wink');
+    tapTimerRef.current = window.setTimeout(() => {
+      setCompanionTapMood(null);
+    }, 1500);
   };
 
-  const handleRateChange = (nextRate: number) => {
+  const loadBriefings = useCallback(async (reportIdToLoad?: string) => {
     try {
-      window.localStorage.setItem(VOICE_RATE_STORAGE_KEY, String(nextRate));
-      window.dispatchEvent(new Event(VOICE_PREF_EVENT));
-    } catch {
-      // Ignore storage errors.
-    }
-  };
-
-  const loadBriefings = useCallback(
-    async (reportIdToLoad?: string) => {
-      try {
-        const query = reportIdToLoad
-          ? `?reportId=${encodeURIComponent(reportIdToLoad)}`
-          : '';
-        const res = await fetch(`/api/briefings${query}`);
-        if (res.status === 404 && reportIdToLoad) {
-          setMissingReportNotice(
-            'The requested notification briefing report could not be found. Showing your latest briefings instead.'
-          );
-          const fallbackRes = await fetch('/api/briefings');
-          if (fallbackRes.ok) {
-            const fbJson = (await fallbackRes.json()) as {
-              selectedReport: BriefingReport | null;
-              reports: BriefingReport[];
-            };
-            setReports(fbJson.reports || []);
-            setSelectedReport(fbJson.selectedReport || null);
-          }
-          return;
-        }
-        if (res.ok) {
-          const json = (await res.json()) as {
+      const query = reportIdToLoad
+        ? `?reportId=${encodeURIComponent(reportIdToLoad)}`
+        : '';
+      const res = await fetch(`/api/briefings${query}`);
+      if (res.status === 404 && reportIdToLoad) {
+        setMissingReportNotice(
+          'The requested notification briefing report could not be found. Showing your latest briefings instead.'
+        );
+        const fallbackRes = await fetch('/api/briefings');
+        if (fallbackRes.ok) {
+          const fbJson = (await fallbackRes.json()) as {
             selectedReport: BriefingReport | null;
             reports: BriefingReport[];
           };
-          setMissingReportNotice('');
-          setReports(json.reports || []);
-          setSelectedReport(json.selectedReport || null);
+          setReports(fbJson.reports || []);
+          setSelectedReport(fbJson.selectedReport || null);
         }
-      } finally {
-        setLoading(false);
+        return;
       }
-    },
-    []
-  );
+      if (res.ok) {
+        const json = (await res.json()) as {
+          selectedReport: BriefingReport | null;
+          reports: BriefingReport[];
+        };
+        setMissingReportNotice('');
+        setReports(json.reports || []);
+        setSelectedReport(json.selectedReport || null);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     void loadBriefings(requestedReportId || undefined);
   }, [loadBriefings, requestedReportId]);
 
   const handleSelectReport = (report: BriefingReport) => {
-    stopSpeech();
+    stopSpeech(true);
     setSelectedReport(report);
     setQaHistory([]);
     router.replace(`/briefings?reportId=${encodeURIComponent(report.id)}`);
   };
 
   const handleGenerate = async (reportType: BriefingReportType) => {
-    stopSpeech();
+    stopSpeech(true);
     setGeneratingType(reportType);
     try {
       const res = await fetch('/api/briefings', {
@@ -268,8 +371,11 @@ export function BriefingsWorkspace() {
       showToast({
         title:
           reportType === 'morning'
-            ? 'Morning Briefing ready'
-            : 'Nightly Review ready',
+            ? 'Morning Launch ready'
+            : 'Nightly Debrief ready',
+        description: generated.sections.gmailHighlights.connected
+          ? `${generated.sections.gmailHighlights.messages.length} email(s) synced.`
+          : undefined,
         tone: 'green',
       });
     } finally {
@@ -277,70 +383,212 @@ export function BriefingsWorkspace() {
     }
   };
 
-  const speakText = (rawSpeech: string) => {
+  const handlePushPendingTasksNow = async () => {
+    setNudgingTasks(true);
+    try {
+      const res = await fetch('/api/push/pending-tasks', { method: 'POST' });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        action?: string;
+        message?: string;
+        error?: string;
+        summary?: { openCount: number; overdueCount: number };
+        result?: { succeeded: number; attempted: number };
+      };
+      if (!res.ok) {
+        showToast({
+          title: 'Push nudge not sent',
+          description: json.error || 'Enable Web Push in Settings first.',
+          tone: 'amber',
+        });
+        return;
+      }
+      if (json.action === 'no_pending_items') {
+        showToast({
+          title: 'Board is clear',
+          description: json.message || 'No pending tasks or revisions to nudge.',
+          tone: 'green',
+        });
+        return;
+      }
+      showToast({
+        title: json.ok ? 'Pending-task push sent' : 'Push delivery failed',
+        description: json.ok
+          ? `Sent to ${json.result?.succeeded || 0}/${json.result?.attempted || 0} device(s) · ${json.summary?.openCount || 0} pending.`
+          : 'Check your device subscription in Settings.',
+        tone: json.ok ? 'green' : 'red',
+      });
+    } finally {
+      setNudgingTasks(false);
+    }
+  };
+
+  const speakChunksWithSession = useCallback(
+    (
+      rawText: string,
+      sessionId: number,
+      onComplete: () => void
+    ) => {
+      const cleaned = cleanTextForSpeech(rawText, { maxLength: 2400 });
+      if (!cleaned) {
+        onComplete();
+        return;
+      }
+      const chunks = chunkSpeechText(cleaned, 220);
+      if (chunks.length === 0) {
+        onComplete();
+        return;
+      }
+      const synth = window.speechSynthesis;
+      const liveVoices = synth.getVoices();
+      const pool = liveVoices.length > 0 ? liveVoices : availableVoices;
+      if (liveVoices.length > 0 && availableVoices.length === 0) {
+        setAvailableVoices(liveVoices);
+      }
+      const chosenVoice = pickNaturalVoice(pool, selectedVoiceUri || null, 'en');
+
+      const speakChunk = (chunkIdx: number) => {
+        if (speechSessionRef.current !== sessionId) return;
+        if (chunkIdx >= chunks.length) {
+          onComplete();
+          return;
+        }
+        const utterance = new SpeechSynthesisUtterance(chunks[chunkIdx]);
+        if (chosenVoice) {
+          utterance.voice = chosenVoice;
+          utterance.lang = chosenVoice.lang || 'en-US';
+        } else {
+          utterance.lang = 'en-US';
+        }
+        utterance.rate = voiceRate;
+        utterance.pitch = 1.0;
+
+        utterance.onend = () => {
+          if (speechSessionRef.current !== sessionId) return;
+          speakChunk(chunkIdx + 1);
+        };
+        utterance.onerror = (event) => {
+          if (speechSessionRef.current !== sessionId) return;
+          const code = event?.error;
+          if (code === 'canceled' || code === 'interrupted') {
+            setIsSpeaking(false);
+            return;
+          }
+          setTtsError('Could not finish reading aloud. Try switching the voice.');
+          setIsSpeaking(false);
+        };
+        synth.speak(utterance);
+      };
+
+      speakChunk(0);
+    },
+    [availableVoices, selectedVoiceUri, voiceRate]
+  );
+
+  const playFromChapter = useCallback(
+    (startIndex: number) => {
+      setTtsError('');
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setTtsError('Speech synthesis is unavailable in this browser.');
+        return;
+      }
+      if (!creative || creative.chapters.length === 0) return;
+
+      const clampedStart = Math.max(
+        0,
+        Math.min(startIndex, creative.chapters.length - 1)
+      );
+      const sessionId = speechSessionRef.current + 1;
+      speechSessionRef.current = sessionId;
+
+      window.speechSynthesis.cancel();
+      setPlayerVisible(true);
+      setIsSpeaking(true);
+
+      const playChapter = (idx: number) => {
+        if (speechSessionRef.current !== sessionId) return;
+        if (idx >= creative.chapters.length) {
+          setIsSpeaking(false);
+          setActiveChapterIdx(creative.chapters.length - 1);
+          return;
+        }
+        setActiveChapterIdx(idx);
+        speakChunksWithSession(creative.chapters[idx].text, sessionId, () => {
+          playChapter(idx + 1);
+        });
+      };
+
+      playChapter(clampedStart);
+    },
+    [creative, speakChunksWithSession]
+  );
+
+  const speakSingleText = (rawSpeech: string) => {
     setTtsError('');
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       setTtsError('Speech synthesis is unavailable in this browser.');
       return;
     }
-
-    const cleaned = cleanTextForSpeech(rawSpeech, { maxLength: 2400 });
-    if (!cleaned) return;
-
-    const chunks = chunkSpeechText(cleaned, 220);
-    if (chunks.length === 0) return;
-
-    const synth = window.speechSynthesis;
-    const liveVoices = synth.getVoices();
-    const pool = liveVoices.length > 0 ? liveVoices : availableVoices;
-    if (liveVoices.length > 0 && availableVoices.length === 0) {
-      setAvailableVoices(liveVoices);
-    }
-
-    const chosenVoice = pickNaturalVoice(pool, selectedVoiceUri || null, 'en');
     const sessionId = speechSessionRef.current + 1;
     speechSessionRef.current = sessionId;
-
-    synth.cancel();
+    window.speechSynthesis.cancel();
     setIsSpeaking(true);
+    speakChunksWithSession(rawSpeech, sessionId, () => setIsSpeaking(false));
+  };
 
-    const speakChunk = (index: number) => {
-      if (speechSessionRef.current !== sessionId) return;
-      if (index >= chunks.length) {
-        setIsSpeaking(false);
-        return;
+  const handleToggleTaskDone = async (taskId: string, title: string) => {
+    const nextDone = !completedTaskIds[taskId];
+    setCompletedTaskIds((prev) => ({ ...prev, [taskId]: nextDone }));
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextDone ? 'done' : 'todo' }),
+      });
+      if (!res.ok) throw new Error('task_toggle_failed');
+      if (nextDone) {
+        if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+        setCompanionTapMood('excited');
+        tapTimerRef.current = window.setTimeout(() => setCompanionTapMood(null), 1600);
       }
+      showToast({
+        title: nextDone ? 'Task completed' : 'Task reopened',
+        description: title,
+        tone: nextDone ? 'green' : 'neutral',
+      });
+    } catch {
+      setCompletedTaskIds((prev) => ({ ...prev, [taskId]: !nextDone }));
+      showToast({ title: 'Could not update task', tone: 'red' });
+    }
+  };
 
-      const utterance = new SpeechSynthesisUtterance(chunks[index]);
-      if (chosenVoice) {
-        utterance.voice = chosenVoice;
-        utterance.lang = chosenVoice.lang || 'en-US';
-      } else {
-        utterance.lang = 'en-US';
-      }
-      utterance.rate = voiceRate;
-      utterance.pitch = 1.0;
-
-      utterance.onend = () => {
-        if (speechSessionRef.current !== sessionId) return;
-        speakChunk(index + 1);
-      };
-
-      utterance.onerror = (event) => {
-        if (speechSessionRef.current !== sessionId) return;
-        const code = event?.error;
-        if (code === 'canceled' || code === 'interrupted') {
-          setIsSpeaking(false);
-          return;
-        }
-        setTtsError('Could not finish reading the briefing aloud. Try switching the voice.');
-        setIsSpeaking(false);
-      };
-
-      synth.speak(utterance);
-    };
-
-    speakChunk(0);
+  const handleCompleteRevision = async (revId: string, title: string) => {
+    if (completedRevIds[revId]) return;
+    setCompletedRevIds((prev) => ({ ...prev, [revId]: true }));
+    try {
+      const res = await fetch('/api/study', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'complete_revision',
+          id: revId,
+          confidence_after: 4,
+          schedule_next: true,
+        }),
+      });
+      if (!res.ok) throw new Error('rev_complete_failed');
+      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+      setCompanionTapMood('success');
+      tapTimerRef.current = window.setTimeout(() => setCompanionTapMood(null), 1600);
+      showToast({
+        title: 'Revision completed',
+        description: `${title} · next review scheduled.`,
+        tone: 'green',
+      });
+    } catch {
+      setCompletedRevIds((prev) => ({ ...prev, [revId]: false }));
+      showToast({ title: 'Could not complete revision', tone: 'red' });
+    }
   };
 
   const handleAskSubmit = async (e?: React.FormEvent, presetQuestion?: string) => {
@@ -407,20 +655,22 @@ export function BriefingsWorkspace() {
 
   const latestMorning = reports.find((r) => r.report_type === 'morning') || null;
   const latestNightly = reports.find((r) => r.report_type === 'nightly') || null;
+  const chapterCount = creative?.chapters.length || 1;
+  const chapterProgress = Math.round(((safeChapterIdx + 1) / chapterCount) * 100);
 
   return (
-    <div className="space-y-6">
+    <div className={cn('space-y-5', playerVisible && 'pb-28')}>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--arc-border)] pb-5">
         <div className="min-w-0">
           <div className="arc-mono text-[11px] uppercase tracking-[0.16em] text-[var(--arc-accent-text)]">
-            07:00 Morning &amp; 21:00 Nightly · Executive Desk
+            07:00 Morning &amp; 21:00 Nightly · Living Briefing Desk
           </div>
           <h1 className="font-editorial text-2xl sm:text-3xl font-medium mt-1">
             Daily Briefings
           </h1>
           <p className="text-xs text-[var(--arc-text-muted)] mt-1">
-            Data-grounded morning plans, nightly progress reviews, and saved report history.
+            Data-grounded morning launches, nightly verdicts, live Gmail highlights, and natural voice playback.
           </p>
         </div>
 
@@ -445,23 +695,30 @@ export function BriefingsWorkspace() {
             <Moon className="h-4 w-4 text-[var(--arc-accent-text)]" />
             Generate Nightly
           </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => void handlePushPendingTasksNow()}
+            loading={nudgingTasks}
+            title="Send a privacy-safe pending-task push notification to your devices right now"
+          >
+            <Bell className="h-4 w-4 text-[var(--arc-accent-text)]" />
+            Nudge Tasks
+          </Button>
           {selectedReport && (
             <Button
               type="button"
               size="sm"
-              onClick={() =>
-                isSpeaking
-                  ? stopSpeech()
-                  : speakText(selectedReport.speech_text || selectedReport.summary_text)
-              }
+              onClick={() => (isSpeaking ? stopSpeech(false) : playFromChapter(0))}
             >
               {isSpeaking ? (
                 <>
-                  <Square className="h-3.5 w-3.5" /> Stop Reading
+                  <Pause className="h-3.5 w-3.5" /> Pause Brief
                 </>
               ) : (
                 <>
-                  <Volume2 className="h-4 w-4" /> Read Aloud
+                  <Volume2 className="h-4 w-4" /> Listen
                 </>
               )}
             </Button>
@@ -470,89 +727,129 @@ export function BriefingsWorkspace() {
       </div>
 
       {missingReportNotice && (
-        <div className="rounded border border-[var(--arc-amber)]/35 bg-[var(--arc-amber-soft)] px-3 py-2 text-xs">
+        <div className="rounded-xl border border-[var(--arc-amber)]/35 bg-[var(--arc-amber-soft)] px-3 py-2 text-xs">
           {missingReportNotice}
         </div>
       )}
 
       {ttsError && (
-        <div className="rounded border border-[var(--arc-danger)]/35 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs">
+        <div className="rounded-xl border border-[var(--arc-danger)]/35 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs">
           {ttsError}
         </div>
       )}
 
-      {/* Quick switcher between latest Morning / Nightly + Voice picker */}
+      {/* Switcher Row: Morning/Nightly + Greeting Style + Voice Controls */}
       {(latestMorning || latestNightly || selectedReport) && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {latestMorning && (
-              <button
-                type="button"
-                onClick={() => handleSelectReport(latestMorning)}
-                className={cn(
-                  'inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors',
-                  selectedReport?.id === latestMorning.id
-                    ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
-                    : 'border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-border-strong)]'
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {latestMorning && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectReport(latestMorning)}
+                  className={cn(
+                    'inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-all duration-150',
+                    selectedReport?.id === latestMorning.id
+                      ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)] shadow-sm'
+                      : 'border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-border-strong)]'
+                  )}
+                >
+                  <Sun className="h-3.5 w-3.5" />
+                  Morning · {latestMorning.report_date}
+                </button>
+              )}
+              {latestNightly && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectReport(latestNightly)}
+                  className={cn(
+                    'inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-all duration-150',
+                    selectedReport?.id === latestNightly.id
+                      ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)] shadow-sm'
+                      : 'border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-border-strong)]'
+                  )}
+                >
+                  <Moon className="h-3.5 w-3.5" />
+                  Nightly · {latestNightly.report_date}
+                </button>
+              )}
+            </div>
+
+            {selectedReport && (
+              <div className="arc-liquid-glass flex flex-wrap items-center gap-2 rounded-2xl sm:rounded-full px-2.5 py-1.5 max-w-full">
+                <Volume2 className="h-3.5 w-3.5 shrink-0 text-[var(--arc-accent-text)]" />
+                <Select
+                  aria-label="Briefing voice"
+                  value={selectedVoiceUri}
+                  onChange={(e) =>
+                    writeBriefingPref(
+                      VOICE_URI_STORAGE_KEY,
+                      e.target.value || null
+                    )
+                  }
+                  className="min-h-[34px] h-[34px] w-auto min-w-[155px] max-w-[220px] rounded-full py-1 pl-2.5 pr-7 text-xs"
+                >
+                  <option value="">
+                    {activeVoice && !selectedVoiceUri
+                      ? `Auto · ${formatVoiceLabel(activeVoice)}`
+                      : 'Auto (Best Natural)'}
+                  </option>
+                  {pickerVoices.map((voice) => (
+                    <option key={voice.voiceURI} value={voice.voiceURI}>
+                      {formatVoiceLabel(voice)}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  aria-label="Briefing voice speed"
+                  value={String(voiceRate)}
+                  onChange={(e) =>
+                    writeBriefingPref(VOICE_RATE_STORAGE_KEY, e.target.value)
+                  }
+                  className="min-h-[34px] h-[34px] w-[74px] rounded-full py-1 pl-2.5 pr-6 text-xs tabular-nums"
+                >
+                  {VOICE_RATE_OPTIONS.map((rate) => (
+                    <option key={rate} value={String(rate)}>
+                      {rate}×
+                    </option>
+                  ))}
+                </Select>
+                {availableVoices.length > 0 && (
+                  <Badge tone={activeVoiceIsNatural ? 'green' : 'neutral'}>
+                    {activeVoiceIsNatural ? 'Natural' : 'Standard'}
+                  </Badge>
                 )}
-              >
-                <Sun className="h-3.5 w-3.5" />
-                Morning · {latestMorning.report_date}
-              </button>
-            )}
-            {latestNightly && (
-              <button
-                type="button"
-                onClick={() => handleSelectReport(latestNightly)}
-                className={cn(
-                  'inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors',
-                  selectedReport?.id === latestNightly.id
-                    ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
-                    : 'border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-border-strong)]'
-                )}
-              >
-                <Moon className="h-3.5 w-3.5" />
-                Nightly · {latestNightly.report_date}
-              </button>
+              </div>
             )}
           </div>
 
-          {selectedReport && (
-            <div className="arc-liquid-glass flex flex-wrap items-center gap-2 rounded-2xl sm:rounded-full px-2.5 py-1.5 max-w-full">
-              <Volume2 className="h-3.5 w-3.5 shrink-0 text-[var(--arc-accent-text)]" />
-              <Select
-                aria-label="Briefing voice"
-                value={selectedVoiceUri}
-                onChange={(e) => handleVoiceChange(e.target.value)}
-                className="min-h-[34px] h-[34px] w-auto min-w-[160px] max-w-[230px] rounded-full py-1 pl-2.5 pr-7 text-xs"
-              >
-                <option value="">
-                  {activeVoice && !selectedVoiceUri
-                    ? `Auto · ${formatVoiceLabel(activeVoice)}`
-                    : 'Auto (Best Natural)'}
-                </option>
-                {pickerVoices.map((voice) => (
-                  <option key={voice.voiceURI} value={voice.voiceURI}>
-                    {formatVoiceLabel(voice)}
-                  </option>
-                ))}
-              </Select>
-              <Select
-                aria-label="Briefing voice speed"
-                value={String(voiceRate)}
-                onChange={(e) => handleRateChange(Number(e.target.value))}
-                className="min-h-[34px] h-[34px] w-[74px] rounded-full py-1 pl-2.5 pr-6 text-xs tabular-nums"
-              >
-                {VOICE_RATE_OPTIONS.map((rate) => (
-                  <option key={rate} value={String(rate)}>
-                    {rate}×
-                  </option>
-                ))}
-              </Select>
-              {availableVoices.length > 0 && (
-                <Badge tone={activeVoiceIsNatural ? 'green' : 'neutral'}>
-                  {activeVoiceIsNatural ? 'Natural' : 'Standard'}
-                </Badge>
+          {selectedReport && creative && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="arc-mono text-[10px] uppercase tracking-wider text-[var(--arc-text-muted)] mr-1">
+                Style:
+              </span>
+              {PERSONA_OPTIONS.map((opt) => {
+                const active = personaChoice === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => writeBriefingPref(PERSONA_STORAGE_KEY, opt.value)}
+                    className={cn(
+                      'rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-all duration-150',
+                      active
+                        ? 'border-[var(--arc-accent)] bg-[var(--arc-accent)] text-[#222222] shadow-sm'
+                        : 'border-[var(--arc-border)] bg-[var(--arc-surface)]/80 text-[var(--arc-text-secondary)] hover:border-[var(--arc-border-strong)]'
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+              {personaChoice === 'auto' && (
+                <span className="text-[11px] text-[var(--arc-text-muted)] ml-1">
+                  → <strong className="text-[var(--arc-text)]">{creative.personaLabel}</strong> ({creative.autoReason})
+                </span>
               )}
             </div>
           )}
@@ -560,16 +857,16 @@ export function BriefingsWorkspace() {
       )}
 
       {selectedReport && availableVoices.length > 0 && !activeVoiceIsNatural && (
-        <p className="text-[11px] text-[var(--arc-text-muted)] -mt-3">
-          Tip: Your browser only exposed standard OS voices here. Open ARC in Microsoft Edge (free Online Natural voices) or install an Enhanced voice on macOS/iOS for the most human briefing voice.
+        <p className="text-[11px] text-[var(--arc-text-muted)] -mt-2">
+          Tip: Open ARC in Microsoft Edge for free built-in Online Natural voices (Neerja / Aria), or install an Enhanced voice on macOS/iOS.
         </p>
       )}
 
-      {!selectedReport ? (
+      {!selectedReport || !creative ? (
         <EmptyState
           icon={<FileText className="h-6 w-6" />}
           title="No daily briefings generated yet"
-          description="Generate your first Morning Briefing or Nightly Review above, or configure automatic scheduled Web Push notifications in Settings."
+          description="Generate your first Morning Launch or Nightly Debrief above, or configure automatic scheduled Web Push notifications in Settings."
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <Button
@@ -578,7 +875,7 @@ export function BriefingsWorkspace() {
                 onClick={() => void handleGenerate('morning')}
                 loading={generatingType === 'morning'}
               >
-                <Sun className="h-4 w-4" /> Generate Morning Briefing
+                <Sun className="h-4 w-4" /> Generate Morning Launch
               </Button>
               <Button
                 type="button"
@@ -587,7 +884,7 @@ export function BriefingsWorkspace() {
                 onClick={() => void handleGenerate('nightly')}
                 loading={generatingType === 'nightly'}
               >
-                <Moon className="h-4 w-4" /> Generate Nightly Review
+                <Moon className="h-4 w-4" /> Generate Nightly Debrief
               </Button>
             </div>
           }
@@ -596,42 +893,124 @@ export function BriefingsWorkspace() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Primary Report View */}
           <div className="lg:col-span-8 space-y-5 min-w-0">
-            {/* Editorial Overview + First Priority */}
-            <Card className="space-y-4">
+            {/* Living Anchor Hero Card */}
+            <Card className="space-y-4 overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone="accent">
                     {selectedReport.report_type === 'morning'
-                      ? 'Morning Briefing'
-                      : 'Nightly Review'}
+                      ? 'Morning Launch'
+                      : 'Nightly Debrief'}
                   </Badge>
+                  <Badge tone={creative.dayTheme.tone}>{creative.dayTheme.label}</Badge>
                   <Badge tone="neutral">{selectedReport.report_date}</Badge>
-                  <Badge tone="neutral">{selectedReport.timezone}</Badge>
-                  <Badge tone="neutral">{selectedReport.generated_by}</Badge>
+                  <Badge tone="neutral">{creative.personaLabel}</Badge>
                 </div>
                 <span className="text-[11px] text-[var(--arc-text-muted)]">
                   Updated {new Date(selectedReport.updated_at).toLocaleString()}
                 </span>
               </div>
 
-              <h2 className="font-editorial text-xl sm:text-2xl font-medium">
-                {selectedReport.title}
-              </h2>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                <button
+                  type="button"
+                  onClick={triggerCompanionWink}
+                  aria-label="ARC briefing anchor mascot"
+                  className="shrink-0 self-start sm:self-center rounded-2xl bg-[var(--arc-surface-elevated)] border border-[var(--arc-border)] p-2.5 cursor-pointer transition-transform duration-150 hover:scale-105 active:scale-95"
+                >
+                  <ArcCompanion state={companionMood} className="h-16 w-16 sm:h-20 sm:w-20" />
+                </button>
 
-              <p className="text-sm leading-relaxed text-[var(--arc-text-muted)]">
-                {selectedReport.summary_text}
-              </p>
-
-              {selectedReport.recommended_first_priority && (
-                <div className="rounded border-l-4 border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] px-4 py-3">
-                  <div className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-accent-text)]">
-                    Recommended First Priority
+                <div className="min-w-0 space-y-1.5 flex-1">
+                  <h2 className="font-editorial text-xl sm:text-2xl font-medium leading-snug">
+                    {creative.greeting}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--arc-text-muted)] leading-relaxed">
+                    {creative.dayTheme.summary}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Link
+                      href="/study"
+                      className="arc-glass-btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
+                    >
+                      <Play className="h-3 w-3" /> Start Focus
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => playFromChapter(0)}
+                      className="arc-glass-btn-secondary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" />
+                      Play {creative.chapters.length} chapter{creative.chapters.length === 1 ? '' : 's'}
+                    </button>
                   </div>
-                  <p className="mt-1 text-sm font-medium text-[var(--arc-text)]">
-                    {selectedReport.recommended_first_priority}
+                </div>
+              </div>
+
+              {/* Bold Move + Biggest Trap */}
+              <div className={cn('grid grid-cols-1 gap-3', creative.biggestTrap && 'md:grid-cols-2')}>
+                <div className="rounded-xl border-l-4 border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] px-4 py-3">
+                  <div className="flex items-center gap-1.5 arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-accent-text)]">
+                    <Zap className="h-3 w-3" /> One Bold Move
+                  </div>
+                  <p className="mt-1 text-xs sm:text-sm font-medium text-[var(--arc-text)] leading-relaxed">
+                    {creative.oneBoldMove}
                   </p>
                 </div>
+
+                {creative.biggestTrap && (
+                  <div className="rounded-xl border-l-4 border-[var(--arc-amber)] bg-[var(--arc-amber-soft)] px-4 py-3">
+                    <div className="flex items-center gap-1.5 arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-amber)]">
+                      <ShieldAlert className="h-3 w-3" /> Watch Out
+                    </div>
+                    <p className="mt-1 text-xs sm:text-sm font-medium text-[var(--arc-text)] leading-relaxed">
+                      {creative.biggestTrap}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Morning ↔ Nightly Story Arc */}
+              {creative.morningVerdict && (
+                <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-4 py-3 flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-1.5 arc-mono text-[10px] uppercase tracking-wider text-[var(--arc-accent-text)]">
+                      <Flame className="h-3 w-3" /> Morning → Nightly Check
+                    </div>
+                    <div className="text-sm font-semibold">{creative.morningVerdict.headline}</div>
+                    <p className="text-xs text-[var(--arc-text-muted)]">{creative.morningVerdict.detail}</p>
+                  </div>
+                  <Badge
+                    tone={
+                      creative.morningVerdict.status === 'nailed'
+                        ? 'green'
+                        : creative.morningVerdict.status === 'partial'
+                          ? 'accent'
+                          : creative.morningVerdict.status === 'pending'
+                            ? 'amber'
+                            : 'neutral'
+                    }
+                  >
+                    {creative.morningVerdict.status === 'nailed'
+                      ? 'Nailed it'
+                      : creative.morningVerdict.status === 'partial'
+                        ? 'Progress'
+                        : creative.morningVerdict.status === 'pending'
+                          ? 'Open'
+                          : 'No AM brief'}
+                  </Badge>
+                </div>
               )}
+
+              {/* Mood-matched quote */}
+              <div className="border-t border-[var(--arc-border)] pt-3 flex flex-wrap items-baseline justify-between gap-2">
+                <p className="font-editorial italic text-xs sm:text-sm text-[var(--arc-text-secondary)]">
+                  &ldquo;{creative.quote.text}&rdquo;
+                </p>
+                <span className="arc-mono text-[10px] uppercase tracking-wider text-[var(--arc-text-muted)] shrink-0">
+                  — {creative.quote.author}
+                </span>
+              </div>
             </Card>
 
             {/* Attention Areas */}
@@ -656,9 +1035,22 @@ export function BriefingsWorkspace() {
                   <CalendarDays className="h-4 w-4 text-[var(--arc-accent-text)]" />
                   Calendar &amp; Time Windows
                 </div>
-                <Badge tone="neutral">
-                  {selectedReport.sections.calendarSummary.events.length} events
-                </Badge>
+                <div className="flex items-center gap-2">
+                  <Badge tone="neutral">
+                    {selectedReport.sections.calendarSummary.events.length} events
+                  </Badge>
+                  {selectedReport.sections.calendarSummary.conflicts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleAskSubmit(undefined, 'How should I resolve my calendar conflicts today?')
+                      }
+                      className="text-[11px] text-[var(--arc-accent-text)] hover:underline cursor-pointer"
+                    >
+                      Ask fix
+                    </button>
+                  )}
+                </div>
               </div>
               <p className="text-xs text-[var(--arc-text-muted)]">
                 {selectedReport.sections.calendarSummary.headline}
@@ -669,7 +1061,7 @@ export function BriefingsWorkspace() {
                   {selectedReport.sections.calendarSummary.events.map((ev, i) => (
                     <div
                       key={`${ev.summary}-${i}`}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2 text-xs"
                     >
                       <div className="min-w-0">
                         <div className="font-medium truncate">{ev.summary}</div>
@@ -685,7 +1077,7 @@ export function BriefingsWorkspace() {
               )}
 
               {selectedReport.sections.calendarSummary.conflicts.length > 0 && (
-                <div className="rounded border border-[var(--arc-danger)]/35 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs">
+                <div className="rounded-xl border border-[var(--arc-danger)]/35 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs">
                   <div className="font-semibold">Schedule Conflicts:</div>
                   <ul className="mt-1 list-disc pl-4 space-y-0.5">
                     {selectedReport.sections.calendarSummary.conflicts.map((c, idx) => (
@@ -719,20 +1111,41 @@ export function BriefingsWorkspace() {
                 {selectedReport.sections.prioritiesAndTasks.topThree.length > 0 && (
                   <div>
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)] mb-1">
-                      Top Priorities
+                      Top Priorities (tap to tick)
                     </div>
-                    <ul className="space-y-1 text-xs">
-                      {selectedReport.sections.prioritiesAndTasks.topThree.map((t) => (
-                        <li
-                          key={t.id}
-                          className="flex items-center justify-between gap-2 rounded border border-[var(--arc-border)] px-2.5 py-1.5"
-                        >
-                          <span className="truncate">{t.title}</span>
-                          <Badge tone={t.priority === 'urgent' || t.priority === 'high' ? 'accent' : 'neutral'}>
-                            {t.priority}
-                          </Badge>
-                        </li>
-                      ))}
+                    <ul className="space-y-1.5 text-xs">
+                      {selectedReport.sections.prioritiesAndTasks.topThree.map((t) => {
+                        const done = Boolean(completedTaskIds[t.id]);
+                        return (
+                          <li
+                            key={t.id}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-1.5"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleTaskDone(t.id, t.title)}
+                              className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                            >
+                              <span
+                                className={cn(
+                                  'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
+                                  done
+                                    ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-white'
+                                    : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface)]'
+                                )}
+                              >
+                                {done && <Check className="h-3 w-3" />}
+                              </span>
+                              <span className={cn('truncate', done && 'line-through opacity-60')}>
+                                {t.title}
+                              </span>
+                            </button>
+                            <Badge tone={t.priority === 'urgent' || t.priority === 'high' ? 'accent' : 'neutral'}>
+                              {t.priority}
+                            </Badge>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}
@@ -743,11 +1156,32 @@ export function BriefingsWorkspace() {
                       Overdue ({selectedReport.sections.prioritiesAndTasks.overdue.length})
                     </div>
                     <ul className="space-y-1 text-xs">
-                      {selectedReport.sections.prioritiesAndTasks.overdue.slice(0, 5).map((t) => (
-                        <li key={t.id} className="truncate text-[var(--arc-text-muted)]">
-                          • {t.title} {t.dueDate ? `(${t.dueDate})` : ''}
-                        </li>
-                      ))}
+                      {selectedReport.sections.prioritiesAndTasks.overdue.slice(0, 5).map((t) => {
+                        const done = Boolean(completedTaskIds[t.id]);
+                        return (
+                          <li key={t.id}>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleTaskDone(t.id, t.title)}
+                              className="flex items-center gap-2 w-full text-left text-[var(--arc-text-muted)] hover:text-[var(--arc-text)] cursor-pointer"
+                            >
+                              <span
+                                className={cn(
+                                  'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                                  done
+                                    ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-white'
+                                    : 'border-[var(--arc-danger)]/50'
+                                )}
+                              >
+                                {done && <Check className="h-2.5 w-2.5" />}
+                              </span>
+                              <span className={cn('truncate', done && 'line-through opacity-60')}>
+                                {t.title} {t.dueDate ? `(${t.dueDate})` : ''}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}
@@ -772,11 +1206,19 @@ export function BriefingsWorkspace() {
                   </Badge>
                 </div>
 
-                <div className="text-xs text-[var(--arc-text-muted)]">
-                  Recorded focus sessions today:{' '}
-                  <strong className="text-[var(--arc-text)]">
-                    {selectedReport.sections.studySummary.sessionsRecordedCount}
-                  </strong>
+                <div className="text-xs text-[var(--arc-text-muted)] flex items-center justify-between gap-2">
+                  <span>
+                    Focus sessions today:{' '}
+                    <strong className="text-[var(--arc-text)]">
+                      {selectedReport.sections.studySummary.sessionsRecordedCount}
+                    </strong>
+                  </span>
+                  <Link
+                    href="/study"
+                    className="text-[11px] font-medium text-[var(--arc-accent-text)] hover:underline"
+                  >
+                    Open Timer →
+                  </Link>
                 </div>
 
                 {selectedReport.sections.studySummary.dueRevisions.length > 0 && (
@@ -784,13 +1226,35 @@ export function BriefingsWorkspace() {
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)] mb-1">
                       Due Revisions
                     </div>
-                    <ul className="space-y-1 text-xs">
-                      {selectedReport.sections.studySummary.dueRevisions.slice(0, 5).map((r) => (
-                        <li key={r.id} className="flex items-center justify-between gap-2">
-                          <span className="truncate">{r.title}</span>
-                          {r.overdue && <Badge tone="red">Overdue</Badge>}
-                        </li>
-                      ))}
+                    <ul className="space-y-1.5 text-xs">
+                      {selectedReport.sections.studySummary.dueRevisions.slice(0, 5).map((r) => {
+                        const done = Boolean(completedRevIds[r.id]);
+                        return (
+                          <li key={r.id} className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleCompleteRevision(r.id, r.title)}
+                              className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                            >
+                              <span
+                                className={cn(
+                                  'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                                  done
+                                    ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-white'
+                                    : 'border-[var(--arc-border-strong)]'
+                                )}
+                              >
+                                {done && <Check className="h-2.5 w-2.5" />}
+                              </span>
+                              <span className={cn('truncate', done && 'line-through opacity-60')}>
+                                {r.title}
+                              </span>
+                            </button>
+                            {r.overdue && !done && <Badge tone="red">Overdue</Badge>}
+                            {done && <Badge tone="green">Done</Badge>}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}
@@ -870,37 +1334,90 @@ export function BriefingsWorkspace() {
               </Card>
 
               <Card className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-semibold">
                     <Mail className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                    Important Messages (Gmail)
+                    Email Highlights (Gmail)
                   </div>
-                  <Badge tone={selectedReport.sections.gmailHighlights.connected ? 'green' : 'neutral'}>
-                    {selectedReport.sections.gmailHighlights.connected
-                      ? 'Connected'
-                      : 'Not Connected'}
-                  </Badge>
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone={selectedReport.sections.gmailHighlights.connected ? 'green' : 'neutral'}>
+                      {selectedReport.sections.gmailHighlights.connected
+                        ? 'Synced'
+                        : 'Not Connected'}
+                    </Badge>
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerate(selectedReport.report_type)}
+                      disabled={generatingType !== null}
+                      aria-label="Refresh Gmail and regenerate briefing"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-accent)] cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={cn(
+                          'h-3 w-3',
+                          generatingType === selectedReport.report_type && 'animate-spin'
+                        )}
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 <p className="text-xs text-[var(--arc-text-muted)]">
                   {selectedReport.sections.gmailHighlights.statusNote}
                 </p>
 
-                {selectedReport.sections.gmailHighlights.messages.length > 0 && (
-                  <div className="space-y-1.5">
-                    {selectedReport.sections.gmailHighlights.messages.map((m) => (
-                      <div
-                        key={m.id}
-                        className="rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-2 text-xs"
-                      >
-                        <div className="font-medium truncate">{m.subject}</div>
-                        <div className="text-[11px] text-[var(--arc-text-muted)] truncate">
-                          {m.from}
+                {selectedReport.sections.gmailHighlights.messages.length > 0 ? (
+                  <div className="space-y-2 max-h-[320px] overflow-y-auto pr-0.5">
+                    {selectedReport.sections.gmailHighlights.messages.map((m) => {
+                      const cat = GMAIL_CATEGORY_META[m.category || 'fyi'] || GMAIL_CATEGORY_META.fyi;
+                      return (
+                        <div
+                          key={m.id}
+                          className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2 text-xs space-y-1"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {m.isUnread !== false && (
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full bg-[var(--arc-accent)]"
+                                  aria-label="Unread"
+                                />
+                              )}
+                              <span className="font-medium truncate">{m.subject}</span>
+                            </div>
+                            <Badge tone={cat.tone} className="shrink-0">
+                              {cat.label}
+                            </Badge>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--arc-text-muted)]">
+                            <span className="truncate">{m.from}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleAskSubmit(undefined, `Summarize what matters in the email "${m.subject}"`)
+                              }
+                              className="shrink-0 text-[var(--arc-accent-text)] hover:underline cursor-pointer"
+                            >
+                              Ask
+                            </button>
+                          </div>
+                          {m.snippet && (
+                            <p className="text-[11px] text-[var(--arc-text-muted)] line-clamp-2 leading-relaxed">
+                              {m.snippet}
+                            </p>
+                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
-                )}
+                ) : !selectedReport.sections.gmailHighlights.connected ? (
+                  <Link
+                    href="/settings"
+                    className="inline-flex text-xs font-medium text-[var(--arc-accent-text)] hover:underline"
+                  >
+                    Connect Gmail in Settings →
+                  </Link>
+                ) : null}
               </Card>
             </div>
 
@@ -973,7 +1490,7 @@ export function BriefingsWorkspace() {
                   'What should I do first?',
                   'Any calendar conflicts?',
                   'How is my study progress?',
-                  'Any LeadSense follow-ups?',
+                  'Any important emails?',
                 ].map((preset) => (
                   <button
                     key={preset}
@@ -1004,7 +1521,7 @@ export function BriefingsWorkspace() {
                   {qaHistory.map((item) => (
                     <div
                       key={item.id}
-                      className="rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 space-y-1.5"
+                      className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 space-y-1.5"
                     >
                       <div className="text-[11px] font-semibold text-[var(--arc-accent-text)]">
                         {item.question}
@@ -1016,7 +1533,7 @@ export function BriefingsWorkspace() {
                         </Badge>
                         <button
                           type="button"
-                          onClick={() => speakText(item.speechText)}
+                          onClick={() => speakSingleText(item.speechText)}
                           className="inline-flex items-center gap-1 text-[11px] text-[var(--arc-accent-text)] hover:underline cursor-pointer"
                         >
                           <Volume2 className="h-3 w-3" /> Read answer
@@ -1042,7 +1559,7 @@ export function BriefingsWorkspace() {
                       type="button"
                       onClick={() => handleSelectReport(rep)}
                       className={cn(
-                        'w-full text-left rounded border px-3 py-2 text-xs cursor-pointer transition-colors',
+                        'w-full text-left rounded-xl border px-3 py-2 text-xs cursor-pointer transition-colors',
                         active
                           ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)]'
                           : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-border-strong)]'
@@ -1063,6 +1580,98 @@ export function BriefingsWorkspace() {
               </div>
             </Card>
           </div>
+        </div>
+      )}
+
+      {/* Floating Mini Podcast / Chapter Audio Player */}
+      {playerVisible && creative && currentChapter && (
+        <div
+          role="region"
+          aria-label="Briefing audio player"
+          className="arc-liquid-glass-panel fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[min(94vw,680px)] rounded-2xl p-3 shadow-xl border border-[var(--arc-border-strong)]"
+        >
+          <div className="flex items-center gap-3">
+            <ArcCompanion
+              state={isSpeaking ? currentChapter.mood : 'idle'}
+              className="h-9 w-9 shrink-0"
+              preserveGrain={false}
+            />
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold truncate">
+                  {currentChapter.label} · {creative.personaLabel}
+                </span>
+                <span className="arc-mono text-[10px] text-[var(--arc-text-muted)] shrink-0">
+                  {safeChapterIdx + 1}/{creative.chapters.length}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--arc-border)]">
+                <div
+                  className="h-full rounded-full bg-[var(--arc-accent)] transition-all duration-300"
+                  style={{ width: `${chapterProgress}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                aria-label="Previous chapter"
+                disabled={safeChapterIdx <= 0}
+                onClick={() => playFromChapter(safeChapterIdx - 1)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-accent)] disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label={isSpeaking ? 'Pause briefing' : 'Resume briefing'}
+                onClick={() =>
+                  isSpeaking ? stopSpeech(false) : playFromChapter(safeChapterIdx)
+                }
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--arc-accent)] text-[#222222] shadow cursor-pointer"
+              >
+                {isSpeaking ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                aria-label="Next chapter"
+                disabled={safeChapterIdx >= creative.chapters.length - 1}
+                onClick={() => playFromChapter(safeChapterIdx + 1)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-accent)] disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Close audio player"
+                onClick={() => stopSpeech(true)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] hover:text-[var(--arc-danger)] cursor-pointer"
+              >
+                <Square className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {creative.chapters.length > 1 && (
+            <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
+              {creative.chapters.map((ch, idx) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => playFromChapter(idx)}
+                  className={cn(
+                    'shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium cursor-pointer transition-colors',
+                    idx === safeChapterIdx
+                      ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
+                      : 'border-[var(--arc-border)] bg-[var(--arc-surface)]/70 text-[var(--arc-text-muted)] hover:text-[var(--arc-text)]'
+                  )}
+                >
+                  {ch.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
