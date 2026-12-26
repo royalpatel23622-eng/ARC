@@ -188,60 +188,60 @@ function buildGreetingLine(
       morning: [
         'Mission launch, Boss — your board is briefed.',
         'Good morning, Boss. Signal clear, plan locked.',
-        'Desk is clear and coffee’s optional — let’s move.',
+        'Good morning, Boss. Desk is clear and coffee’s optional — let’s move.',
       ],
       nightly: [
-        'Evening debrief ready. Let’s score the day.',
+        'Good evening, Boss. Debrief ready — let’s score the day.',
         'Good evening, Boss. Closing the loop on today.',
-        'Nightly readout logged — sharp and honest.',
+        'Nightly readout logged, Boss — sharp and honest.',
       ],
     },
     witty: {
       morning: [
-        'Rise and conquer — your tasks didn’t finish themselves overnight.',
+        'Rise and conquer, Boss — your tasks didn’t finish themselves overnight.',
         'Morning, Boss. I brought coffee-grade honesty and zero fluff.',
-        'Plot twist: today’s actually a great day to crush the backlog.',
+        'Plot twist, Boss: today’s actually a great day to crush the backlog.',
       ],
       nightly: [
         'Time for the plot summary, Boss — let’s see who won today.',
-        'Curtain call! Receipts from today are officially in.',
-        'Evening audit time — no judgment, just slightly raised eyebrows.',
+        'Curtain call, Boss! Receipts from today are officially in.',
+        'Evening audit time, Boss — no judgment, just slightly raised eyebrows.',
       ],
     },
     calm: {
       morning: [
-        'Take one clean breath. One strong block changes the whole day.',
+        'Good morning, Boss. Take one clean breath — one strong block changes the day.',
         'Good morning, Boss. Steady pace, sharp focus, zero panic.',
-        'Slow is smooth, and smooth is fast — start with one win.',
+        'Morning, Boss. Slow is smooth, and smooth is fast — start with one win.',
       ],
       nightly: [
         'Breathe out, Boss. Today is done — let’s sort tomorrow gently.',
-        'Quiet wrap-up. Progress counts even when it feels messy.',
-        'Good night soon. Let’s close open loops and rest properly.',
+        'Quiet wrap-up, Boss. Progress counts even when it feels messy.',
+        'Good night soon, Boss. Let’s close open loops and rest properly.',
       ],
     },
     flash: {
       morning: [
-        'Packed day — 30-second speed brief, straight to the move.',
+        'Packed day, Boss — 30-second speed brief, straight to the move.',
         'No fluff, Boss. High-traffic calendar ahead — eyes up.',
-        'Rapid brief: hit the priority, dodge the clash, keep moving.',
+        'Rapid brief, Boss: hit the priority, dodge the clash, keep moving.',
       ],
       nightly: [
-        'Quick verdict — what landed, what rolled, what’s first tomorrow.',
-        '30-second wrap: score locked, tomorrow queued.',
-        'Fast debrief before you power down.',
+        'Quick verdict, Boss — what landed, what rolled, what’s first tomorrow.',
+        '30-second wrap, Boss: score locked, tomorrow queued.',
+        'Fast debrief, Boss, before you power down.',
       ],
     },
     victory: {
       morning: [
         'Momentum looks good on you, Boss. Let’s stack another win.',
-        'You’re walking in hot today — keep the engine humming.',
-        'Strong energy on the board. Let’s turn it into a statement day.',
+        'You’re walking in hot today, Boss — keep the engine humming.',
+        'Strong energy on the board, Boss. Let’s turn it into a statement day.',
       ],
       nightly: [
         'Big day, Boss — you actually backed up the talk.',
-        'Gold-star debrief unlocked. Take a bow, then rest.',
-        'Certified heater of a day. Tomorrow gets the tailwind.',
+        'Gold-star debrief unlocked, Boss. Take a bow, then rest.',
+        'Certified heater of a day, Boss. Tomorrow gets the tailwind.',
       ],
     },
   };

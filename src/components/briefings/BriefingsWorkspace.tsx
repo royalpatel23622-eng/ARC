@@ -216,7 +216,18 @@ export function BriefingsWorkspace() {
   const speechSessionRef = useRef(0);
   const tapTimerRef = useRef<number | null>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
-  const audioCacheRef = useRef<Map<string, string>>(new Map());
+  const audioCacheRef = useRef<
+    Map<string, { url: string; provider: 'cartesia' | 'google' }>
+  >(new Map());
+  const inFlightAudioRef = useRef<
+    Map<
+      string,
+      Promise<{
+        url: string;
+        provider: 'cartesia' | 'google';
+      } | { fallback: true; reason?: string }>
+    >
+  >(new Map());
   const cartesiaExhaustedRef = useRef(false);
   const fallbackToastShownRef = useRef(false);
 
@@ -299,7 +310,8 @@ export function BriefingsWorkspace() {
         activeAudioRef.current.pause();
         activeAudioRef.current = null;
       }
-      for (const objectUrl of cache.values()) {
+      const uniqueUrls = new Set(Array.from(cache.values()).map((entry) => entry.url));
+      for (const objectUrl of uniqueUrls) {
         URL.revokeObjectURL(objectUrl);
       }
       cache.clear();
@@ -559,6 +571,92 @@ export function BriefingsWorkspace() {
     [availableVoices, selectedVoiceUri, voiceRate]
   );
 
+  const resolveCloudAudio = useCallback(
+    (
+      rawText: string
+    ): Promise<
+      | { url: string; provider: 'cartesia' | 'google' }
+      | { fallback: true; reason?: string }
+    > | null => {
+      const cleaned = cleanTextForSpeech(rawText, { maxLength: 1200 });
+      if (!cleaned) return null;
+
+      const anyCloudConfigured = cartesiaConfigured || googleCloudConfigured;
+      const requestedConfigured =
+        ttsEngineChoice === 'cartesia'
+          ? cartesiaConfigured
+          : ttsEngineChoice === 'google'
+            ? googleCloudConfigured
+            : anyCloudConfigured;
+      const shouldTryCloud =
+        ttsEngineChoice !== 'browser' &&
+        requestedConfigured &&
+        !(ttsEngineChoice === 'auto' && cartesiaExhaustedRef.current);
+
+      if (!shouldTryCloud) return null;
+
+      const preferredProvider: 'auto' | 'cartesia' | 'google' =
+        ttsEngineChoice === 'cartesia' || ttsEngineChoice === 'google'
+          ? ttsEngineChoice
+          : 'auto';
+      const clientCacheKey = `${preferredProvider}:${cleaned}`;
+
+      const cached = audioCacheRef.current.get(clientCacheKey);
+      if (cached) {
+        return Promise.resolve(cached);
+      }
+
+      const existingPromise = inFlightAudioRef.current.get(clientCacheKey);
+      if (existingPromise) {
+        return existingPromise;
+      }
+
+      const requestPromise = (async (): Promise<
+        | { url: string; provider: 'cartesia' | 'google' }
+        | { fallback: true; reason?: string }
+      > => {
+        try {
+          const res = await fetch('/api/briefings/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: cleaned, preferredProvider }),
+          });
+
+          const contentType = res.headers.get('content-type') || '';
+          const respProvider: 'cartesia' | 'google' =
+            res.headers.get('x-arc-tts-provider') === 'google'
+              ? 'google'
+              : 'cartesia';
+
+          if (res.ok && contentType.startsWith('audio/')) {
+            const blob = await res.blob();
+            if (blob.size > 0) {
+              const url = URL.createObjectURL(blob);
+              const entry = { url, provider: respProvider };
+              audioCacheRef.current.set(clientCacheKey, entry);
+              audioCacheRef.current.set(`${respProvider}:${cleaned}`, entry);
+              return entry;
+            }
+            return { fallback: true, reason: 'empty_audio' };
+          }
+
+          const data = (await res.json().catch(() => null)) as {
+            reason?: string;
+          } | null;
+          return { fallback: true, reason: data?.reason };
+        } catch {
+          return { fallback: true, reason: 'network_error' };
+        } finally {
+          inFlightAudioRef.current.delete(clientCacheKey);
+        }
+      })();
+
+      inFlightAudioRef.current.set(clientCacheKey, requestPromise);
+      return requestPromise;
+    },
+    [cartesiaConfigured, googleCloudConfigured, ttsEngineChoice]
+  );
+
   const speakWithFallback = useCallback(
     async (rawText: string, sessionId: number, onComplete: () => void) => {
       const cleaned = cleanTextForSpeech(rawText, { maxLength: 1200 });
@@ -578,114 +676,19 @@ export function BriefingsWorkspace() {
         speakChunksWithSession(rawText, sessionId, onComplete);
       };
 
-      const anyCloudConfigured = cartesiaConfigured || googleCloudConfigured;
-      const requestedConfigured =
-        ttsEngineChoice === 'cartesia'
-          ? cartesiaConfigured
-          : ttsEngineChoice === 'google'
-            ? googleCloudConfigured
-            : anyCloudConfigured;
-      const shouldTryCloud =
-        ttsEngineChoice !== 'browser' &&
-        requestedConfigured &&
-        !(ttsEngineChoice === 'auto' && cartesiaExhaustedRef.current);
-
-      if (!shouldTryCloud) {
+      const cloudPromise = resolveCloudAudio(rawText);
+      if (!cloudPromise) {
         playBrowserVoice();
         return;
       }
 
-      const preferredProvider: 'auto' | 'cartesia' | 'google' =
-        ttsEngineChoice === 'cartesia' || ttsEngineChoice === 'google'
-          ? ttsEngineChoice
-          : 'auto';
-      const clientCacheKey = `${preferredProvider}:${cleaned}`;
+      const result = await cloudPromise;
+      if (speechSessionRef.current !== sessionId) return;
 
-      const playCachedUrl = (
-        audioUrl: string,
-        provider: 'cartesia' | 'google' = 'cartesia'
-      ): boolean => {
-        if (speechSessionRef.current !== sessionId) return true;
-        try {
-          if (activeAudioRef.current) {
-            activeAudioRef.current.onended = null;
-            activeAudioRef.current.onerror = null;
-            activeAudioRef.current.pause();
-          }
-          const audio = new Audio(audioUrl);
-          audio.playbackRate = voiceRate;
-          activeAudioRef.current = audio;
-          setActiveAudioProvider(provider);
-
-          audio.onended = () => {
-            if (speechSessionRef.current !== sessionId) return;
-            if (activeAudioRef.current === audio) activeAudioRef.current = null;
-            onComplete();
-          };
-          audio.onerror = () => {
-            if (speechSessionRef.current !== sessionId) return;
-            if (activeAudioRef.current === audio) activeAudioRef.current = null;
-            playBrowserVoice();
-          };
-
-          void audio.play().catch(() => {
-            if (speechSessionRef.current !== sessionId) return;
-            if (activeAudioRef.current === audio) activeAudioRef.current = null;
-            playBrowserVoice();
-          });
-          return true;
-        } catch {
-          return false;
-        }
-      };
-
-      const cachedUrl = audioCacheRef.current.get(clientCacheKey);
-      if (
-        cachedUrl &&
-        playCachedUrl(
-          cachedUrl,
-          preferredProvider === 'google' ? 'google' : 'cartesia'
-        )
-      ) {
-        return;
-      }
-
-      try {
-        const res = await fetch('/api/briefings/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: cleaned, preferredProvider }),
-        });
-
-        if (speechSessionRef.current !== sessionId) return;
-
-        const contentType = res.headers.get('content-type') || '';
-        const respProvider =
-          res.headers.get('x-arc-tts-provider') === 'google'
-            ? 'google'
-            : 'cartesia';
-        if (res.ok && contentType.startsWith('audio/')) {
-          const blob = await res.blob();
-          if (speechSessionRef.current !== sessionId) return;
-          if (blob.size > 0) {
-            const url = URL.createObjectURL(blob);
-            audioCacheRef.current.set(clientCacheKey, url);
-            audioCacheRef.current.set(`${respProvider}:${cleaned}`, url);
-            if (playCachedUrl(url, respProvider)) return;
-          }
-          playBrowserVoice();
-          return;
-        }
-
-        const data = (await res.json().catch(() => null)) as {
-          fallback?: boolean;
-          reason?: string;
-          message?: string;
-        } | null;
-
+      if ('fallback' in result) {
         if (
-          data?.reason === 'quota_exhausted' ||
-          data?.reason === 'auth_failed'
+          result.reason === 'quota_exhausted' ||
+          result.reason === 'auth_failed'
         ) {
           if (ttsEngineChoice === 'auto') {
             cartesiaExhaustedRef.current = true;
@@ -696,7 +699,7 @@ export function BriefingsWorkspace() {
             showToast({
               title: 'Switched to free natural voice',
               description:
-                data.reason === 'quota_exhausted'
+                result.reason === 'quota_exhausted'
                   ? 'Cloud voice limit reached — continuing seamlessly with your free browser voice.'
                   : 'Cloud voice unavailable — continuing with your free browser voice.',
               tone: 'amber',
@@ -704,11 +707,41 @@ export function BriefingsWorkspace() {
           }
         }
         playBrowserVoice();
+        return;
+      }
+
+      try {
+        if (activeAudioRef.current) {
+          activeAudioRef.current.onended = null;
+          activeAudioRef.current.onerror = null;
+          activeAudioRef.current.pause();
+        }
+        const audio = new Audio(result.url);
+        audio.playbackRate = voiceRate;
+        activeAudioRef.current = audio;
+        setActiveAudioProvider(result.provider);
+
+        audio.onended = () => {
+          if (speechSessionRef.current !== sessionId) return;
+          if (activeAudioRef.current === audio) activeAudioRef.current = null;
+          onComplete();
+        };
+        audio.onerror = () => {
+          if (speechSessionRef.current !== sessionId) return;
+          if (activeAudioRef.current === audio) activeAudioRef.current = null;
+          playBrowserVoice();
+        };
+
+        void audio.play().catch(() => {
+          if (speechSessionRef.current !== sessionId) return;
+          if (activeAudioRef.current === audio) activeAudioRef.current = null;
+          playBrowserVoice();
+        });
       } catch {
         playBrowserVoice();
       }
     },
-    [cartesiaConfigured, googleCloudConfigured, showToast, speakChunksWithSession, ttsEngineChoice, voiceRate]
+    [resolveCloudAudio, showToast, speakChunksWithSession, ttsEngineChoice, voiceRate]
   );
 
   const playFromChapter = useCallback(
@@ -735,6 +768,20 @@ export function BriefingsWorkspace() {
       setPlayerVisible(true);
       setIsSpeaking(true);
 
+      const prefetchAhead = (currentIdx: number) => {
+        const next1 = creative.chapters[currentIdx + 1];
+        const next2 = creative.chapters[currentIdx + 2];
+        if (next1) {
+          const p1 = resolveCloudAudio(next1.text);
+          if (p1 && next2) {
+            void p1.then(() => {
+              if (speechSessionRef.current !== sessionId) return;
+              void resolveCloudAudio(next2.text);
+            });
+          }
+        }
+      };
+
       const playChapter = (idx: number) => {
         if (speechSessionRef.current !== sessionId) return;
         if (idx >= creative.chapters.length) {
@@ -743,6 +790,8 @@ export function BriefingsWorkspace() {
           return;
         }
         setActiveChapterIdx(idx);
+        // Immediately warm the next chapters in the background so switching is instant
+        prefetchAhead(idx);
         void speakWithFallback(creative.chapters[idx].text, sessionId, () => {
           playChapter(idx + 1);
         });
@@ -750,7 +799,7 @@ export function BriefingsWorkspace() {
 
       playChapter(clampedStart);
     },
-    [creative, speakWithFallback]
+    [creative, resolveCloudAudio, speakWithFallback]
   );
 
   const speakSingleText = (rawSpeech: string) => {

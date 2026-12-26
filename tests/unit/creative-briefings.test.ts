@@ -149,9 +149,19 @@ describe('creative briefings & Gmail classification', () => {
     const view = buildCreativeBriefingView(morning, 'auto', null, new Date('2026-12-26T03:00:00Z'));
 
     expect(view.dayTheme.label).toBe('High Leverage');
+    expect(view.greeting).toMatch(/\bBoss\b/);
     expect(view.oneBoldMove).toContain('EMI & AC practice');
     expect(view.biggestTrap).toContain('Inbox deadline flag');
     expect(view.chapters.map((c) => c.id)).toContain('inbox');
+
+    for (const persona of ['executive', 'witty', 'calm', 'flash', 'victory'] as const) {
+      for (const reportType of ['morning', 'nightly'] as const) {
+        for (const day of ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26']) {
+          const sample = makeReport({ report_type: reportType, report_date: day });
+          expect(buildCreativeBriefingView(sample, persona).greeting).toMatch(/\bBoss\b/);
+        }
+      }
+    }
 
     const flash = buildCreativeBriefingView(morning, 'flash', null, new Date('2026-12-26T03:00:00Z'));
     expect(flash.chapters).toHaveLength(1);
