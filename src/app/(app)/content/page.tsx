@@ -1,55 +1,72 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, Circle, ExternalLink, Film, Plus, Trash2 } from 'lucide-react';
-import { StaggerItem } from '@/components/motion/MotionPrimitives';
 import {
-  Badge,
+  Calendar,
+  Film,
+  Lightbulb,
+  Play,
+  Plus,
+  Users,
+} from 'lucide-react';
+import {
+  ContentStudioOverview,
+  type EnrichedContentItem,
+} from '@/components/content/ContentStudioOverview';
+import {
+  ContentCalendarTab,
+  PeopleTab,
+  PublishedTab,
+} from '@/components/content/ContentSubViews';
+import {
+  EpisodeWorkspaceModal,
+  type WorkspaceTabKey,
+} from '@/components/content/EpisodeWorkspaceModal';
+import {
+  ContentPipelineTab,
+  IdeaVaultTab,
+} from '@/components/content/IdeaVaultAndPipeline';
+import {
   Button,
-  Card,
-  EmptyState,
   Input,
   LoadingCards,
   Modal,
   Select,
   Textarea,
+  cn,
 } from '@/components/ui/Primitives';
-import type { Contact, ContentItem, ContentStage } from '@/lib/types';
+import { useToast } from '@/components/ui/ToastProvider';
+import {
+  computeCreatorStageCounts,
+  mapDbStageToCreatorStage,
+  type CreatorStageKey,
+} from '@/lib/domain/content-studio';
+import type { Contact, ContentStage } from '@/lib/types';
 
-const STAGES: ContentStage[] = [
-  'idea',
-  'research',
-  'outreach',
-  'confirmed',
-  'scheduled',
-  'recorded',
-  'editing',
-  'ready',
-  'published',
-];
-
-interface EnrichedContentItem extends ContentItem {
-  linkedContact: Contact | null;
-}
+type StudioTab = 'overview' | 'ideas' | 'pipeline' | 'calendar' | 'people' | 'published';
 
 export default function ContentStudioPage() {
+  const { showToast } = useToast();
+  const [tab, setTab] = useState<StudioTab>('overview');
   const [items, setItems] = useState<EnrichedContentItem[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [todayStr, setTodayStr] = useState('2026-01-01');
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<'pipeline' | 'calendar'>('pipeline');
-  const [stageFilter, setStageFilter] = useState<string>('all');
+
+  const [pipelineFilter, setPipelineFilter] = useState<CreatorStageKey | 'all'>('all');
+  const [recentAnimKey, setRecentAnimKey] = useState<CreatorStageKey | null>(null);
+
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [workspaceInitialTab, setWorkspaceInitialTab] = useState<WorkspaceTabKey>('overview');
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  const [title, setTitle] = useState('');
-  const [series, setSeries] = useState('Startup Diaries');
-  const [category, setCategory] = useState('Founder Interview');
-  const [guestContactId, setGuestContactId] = useState('');
-  const [guestName, setGuestName] = useState('');
-  const [guestCompany, setGuestCompany] = useState('');
-  const [recordingDate, setRecordingDate] = useState('');
-  const [description, setDescription] = useState('');
+  const [newTitle, setNewTitle] = useState('');
+  const [newSeries, setNewSeries] = useState('Startup Diaries');
+  const [newCategory, setNewCategory] = useState('Founder Interview');
+  const [newGuestContactId, setNewGuestContactId] = useState('');
+  const [newGuestName, setNewGuestName] = useState('');
+  const [newRecordingDate, setNewRecordingDate] = useState('');
+  const [newDesc, setNewDesc] = useState('');
 
   const loadData = useCallback(async () => {
     try {
@@ -62,478 +79,313 @@ export default function ContentStudioPage() {
         setItems(json.items || []);
         setContacts(json.contacts || []);
       }
+      setTodayStr(new Date().toISOString().slice(0, 10));
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadData();
+    const timer = window.setTimeout(() => void loadData(), 0);
+    return () => window.clearTimeout(timer);
   }, [loadData]);
 
-  const filtered = useMemo(
-    () =>
-      items.filter((i) => (stageFilter === 'all' ? true : i.stage === stageFilter)),
-    [items, stageFilter]
-  );
+  const pulseStageIcon = (key: CreatorStageKey) => {
+    setRecentAnimKey(key);
+    window.setTimeout(() => setRecentAnimKey((prev) => (prev === key ? null : prev)), 950);
+  };
 
-  const calendarItems = useMemo(
-    () =>
-      items
-        .filter((i) => i.recording_date || i.publish_date)
-        .sort((a, b) =>
-          (a.recording_date || a.publish_date || '').localeCompare(
-            b.recording_date || b.publish_date || ''
-          )
-        ),
-    [items]
-  );
+  const stageCounts = useMemo(() => computeCreatorStageCounts(items), [items]);
+  const selectedItem = items.find((i) => i.id === workspaceId) || null;
 
-  const selected = items.find((i) => i.id === selectedId) || null;
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    await fetch('/api/content', {
+  const quickCaptureIdea = async (title: string) => {
+    const res = await fetch('/api/content', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        title: title.trim(),
-        series: series.trim() || 'Startup Diaries',
-        category: category.trim() || 'Founder Interview',
-        guest_contact_id: guestContactId || null,
-        guest_name: guestName.trim(),
-        guest_company: guestCompany.trim(),
-        recording_date: recordingDate || null,
-        description: description.trim(),
+        title,
+        series: 'Startup Diaries',
+        category: 'Video Idea',
+        stage: 'idea',
       }),
     });
-    setTitle('');
-    setGuestContactId('');
-    setGuestName('');
-    setGuestCompany('');
-    setRecordingDate('');
-    setDescription('');
-    setCreateOpen(false);
-    await loadData();
+    if (res.ok) {
+      pulseStageIcon('idea');
+      showToast({ title: 'Idea captured to Vault', description: title, tone: 'green', durationMs: 2000 });
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      await loadData();
+    } else {
+      showToast({ title: 'Could not save idea', tone: 'red' });
+    }
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    const res = await fetch('/api/content', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: newTitle.trim(),
+        series: newSeries.trim() || 'Startup Diaries',
+        category: newCategory.trim() || 'Founder Interview',
+        guest_contact_id: newGuestContactId || null,
+        guest_name: newGuestName.trim(),
+        recording_date: newRecordingDate || null,
+        description: newDesc.trim(),
+      }),
+    });
+    if (res.ok) {
+      setNewTitle('');
+      setNewGuestContactId('');
+      setNewGuestName('');
+      setNewRecordingDate('');
+      setNewDesc('');
+      setCreateOpen(false);
+      pulseStageIcon('idea');
+      showToast({ title: 'Episode added to Studio', tone: 'green', durationMs: 2000 });
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      await loadData();
+    }
   };
 
   const patchItem = async (id: string, body: Record<string, unknown>) => {
-    await fetch(`/api/content/${id}`, {
+    const res = await fetch(`/api/content/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    await loadData();
+    if (res.ok) {
+      if (typeof body.stage === 'string') {
+        pulseStageIcon(mapDbStageToCreatorStage(body.stage as ContentStage));
+      }
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      await loadData();
+    }
   };
 
-  if (loading) return <LoadingCards count={3} />;
+  const deleteItem = async (id: string) => {
+    const res = await fetch(`/api/content/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setWorkspaceId(null);
+      showToast({ title: 'Episode deleted', tone: 'neutral', durationMs: 2000 });
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      await loadData();
+    }
+  };
+
+  const createLinkedTask = async (title: string, dueDate: string | null) => {
+    const res = await fetch('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title,
+        due_date: dueDate,
+        priority: 'medium',
+        description: 'Created from Content Studio episode workspace.',
+      }),
+    });
+    if (res.ok) {
+      showToast({ title: 'Production task added to Tasks', description: title, tone: 'green', durationMs: 2200 });
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+    } else {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      showToast({ title: json.error || 'Could not create task', tone: 'amber' });
+    }
+  };
+
+  if (loading) return <LoadingCards count={4} />;
+
+  const navTabs: Array<{ id: StudioTab; label: string; icon?: React.ReactNode }> = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'ideas', label: 'Idea Vault', icon: <Lightbulb className="h-3.5 w-3.5" /> },
+    { id: 'pipeline', label: 'Pipeline', icon: <Film className="h-3.5 w-3.5" /> },
+    { id: 'calendar', label: 'Content Calendar', icon: <Calendar className="h-3.5 w-3.5" /> },
+    { id: 'people', label: 'People', icon: <Users className="h-3.5 w-3.5" /> },
+    { id: 'published', label: 'Published', icon: <Play className="h-3.5 w-3.5" /> },
+  ];
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">Content Studio</h1>
-          <p className="text-xs text-[var(--arc-text-muted)]">
-            Startup Diaries production pipeline from guest outreach to published episode & shorts.
+    <div className="space-y-4 pb-8">
+      {/* ==================== EDITORIAL STUDIO HEADER ==================== */}
+      <header className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="font-editorial text-3xl sm:text-[34px] font-semibold tracking-tight leading-none">
+              Content Studio
+            </h1>
+            <span className="arc-mono rounded-full border border-[var(--arc-accent)]/30 bg-[var(--arc-accent-soft)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--arc-accent-text)]">
+              Startup Diaries
+            </span>
+          </div>
+          <p className="mt-1 font-editorial italic text-xs sm:text-[13px] text-[var(--arc-text-muted)]">
+            From the first spark to the final cut.
           </p>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="h-4 w-4" /> New Episode / Idea
-        </Button>
-      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant={view === 'pipeline' ? 'primary' : 'secondary'}
-            onClick={() => setView('pipeline')}
-          >
-            Pipeline
-          </Button>
-          <Button
-            size="sm"
-            variant={view === 'calendar' ? 'primary' : 'secondary'}
-            onClick={() => setView('calendar')}
-          >
-            <Calendar className="h-4 w-4" /> Content Calendar
-          </Button>
-        </div>
-        <Select
-          value={stageFilter}
-          onChange={(e) => setStageFilter(e.target.value)}
-          className="w-full sm:w-48"
+        {/* Inline Tab Switcher */}
+        <nav aria-label="Content Studio sections" className="flex flex-wrap items-center gap-1 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/80 p-1">
+          {navTabs.map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={cn(
+                  'arc-spring-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors',
+                  active
+                    ? 'bg-[var(--arc-accent)] text-[#222222] shadow-xs'
+                    : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
+                )}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <button
+          type="button"
+          onClick={() => setCreateOpen(true)}
+          className="arc-spring-btn self-start xl:self-center inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--arc-accent)] px-5 text-xs font-bold text-[#222222] shadow-[0_10px_22px_-10px_rgba(255,109,31,0.82)] cursor-pointer shrink-0"
         >
-          <option value="all">All Stages ({items.length})</option>
-          {STAGES.map((st) => (
-            <option key={st} value={st}>
-              {st.toUpperCase()}
-            </option>
-          ))}
-        </Select>
-      </div>
+          <Plus className="h-4 w-4 stroke-[2.5]" /> New Episode / Idea
+        </button>
+      </header>
 
-      {items.length === 0 ? (
-        <EmptyState
-          icon={<Film className="h-5 w-5" />}
-          title="No episodes or content ideas yet"
-          description="Create your first Startup Diaries episode, link a guest from Network CRM, and track shoot checklists."
-          action={
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              Create First Episode
-            </Button>
-          }
+      {/* ==================== ACTIVE TAB CONTENT ==================== */}
+      {tab === 'overview' && (
+        <ContentStudioOverview
+          items={items}
+          todayStr={todayStr}
+          stageCounts={stageCounts}
+          activeStageFilter={pipelineFilter}
+          recentAnimKey={recentAnimKey}
+          onQuickCaptureIdea={quickCaptureIdea}
+          onSelectStageFilter={(st) => {
+            setPipelineFilter(st);
+            setTab('pipeline');
+          }}
+          onOpenWorkspace={(id, initialTab) => {
+            setWorkspaceInitialTab((initialTab as WorkspaceTabKey) || 'overview');
+            setWorkspaceId(id);
+          }}
+          onChangeStage={(id, nextStage) => patchItem(id, { stage: nextStage })}
+          onSwitchTab={setTab}
+          onScheduleClick={() => setCreateOpen(true)}
         />
-      ) : view === 'calendar' ? (
-        <Card className="space-y-3">
-          <h2 className="text-sm font-semibold">Scheduled Recording & Publishing Dates</h2>
-          {calendarItems.length === 0 ? (
-            <p className="text-xs text-[var(--arc-text-muted)]">
-              No recording or publish dates assigned yet.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {calendarItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--arc-border)] p-3 text-xs"
-                >
-                  <div>
-                    <div className="font-semibold">{item.title}</div>
-                    <div className="text-[var(--arc-text-muted)]">
-                      Guest: {item.linkedContact?.name || item.guest_name || 'TBD'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {item.recording_date && (
-                      <Badge tone="amber">Shoot {item.recording_date}</Badge>
-                    )}
-                    {item.publish_date && (
-                      <Badge tone="green">Publish {item.publish_date}</Badge>
-                    )}
-                    <Badge tone="blue">{item.stage}</Badge>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filtered.map((item, idx) => (
-            <StaggerItem key={item.id} index={idx}>
-              <Card interactive className="space-y-3 h-full">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-xs text-[var(--arc-text-muted)]">
-                    {item.series} · {item.category}
-                  </div>
-                  <h3 className="text-base font-semibold truncate">{item.title}</h3>
-                </div>
-                <Badge tone={item.stage === 'published' ? 'green' : 'blue'}>
-                  {item.stage}
-                </Badge>
-              </div>
-
-              <div className="text-xs text-[var(--arc-text-muted)]">
-                Guest:{' '}
-                <span className="font-medium text-[var(--arc-text)]">
-                  {item.linkedContact?.name || item.guest_name || 'Unassigned'}
-                </span>
-                {(item.linkedContact?.company || item.guest_company) &&
-                  ` · ${item.linkedContact?.company || item.guest_company}`}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--arc-border)]">
-                <Select
-                  value={item.stage}
-                  onChange={(e) => void patchItem(item.id, { stage: e.target.value })}
-                  className="min-h-[38px] w-auto py-1 text-xs"
-                >
-                  {STAGES.map((st) => (
-                    <option key={st} value={st}>
-                      {st}
-                    </option>
-                  ))}
-                </Select>
-                <Button size="sm" variant="secondary" onClick={() => setSelectedId(item.id)}>
-                  Production Workspace
-                </Button>
-              </div>
-              </Card>
-            </StaggerItem>
-          ))}
-        </div>
       )}
 
-      {/* Create Episode Modal */}
-      <Modal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="New Episode / Content Idea"
-      >
-        <form onSubmit={handleCreate} className="space-y-3">
-          <Input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Episode Title *"
-            required
-          />
+      {tab === 'ideas' && (
+        <IdeaVaultTab
+          items={items}
+          onOpenWorkspace={(id) => {
+            setWorkspaceInitialTab('overview');
+            setWorkspaceId(id);
+          }}
+          onConvertToEpisode={(id) => patchItem(id, { stage: 'research' })}
+          onCreateNew={() => setCreateOpen(true)}
+        />
+      )}
+
+      {tab === 'pipeline' && (
+        <ContentPipelineTab
+          items={
+            pipelineFilter === 'all'
+              ? items
+              : items.filter((i) => mapDbStageToCreatorStage(i.stage) === pipelineFilter)
+          }
+          onOpenWorkspace={(id) => {
+            setWorkspaceInitialTab('overview');
+            setWorkspaceId(id);
+          }}
+          onChangeStage={(id, nextStage) => patchItem(id, { stage: nextStage })}
+        />
+      )}
+
+      {tab === 'calendar' && (
+        <ContentCalendarTab
+          items={items}
+          onSelectEpisode={(id) => {
+            setWorkspaceInitialTab('recording');
+            setWorkspaceId(id);
+          }}
+          onReschedule={(id, kind, newDate) =>
+            patchItem(id, kind === 'recording' ? { recording_date: newDate } : { publish_date: newDate })
+          }
+          onQuickAdd={(date) => {
+            setNewRecordingDate(date);
+            setCreateOpen(true);
+          }}
+        />
+      )}
+
+      {tab === 'people' && (
+        <PeopleTab
+          items={items}
+          contacts={contacts}
+          onSelectEpisode={(id) => {
+            setWorkspaceInitialTab('overview');
+            setWorkspaceId(id);
+          }}
+        />
+      )}
+
+      {tab === 'published' && (
+        <PublishedTab
+          items={items}
+          onSelectEpisode={(id) => {
+            setWorkspaceInitialTab('publishing');
+            setWorkspaceId(id);
+          }}
+        />
+      )}
+
+      {/* ==================== EPISODE PRODUCTION WORKSPACE ==================== */}
+      {selectedItem && (
+        <EpisodeWorkspaceModal
+          key={`${selectedItem.id}-${workspaceInitialTab}`}
+          item={selectedItem}
+          contacts={contacts}
+          initialTab={workspaceInitialTab}
+          onClose={() => setWorkspaceId(null)}
+          onPatch={patchItem}
+          onDelete={deleteItem}
+          onCreateLinkedTask={createLinkedTask}
+        />
+      )}
+
+      {/* ==================== NEW EPISODE / IDEA MODAL ==================== */}
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="New Episode / Idea">
+        <form onSubmit={(e) => void handleCreate(e)} className="space-y-3">
+          <Input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Episode title or idea" required />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <Input
-              value={series}
-              onChange={(e) => setSeries(e.target.value)}
-              placeholder="Series (Startup Diaries)"
-            />
-            <Input
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              placeholder="Category"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-[var(--arc-text-muted)]">
-              Link Guest from Network CRM (prevents duplication)
-            </label>
+            <Input value={newSeries} onChange={(e) => setNewSeries(e.target.value)} placeholder="Series (Startup Diaries)" />
+            <Input value={newCategory} onChange={(e) => setNewCategory(e.target.value)} placeholder="Format (Founder Interview...)" />
             <Select
-              value={guestContactId}
-              onChange={(e) => setGuestContactId(e.target.value)}
+              value={newGuestContactId}
+              onChange={(e) => {
+                setNewGuestContactId(e.target.value);
+                const c = contacts.find((ct) => ct.id === e.target.value);
+                if (c) setNewGuestName(c.name);
+              }}
             >
-              <option value="">None / Enter manually below</option>
+              <option value="">Solo / No CRM contact</option>
               {contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} {c.company ? `(${c.company})` : ''}
-                </option>
+                <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </Select>
+            <Input type="date" value={newRecordingDate} onChange={(e) => setNewRecordingDate(e.target.value)} aria-label="Planned recording date" />
           </div>
-          {!guestContactId && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <Input
-                value={guestName}
-                onChange={(e) => setGuestName(e.target.value)}
-                placeholder="Guest Name"
-              />
-              <Input
-                value={guestCompany}
-                onChange={(e) => setGuestCompany(e.target.value)}
-                placeholder="Guest Company"
-              />
-            </div>
-          )}
-          <div>
-            <label className="mb-1 block text-[11px] text-[var(--arc-text-muted)]">
-              Recording Date
-            </label>
-            <Input
-              type="date"
-              value={recordingDate}
-              onChange={(e) => setRecordingDate(e.target.value)}
-            />
-          </div>
-          <Textarea
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Episode angle & hook..."
-          />
+          <Input value={newGuestName} onChange={(e) => setNewGuestName(e.target.value)} placeholder="Guest / collaborator name (optional)" />
+          <Textarea value={newDesc} onChange={(e) => setNewDesc(e.target.value)} rows={3} placeholder="Rough concept or notes..." />
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit">Create Episode</Button>
+            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button type="submit">Add to Studio</Button>
           </div>
         </form>
-      </Modal>
-
-      {/* Episode Production Workspace Modal */}
-      <Modal
-        open={Boolean(selected)}
-        onClose={() => setSelectedId(null)}
-        title={selected?.title || 'Episode Workspace'}
-      >
-        {selected && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="mb-1 block text-[11px] text-[var(--arc-text-muted)]">
-                  Recording Date
-                </label>
-                <Input
-                  type="date"
-                  defaultValue={selected.recording_date || ''}
-                  onChange={(e) =>
-                    void patchItem(selected.id, { recording_date: e.target.value || null })
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] text-[var(--arc-text-muted)]">
-                  Publish Date
-                </label>
-                <Input
-                  type="date"
-                  defaultValue={selected.publish_date || ''}
-                  onChange={(e) =>
-                    void patchItem(selected.id, { publish_date: e.target.value || null })
-                  }
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold">Shoot Checklist</label>
-              <div className="space-y-1.5">
-                {selected.shoot_checklist.map((chk) => (
-                  <button
-                    key={chk.id}
-                    type="button"
-                    onClick={() => {
-                      const next = selected.shoot_checklist.map((c) =>
-                        c.id === chk.id ? { ...c, done: !c.done } : c
-                      );
-                      void patchItem(selected.id, { shoot_checklist: next });
-                    }}
-                    className="flex w-full items-center gap-2 rounded-xl border border-[var(--arc-border)] p-2.5 text-left text-xs cursor-pointer"
-                  >
-                    {chk.done ? (
-                      <CheckCircle2 className="h-4 w-4 text-[var(--arc-success)] shrink-0" />
-                    ) : (
-                      <Circle className="h-4 w-4 text-[var(--arc-text-muted)] shrink-0" />
-                    )}
-                    <span className={chk.done ? 'line-through opacity-60' : ''}>
-                      {chk.label}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold">
-                Research Notes & Interview Questions
-              </label>
-              <Textarea
-                rows={4}
-                defaultValue={selected.research_notes}
-                onBlur={(e) =>
-                  void patchItem(selected.id, { research_notes: e.target.value })
-                }
-                placeholder="Background research, questions, and talking points..."
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="mb-1 block text-[11px] text-[var(--arc-text-muted)]">
-                  Editing Status
-                </label>
-                <Input
-                  defaultValue={selected.editing_status}
-                  onBlur={(e) =>
-                    void patchItem(selected.id, { editing_status: e.target.value })
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] text-[var(--arc-text-muted)]">
-                  Thumbnail Status
-                </label>
-                <Input
-                  defaultValue={selected.thumbnail_status}
-                  onBlur={(e) =>
-                    void patchItem(selected.id, { thumbnail_status: e.target.value })
-                  }
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-[var(--arc-text-muted)]">
-                YouTube URL & Shorts Notes
-              </label>
-              <div className="flex gap-2">
-                <Input
-                  defaultValue={selected.youtube_url}
-                  onBlur={(e) =>
-                    void patchItem(selected.id, { youtube_url: e.target.value })
-                  }
-                  placeholder="https://youtube.com/watch?v=..."
-                />
-                {selected.youtube_url && (
-                  <a
-                    href={selected.youtube_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--arc-border)]"
-                  >
-                    <ExternalLink className="h-4 w-4" />
-                  </a>
-                )}
-              </div>
-              <Textarea
-                rows={2}
-                className="mt-2"
-                defaultValue={selected.shorts_notes}
-                onBlur={(e) =>
-                  void patchItem(selected.id, { shorts_notes: e.target.value })
-                }
-                placeholder="Shorts & repurposed clips timestamps..."
-              />
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              <Input
-                type="number"
-                defaultValue={selected.views_count ?? ''}
-                onBlur={(e) =>
-                  void patchItem(selected.id, {
-                    views_count: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-                placeholder="Views"
-              />
-              <Input
-                type="number"
-                defaultValue={selected.likes_count ?? ''}
-                onBlur={(e) =>
-                  void patchItem(selected.id, {
-                    likes_count: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-                placeholder="Likes"
-              />
-              <Input
-                type="number"
-                defaultValue={selected.comments_count ?? ''}
-                onBlur={(e) =>
-                  void patchItem(selected.id, {
-                    comments_count: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-                placeholder="Comments"
-              />
-            </div>
-
-            <div className="flex justify-between pt-2 border-t border-[var(--arc-border)]">
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={async () => {
-                  await fetch(`/api/content/${selected.id}`, { method: 'DELETE' });
-                  setSelectedId(null);
-                  await loadData();
-                }}
-              >
-                <Trash2 className="h-4 w-4" /> Delete
-              </Button>
-              <Button size="sm" onClick={() => setSelectedId(null)}>
-                Done
-              </Button>
-            </div>
-          </div>
-        )}
       </Modal>
     </div>
   );

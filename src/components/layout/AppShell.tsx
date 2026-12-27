@@ -55,6 +55,7 @@ interface NavItem {
   href: string;
   label: string;
   shortLabel?: string;
+  shortcut?: string;
   icon: React.ComponentType<{ className?: string }>;
   matchPrefixes?: string[];
 }
@@ -92,7 +93,7 @@ const MORE_GROUPS: Array<{ title: string; items: NavItem[] }> = [
       { href: '/progress', label: 'Progress · Ledger', icon: TrendingUp },
       { href: '/finance', label: 'Finance · Capital', icon: Wallet },
       { href: '/network', label: 'Network CRM', icon: Users },
-      { href: '/content', label: 'Startup Diaries', icon: Film },
+      { href: '/content', label: 'Startup Diaries', shortcut: 'Ctrl+Alt+Y', icon: Film },
       { href: '/vault', label: 'Knowledge Vault', icon: Library },
     ],
   },
@@ -212,10 +213,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        Boolean(target) &&
+        (target?.tagName === 'INPUT' ||
+          target?.tagName === 'TEXTAREA' ||
+          target?.tagName === 'SELECT' ||
+          target?.isContentEditable);
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'y'
+      ) {
+        if (isEditingText || e.repeat) return;
+        e.preventDefault();
+        setSearchOpen(false);
+        setMoreOpen(false);
+        setNotifOpen(false);
+        if (pathname !== '/content') {
+          router.push('/content');
+        }
       } else if (e.altKey && e.key.toLowerCase() === 'n') {
+        if (isEditingText || e.repeat) return;
         e.preventDefault();
         setQuickOpen(true);
       } else if (e.key === 'Escape') {
@@ -226,7 +250,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [pathname, router]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -472,6 +496,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       },
     },
     {
+      id: 'cmd-content-studio',
+      label: 'Open Content Studio',
+      hint: 'Ctrl+Alt+Y',
+      icon: Film,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/content');
+      },
+    },
+    {
       id: 'cmd-arc',
       label: 'Ask ARC AI',
       hint: 'Chat & voice',
@@ -711,21 +745,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 key={item.href}
                                 href={item.href}
                                 data-arc-more-item
+                                title={item.shortcut ? `${item.label} (${item.shortcut})` : item.label}
                                 onClick={() => setMoreOpen(false)}
                                 className={cn(
-                                  'flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium transition-colors border',
+                                  'flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition-colors border',
                                   active
                                     ? 'border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] text-[var(--arc-text)]'
                                     : 'border-transparent text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)]/80 hover:border-[var(--arc-border)] hover:text-[var(--arc-text)]'
                                 )}
                               >
-                                <Icon
-                                  className={cn(
-                                    'h-3.5 w-3.5 shrink-0',
-                                    active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
-                                  )}
-                                />
-                                <span className="truncate">{item.label}</span>
+                                <span className="flex items-center gap-2.5 min-w-0">
+                                  <Icon
+                                    className={cn(
+                                      'h-3.5 w-3.5 shrink-0',
+                                      active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
+                                    )}
+                                  />
+                                  <span className="truncate">{item.label}</span>
+                                </span>
+                                {item.shortcut && (
+                                  <kbd className="arc-mono hidden sm:inline-flex shrink-0 rounded border border-[var(--arc-border)] bg-[var(--arc-bg)] px-1 py-0.5 text-[9px] text-[var(--arc-text-muted)]">
+                                    {item.shortcut}
+                                  </kbd>
+                                )}
                               </Link>
                             );
                           })}
