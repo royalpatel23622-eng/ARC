@@ -82,7 +82,7 @@ function buildSafePushAnnouncement(report: BriefingReport): {
     return {
       title: `ARC Morning Launch · ${report.report_date}`,
       body: hook.slice(0, 190),
-      targetUrl: `/briefings?reportId=${encodeURIComponent(report.id)}`,
+      targetUrl: `/briefings?reportId=${encodeURIComponent(report.id)}&autoplay=1`,
       tag: `arc-briefing-${report.report_type}-${report.report_date}`,
     };
   }
@@ -105,7 +105,7 @@ function buildSafePushAnnouncement(report: BriefingReport): {
   return {
     title: `ARC Nightly Debrief · ${report.report_date}`,
     body: nightlyHook.slice(0, 190),
-    targetUrl: `/briefings?reportId=${encodeURIComponent(report.id)}`,
+    targetUrl: `/briefings?reportId=${encodeURIComponent(report.id)}&autoplay=1`,
     tag: `arc-briefing-${report.report_type}-${report.report_date}`,
   };
 }

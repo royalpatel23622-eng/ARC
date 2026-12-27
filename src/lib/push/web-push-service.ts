@@ -187,10 +187,16 @@ export function sanitizeInternalTargetUrl(targetUrl: string): string {
     if (parsed.origin !== 'http://arc.local') return '/briefings';
     if (parsed.pathname === '/briefings') {
       const reportId = parsed.searchParams.get('reportId');
+      const wantsAutoplay = parsed.searchParams.get('autoplay') === '1';
+      const qs = new URLSearchParams();
       if (reportId && /^[A-Za-z0-9_-]{1,120}$/.test(reportId)) {
-        return `/briefings?reportId=${encodeURIComponent(reportId)}`;
+        qs.set('reportId', reportId);
       }
-      return '/briefings';
+      if (wantsAutoplay) {
+        qs.set('autoplay', '1');
+      }
+      const query = qs.toString();
+      return query ? `/briefings?${query}` : '/briefings';
     }
     if (parsed.pathname === '/settings') {
       return '/settings';

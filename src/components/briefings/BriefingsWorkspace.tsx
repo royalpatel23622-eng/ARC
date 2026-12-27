@@ -170,6 +170,7 @@ export function BriefingsWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedReportId = searchParams?.get('reportId') || '';
+  const autoplayRequested = searchParams?.get('autoplay') === '1';
   const { showToast } = useToast();
 
   const [loading, setLoading] = useState(true);
@@ -180,12 +181,14 @@ export function BriefingsWorkspace() {
   const [nudgingTasks, setNudgingTasks] = useState(false);
 
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [playerVisible, setPlayerVisible] = useState(false);
   const [activeChapterIdx, setActiveChapterIdx] = useState(0);
   const [ttsError, setTtsError] = useState('');
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [cartesiaConfigured, setCartesiaConfigured] = useState(false);
   const [googleCloudConfigured, setGoogleCloudConfigured] = useState(false);
+  const [ttsConfigLoaded, setTtsConfigLoaded] = useState(false);
   const [cartesiaFallbackActive, setCartesiaFallbackActive] = useState(false);
   const [activeAudioProvider, setActiveAudioProvider] = useState<'cartesia' | 'google' | 'browser'>('browser');
   const [companionTapMood, setCompanionTapMood] = useState<ArcCompanionState | null>(null);
@@ -214,6 +217,7 @@ export function BriefingsWorkspace() {
   );
 
   const speechSessionRef = useRef(0);
+  const autoplayedReportKeyRef = useRef('');
   const tapTimerRef = useRef<number | null>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioCacheRef = useRef<
@@ -249,6 +253,7 @@ export function BriefingsWorkspace() {
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
+    setAutoplayBlocked(false);
     if (hidePlayer) {
       setPlayerVisible(false);
       setActiveChapterIdx(0);
@@ -272,7 +277,10 @@ export function BriefingsWorkspace() {
           }
         }
       )
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setTtsConfigLoaded(true);
+      });
     return () => {
       active = false;
     };
@@ -732,11 +740,27 @@ export function BriefingsWorkspace() {
           playBrowserVoice();
         };
 
-        void audio.play().catch(() => {
-          if (speechSessionRef.current !== sessionId) return;
-          if (activeAudioRef.current === audio) activeAudioRef.current = null;
-          playBrowserVoice();
-        });
+        void audio.play().then(
+          () => {
+            if (speechSessionRef.current !== sessionId) return;
+            setAutoplayBlocked(false);
+          },
+          (err: unknown) => {
+            if (speechSessionRef.current !== sessionId) return;
+            if (activeAudioRef.current === audio) activeAudioRef.current = null;
+            const errName =
+              err && typeof err === 'object' && 'name' in err
+                ? String((err as { name?: unknown }).name)
+                : '';
+            if (errName === 'NotAllowedError') {
+              // Keep fetched cloud audio warm in cache; let one casual tap unlock playback cleanly.
+              setIsSpeaking(false);
+              setAutoplayBlocked(true);
+              return;
+            }
+            playBrowserVoice();
+          }
+        );
       } catch {
         playBrowserVoice();
       }
@@ -765,6 +789,7 @@ export function BriefingsWorkspace() {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
+      setAutoplayBlocked(false);
       setPlayerVisible(true);
       setIsSpeaking(true);
 
@@ -801,6 +826,53 @@ export function BriefingsWorkspace() {
     },
     [creative, resolveCloudAudio, speakWithFallback]
   );
+
+  // Auto-start speaking once when opened from a briefing push notification (&autoplay=1)
+  useEffect(() => {
+    if (!autoplayRequested || loading || !ttsConfigLoaded || !selectedReport || !creative) return;
+    if (creative.chapters.length === 0) return;
+    if (requestedReportId && selectedReport.id !== requestedReportId) return;
+
+    const triggerKey = `${selectedReport.id}`;
+    if (autoplayedReportKeyRef.current === triggerKey) return;
+    autoplayedReportKeyRef.current = triggerKey;
+
+    // Strip autoplay=1 so refreshing the page later won't replay unexpectedly
+    router.replace(`/briefings?reportId=${encodeURIComponent(selectedReport.id)}`);
+
+    const cloudAvailable =
+      (ttsEngineChoice !== 'browser' && (cartesiaConfigured || googleCloudConfigured)) &&
+      !cartesiaExhaustedRef.current;
+
+    const activation =
+      typeof navigator !== 'undefined' && 'userActivation' in navigator
+        ? (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation
+        : undefined;
+
+    if (!cloudAvailable && activation && activation.hasBeenActive === false) {
+      queueMicrotask(() => {
+        setAutoplayBlocked(true);
+        setPlayerVisible(true);
+      });
+      return;
+    }
+
+    queueMicrotask(() => {
+      playFromChapter(0);
+    });
+  }, [
+    autoplayRequested,
+    cartesiaConfigured,
+    creative,
+    googleCloudConfigured,
+    loading,
+    playFromChapter,
+    requestedReportId,
+    router,
+    selectedReport,
+    ttsConfigLoaded,
+    ttsEngineChoice,
+  ]);
 
   const speakSingleText = (rawSpeech: string) => {
     setTtsError('');
@@ -1019,6 +1091,32 @@ export function BriefingsWorkspace() {
         <div className="rounded-xl border border-[var(--arc-danger)]/35 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs">
           {ttsError}
         </div>
+      )}
+
+      {autoplayBlocked && selectedReport && creative && (
+        <button
+          type="button"
+          onClick={() => playFromChapter(activeChapterIdx || 0)}
+          className="arc-spring-btn w-full flex items-center justify-between gap-4 rounded-2xl border border-[var(--arc-accent)]/60 bg-[var(--arc-accent-soft)] px-4 py-3.5 text-left shadow-[0_10px_28px_-14px_rgba(255,109,31,0.65)] hover:border-[var(--arc-accent)] cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <ArcCompanion
+              state="excited"
+              className="h-12 w-12 shrink-0 drop-shadow-[0_4px_10px_rgba(238,89,81,0.3)]"
+            />
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-[var(--arc-text)] truncate">
+                Your briefing is ready — tap anywhere here to play
+              </div>
+              <div className="text-xs text-[var(--arc-text-secondary)] truncate">
+                Your phone paused auto-playback until one tap. Audio is queued and starts instantly.
+              </div>
+            </div>
+          </div>
+          <span className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-[var(--arc-accent)] px-4 text-xs font-bold text-[#222222] shadow-sm">
+            <Volume2 className="h-4 w-4" /> Play now
+          </span>
+        </button>
       )}
 
       {/* Switcher Row: Morning/Nightly + Greeting Style + Voice Controls */}

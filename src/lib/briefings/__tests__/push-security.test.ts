@@ -352,6 +352,13 @@ describe('ARC Phase 3.3 Push Security Audit Verification', () => {
     expect(sanitizeInternalTargetUrl('/briefings?reportId=rep_123')).toBe(
       '/briefings?reportId=rep_123'
     );
+    expect(sanitizeInternalTargetUrl('/briefings?reportId=rep_123&autoplay=1')).toBe(
+      '/briefings?reportId=rep_123&autoplay=1'
+    );
+    expect(sanitizeInternalTargetUrl('/briefings?reportId=rep_123&autoplay=yes&evil=1')).toBe(
+      '/briefings?reportId=rep_123'
+    );
+    expect(sanitizeInternalTargetUrl('/briefings?autoplay=1')).toBe('/briefings?autoplay=1');
     expect(sanitizeInternalTargetUrl('https://evil.com')).toBe('/briefings');
     expect(sanitizeInternalTargetUrl('//evil.com')).toBe('/briefings');
     expect(sanitizeInternalTargetUrl('/plan?foo=bar')).toBe('/briefings');
