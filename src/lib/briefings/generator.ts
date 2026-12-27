@@ -1,4 +1,5 @@
-import { findFreeTimeSlots, findSchedulingConflicts } from '@/lib/ai/calendar-intelligence';
+import { findSchedulingConflicts } from '@/lib/ai/calendar-intelligence';
+import { computeRealisticFocusWindows } from '@/lib/briefings/focus-windows';
 import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
 import { buildCreativeBriefingView } from '@/lib/briefings/creative';
 import type { BriefingStoreAdapter } from '@/lib/briefings/cron-store';
@@ -225,12 +226,47 @@ export async function generateAndSaveBriefingReport(
       (c) =>
         `${c.a.summary} (${formatOccurrenceTimeLabel(c.a)}) overlaps ${c.b.summary} (${formatOccurrenceTimeLabel(c.b)})`
     );
-    freeSlots = findFreeTimeSlots({
-      occurrences: todayEventsPreview,
-      targetDate: reportDate,
-      timeZone: tz,
-      durationMinutes: 45,
-    }).map((s) => s.label);
+    const busyIntervals = todayEventsPreview
+      .filter((o) => !o.isAllDay && o.status !== 'cancelled')
+      .map((o) => {
+        const startMin = Math.max(0, Math.min(24 * 60, o.startHour * 60 + o.startMinute));
+        const durMin =
+          o.startAt && o.endAt
+            ? Math.max(15, Math.round((Date.parse(o.endAt) - Date.parse(o.startAt)) / 60000))
+            : 60;
+        return {
+          startMin,
+          endMin: Math.min(24 * 60, startMin + durMin),
+          label: o.summary,
+          source: 'google' as const,
+        };
+      });
+    const now = new Date();
+    const nowLocalParts = (() => {
+      try {
+        const parts = new Intl.DateTimeFormat('en-US', {
+          timeZone: tz,
+          hour: 'numeric',
+          minute: 'numeric',
+          hour12: false,
+        }).formatToParts(now);
+        const h = Number(parts.find((p) => p.type === 'hour')?.value || 0) % 24;
+        const m = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+        return h * 60 + m;
+      } catch {
+        return now.getHours() * 60 + now.getMinutes();
+      }
+    })();
+    const isGeneratingToday = reportDate === getTodayDateStr(tz);
+    const dueTodayTasksForWindows = tasks.filter(
+      (t) => t.status !== 'done' && t.due_date === reportDate
+    );
+    freeSlots = computeRealisticFocusWindows({
+      busyIntervals,
+      tasksDueToday: dueTodayTasksForWindows,
+      currentHourMinutes: isGeneratingToday ? nowLocalParts : null,
+      maxWindows: 4,
+    }).windows.map((w) => `${w.label} (${w.note})`);
   } catch (calErr) {
     throw wrapBriefingStageError('calendar_expansion', calErr, 'google_calendar_events');
   }

@@ -18,29 +18,26 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
   Clock,
   FileText,
-  Flame,
+  Filter,
   Mail,
   Moon,
   Pause,
-  Play,
   RefreshCw,
   Send,
-  ShieldAlert,
   Sparkles,
-  Square,
   Sun,
   Volume2,
-  Zap,
 } from 'lucide-react';
 import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
+import { BriefingHeroScene } from '@/components/briefings/BriefingHeroScene';
+import { BriefingPodcastPlayer } from '@/components/briefings/BriefingPodcastPlayer';
+import { sanitizeDisplayedFreeSlots } from '@/lib/briefings/focus-windows';
 import {
   Badge,
   Button,
-  Card,
   EmptyState,
   Input,
   LoadingCards,
@@ -182,7 +179,6 @@ export function BriefingsWorkspace() {
 
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
-  const [playerVisible, setPlayerVisible] = useState(false);
   const [activeChapterIdx, setActiveChapterIdx] = useState(0);
   const [ttsError, setTtsError] = useState('');
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -194,6 +190,12 @@ export function BriefingsWorkspace() {
   const [companionTapMood, setCompanionTapMood] = useState<ArcCompanionState | null>(null);
   const [completedTaskIds, setCompletedTaskIds] = useState<Record<string, boolean>>({});
   const [completedRevIds, setCompletedRevIds] = useState<Record<string, boolean>>({});
+  const [archiveFilterOpen, setArchiveFilterOpen] = useState(false);
+  const [archiveTypeFilter, setArchiveTypeFilter] = useState<'all' | 'morning' | 'nightly'>('all');
+  const [archiveSearch, setArchiveSearch] = useState('');
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
+  const toggleCard = (key: string) =>
+    setExpandedCards((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const selectedVoiceUri = useSyncExternalStore(
     subscribeBriefingPrefs,
@@ -255,7 +257,6 @@ export function BriefingsWorkspace() {
     setIsSpeaking(false);
     setAutoplayBlocked(false);
     if (hidePlayer) {
-      setPlayerVisible(false);
       setActiveChapterIdx(0);
     }
   }, []);
@@ -790,7 +791,6 @@ export function BriefingsWorkspace() {
         window.speechSynthesis.cancel();
       }
       setAutoplayBlocked(false);
-      setPlayerVisible(true);
       setIsSpeaking(true);
 
       const prefetchAhead = (currentIdx: number) => {
@@ -852,7 +852,6 @@ export function BriefingsWorkspace() {
     if (!cloudAvailable && activation && activation.hasBeenActive === false) {
       queueMicrotask(() => {
         setAutoplayBlocked(true);
-        setPlayerVisible(true);
       });
       return;
     }
@@ -1010,11 +1009,9 @@ export function BriefingsWorkspace() {
 
   const latestMorning = reports.find((r) => r.report_type === 'morning') || null;
   const latestNightly = reports.find((r) => r.report_type === 'nightly') || null;
-  const chapterCount = creative?.chapters.length || 1;
-  const chapterProgress = Math.round(((safeChapterIdx + 1) / chapterCount) * 100);
 
   return (
-    <div className={cn('space-y-5', playerVisible && 'pb-28')}>
+    <div className="space-y-4 pb-6">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--arc-border)] pb-5">
         <div className="min-w-0">
@@ -1298,467 +1295,304 @@ export function BriefingsWorkspace() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Primary Report View */}
-          <div className="lg:col-span-8 space-y-5 min-w-0">
-            {/* Living Anchor Hero Card */}
-            <Card className="space-y-4 overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone="accent">
-                    {selectedReport.report_type === 'morning'
-                      ? 'Morning Launch'
-                      : 'Nightly Debrief'}
-                  </Badge>
-                  <Badge tone={creative.dayTheme.tone}>{creative.dayTheme.label}</Badge>
-                  <Badge tone="neutral">{selectedReport.report_date}</Badge>
-                  <Badge tone="neutral">{creative.personaLabel}</Badge>
-                </div>
-                <span className="text-[11px] text-[var(--arc-text-muted)]">
-                  Updated {new Date(selectedReport.updated_at).toLocaleString()}
-                </span>
-              </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* LEFT COLUMN: LIVING EDITORIAL REPORT */}
+          <div className="lg:col-span-8 space-y-4 min-w-0">
+            <BriefingHeroScene
+              reportType={selectedReport.report_type}
+              personaLabel={creative.personaLabel}
+              savedTimeLabel={`Saved ${new Date(selectedReport.updated_at).toLocaleTimeString([], {
+                hour: 'numeric',
+                minute: '2-digit',
+              })}`}
+              greeting={creative.greeting}
+              subtitle={creative.dayTheme.summary}
+              oneBoldMove={creative.oneBoldMove}
+              biggestTrap={creative.biggestTrap}
+              morningVerdict={creative.morningVerdict}
+              quoteText={creative.quote.text}
+              quoteAuthor={creative.quote.author}
+              mascotMood={companionMood}
+              onMascotTap={triggerCompanionWink}
+              focusHref="/study"
+            />
 
-              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            {/* Compact Expandable Attention Strip */}
+            {selectedReport.sections.attentionAreas.length > 0 && (
+              <div className="arc-bento-card px-4 py-3 space-y-2 border-[var(--arc-warning)]/35">
                 <button
                   type="button"
-                  onClick={triggerCompanionWink}
-                  aria-label="ARC briefing anchor mascot"
-                  className="shrink-0 self-start sm:self-center rounded-2xl bg-[var(--arc-surface-elevated)] border border-[var(--arc-border)] p-2.5 cursor-pointer transition-transform duration-150 hover:scale-105 active:scale-95"
+                  onClick={() => toggleCard('attention')}
+                  aria-expanded={Boolean(expandedCards.attention)}
+                  className="w-full flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer"
                 >
-                  <ArcCompanion state={companionMood} className="h-16 w-16 sm:h-20 sm:w-20" />
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--arc-text)]">
+                      <AlertTriangle className="h-4 w-4 text-[var(--arc-warning)]" />
+                      Attention
+                    </span>
+                    <span className="h-3.5 w-px bg-[var(--arc-border)] hidden sm:inline-block" />
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedReport.sections.attentionAreas.slice(0, 3).map((item, idx) => (
+                        <span
+                          key={idx}
+                          className="rounded-full bg-[var(--arc-warning-soft)] border border-[var(--arc-warning)]/25 px-2.5 py-0.5 text-[11px] font-medium text-[var(--arc-text)] truncate max-w-[260px]"
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <ChevronDown
+                    className={cn(
+                      'h-4 w-4 text-[var(--arc-text-muted)] transition-transform duration-200 shrink-0',
+                      expandedCards.attention && 'rotate-180'
+                    )}
+                  />
                 </button>
-
-                <div className="min-w-0 space-y-1.5 flex-1">
-                  <h2 className="font-editorial text-xl sm:text-2xl font-medium leading-snug">
-                    {creative.greeting}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-[var(--arc-text-muted)] leading-relaxed">
-                    {creative.dayTheme.summary}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <Link
-                      href="/study"
-                      className="arc-glass-btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
-                    >
-                      <Play className="h-3 w-3" /> Start Focus
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => playFromChapter(0)}
-                      className="arc-glass-btn-secondary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium cursor-pointer"
-                    >
-                      <Volume2 className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" />
-                      Play {creative.chapters.length} chapter{creative.chapters.length === 1 ? '' : 's'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bold Move + Biggest Trap */}
-              <div className={cn('grid grid-cols-1 gap-3', creative.biggestTrap && 'md:grid-cols-2')}>
-                <div className="rounded-xl border-l-4 border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] px-4 py-3">
-                  <div className="flex items-center gap-1.5 arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-accent-text)]">
-                    <Zap className="h-3 w-3" /> One Bold Move
-                  </div>
-                  <p className="mt-1 text-xs sm:text-sm font-medium text-[var(--arc-text)] leading-relaxed">
-                    {creative.oneBoldMove}
-                  </p>
-                </div>
-
-                {creative.biggestTrap && (
-                  <div className="rounded-xl border-l-4 border-[var(--arc-amber)] bg-[var(--arc-amber-soft)] px-4 py-3">
-                    <div className="flex items-center gap-1.5 arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-amber)]">
-                      <ShieldAlert className="h-3 w-3" /> Watch Out
-                    </div>
-                    <p className="mt-1 text-xs sm:text-sm font-medium text-[var(--arc-text)] leading-relaxed">
-                      {creative.biggestTrap}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* Morning ↔ Nightly Story Arc */}
-              {creative.morningVerdict && (
-                <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-4 py-3 flex flex-wrap items-start justify-between gap-2">
-                  <div className="space-y-0.5 min-w-0">
-                    <div className="flex items-center gap-1.5 arc-mono text-[10px] uppercase tracking-wider text-[var(--arc-accent-text)]">
-                      <Flame className="h-3 w-3" /> Morning → Nightly Check
-                    </div>
-                    <div className="text-sm font-semibold">{creative.morningVerdict.headline}</div>
-                    <p className="text-xs text-[var(--arc-text-muted)]">{creative.morningVerdict.detail}</p>
-                  </div>
-                  <Badge
-                    tone={
-                      creative.morningVerdict.status === 'nailed'
-                        ? 'green'
-                        : creative.morningVerdict.status === 'partial'
-                          ? 'accent'
-                          : creative.morningVerdict.status === 'pending'
-                            ? 'amber'
-                            : 'neutral'
-                    }
-                  >
-                    {creative.morningVerdict.status === 'nailed'
-                      ? 'Nailed it'
-                      : creative.morningVerdict.status === 'partial'
-                        ? 'Progress'
-                        : creative.morningVerdict.status === 'pending'
-                          ? 'Open'
-                          : 'No AM brief'}
-                  </Badge>
-                </div>
-              )}
-
-              {/* Mood-matched quote */}
-              <div className="border-t border-[var(--arc-border)] pt-3 flex flex-wrap items-baseline justify-between gap-2">
-                <p className="font-editorial italic text-xs sm:text-sm text-[var(--arc-text-secondary)]">
-                  &ldquo;{creative.quote.text}&rdquo;
-                </p>
-                <span className="arc-mono text-[10px] uppercase tracking-wider text-[var(--arc-text-muted)] shrink-0">
-                  — {creative.quote.author}
-                </span>
-              </div>
-            </Card>
-
-            {/* Attention Areas */}
-            {selectedReport.sections.attentionAreas.length > 0 && (
-              <Card className="space-y-2 border-[var(--arc-amber)]/40">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--arc-amber)]">
-                  <AlertTriangle className="h-4 w-4" />
-                  Areas Requiring Attention
-                </div>
-                <ul className="space-y-1 text-xs text-[var(--arc-text)] list-disc pl-5">
-                  {selectedReport.sections.attentionAreas.map((item, idx) => (
-                    <li key={idx}>{item}</li>
-                  ))}
-                </ul>
-              </Card>
-            )}
-
-            {/* Calendar Summary */}
-            <Card className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-semibold">
-                  <CalendarDays className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                  Calendar &amp; Time Windows
-                </div>
-                <div className="flex items-center gap-2">
-                  <Badge tone="neutral">
-                    {selectedReport.sections.calendarSummary.events.length} events
-                  </Badge>
-                  {selectedReport.sections.calendarSummary.conflicts.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleAskSubmit(undefined, 'How should I resolve my calendar conflicts today?')
-                      }
-                      className="text-[11px] text-[var(--arc-accent-text)] hover:underline cursor-pointer"
-                    >
-                      Ask fix
-                    </button>
-                  )}
-                </div>
-              </div>
-              <p className="text-xs text-[var(--arc-text-muted)]">
-                {selectedReport.sections.calendarSummary.headline}
-              </p>
-
-              {selectedReport.sections.calendarSummary.events.length > 0 && (
-                <div className="space-y-2">
-                  {selectedReport.sections.calendarSummary.events.map((ev, i) => (
-                    <div
-                      key={`${ev.summary}-${i}`}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-medium truncate">{ev.summary}</div>
-                        <div className="text-[11px] text-[var(--arc-text-muted)]">
-                          {ev.calendarName}
-                          {ev.location ? ` · ${ev.location}` : ''}
-                        </div>
-                      </div>
-                      <Badge tone="neutral">{ev.timeLabel}</Badge>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {selectedReport.sections.calendarSummary.conflicts.length > 0 && (
-                <div className="rounded-xl border border-[var(--arc-danger)]/35 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs">
-                  <div className="font-semibold">Schedule Conflicts:</div>
-                  <ul className="mt-1 list-disc pl-4 space-y-0.5">
-                    {selectedReport.sections.calendarSummary.conflicts.map((c, idx) => (
-                      <li key={idx}>{c}</li>
+                {expandedCards.attention && (
+                  <ul className="space-y-1 text-xs text-[var(--arc-text-secondary)] list-disc pl-5 border-t border-[var(--arc-border)]/70 pt-2">
+                    {selectedReport.sections.attentionAreas.map((item, idx) => (
+                      <li key={idx}>{item}</li>
                     ))}
                   </ul>
-                </div>
-              )}
-
-              {selectedReport.sections.calendarSummary.freeSlots.length > 0 && (
-                <div className="text-xs text-[var(--arc-text-muted)]">
-                  <span className="font-medium text-[var(--arc-text)]">Open Focus Windows: </span>
-                  {selectedReport.sections.calendarSummary.freeSlots.join(' · ')}
-                </div>
-              )}
-            </Card>
-
-            {/* Priorities, Tasks & Study Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Card className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <CheckCircle2 className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                    Priorities &amp; Tasks
-                  </div>
-                  <Badge tone="neutral">
-                    {selectedReport.sections.prioritiesAndTasks.totalOpenCount} open
-                  </Badge>
-                </div>
-
-                {selectedReport.sections.prioritiesAndTasks.topThree.length > 0 && (
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)] mb-1">
-                      Top Priorities (tap to tick)
-                    </div>
-                    <ul className="space-y-1.5 text-xs">
-                      {selectedReport.sections.prioritiesAndTasks.topThree.map((t) => {
-                        const done = Boolean(completedTaskIds[t.id]);
-                        return (
-                          <li
-                            key={t.id}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-1.5"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleTaskDone(t.id, t.title)}
-                              className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
-                            >
-                              <span
-                                className={cn(
-                                  'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
-                                  done
-                                    ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-white'
-                                    : 'border-[var(--arc-border-strong)] bg-[var(--arc-surface)]'
-                                )}
-                              >
-                                {done && <Check className="h-3 w-3" />}
-                              </span>
-                              <span className={cn('truncate', done && 'line-through opacity-60')}>
-                                {t.title}
-                              </span>
-                            </button>
-                            <Badge tone={t.priority === 'urgent' || t.priority === 'high' ? 'accent' : 'neutral'}>
-                              {t.priority}
-                            </Badge>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
                 )}
+              </div>
+            )}
 
-                {selectedReport.sections.prioritiesAndTasks.overdue.length > 0 && (
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-danger)] mb-1">
-                      Overdue ({selectedReport.sections.prioritiesAndTasks.overdue.length})
-                    </div>
-                    <ul className="space-y-1 text-xs">
-                      {selectedReport.sections.prioritiesAndTasks.overdue.slice(0, 5).map((t) => {
-                        const done = Boolean(completedTaskIds[t.id]);
-                        return (
-                          <li key={t.id}>
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleTaskDone(t.id, t.title)}
-                              className="flex items-center gap-2 w-full text-left text-[var(--arc-text-muted)] hover:text-[var(--arc-text)] cursor-pointer"
-                            >
-                              <span
-                                className={cn(
-                                  'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
-                                  done
-                                    ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-white'
-                                    : 'border-[var(--arc-danger)]/50'
-                                )}
-                              >
-                                {done && <Check className="h-2.5 w-2.5" />}
-                              </span>
-                              <span className={cn('truncate', done && 'line-through opacity-60')}>
-                                {t.title} {t.dueDate ? `(${t.dueDate})` : ''}
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                )}
-
-                {selectedReport.report_type === 'nightly' && (
-                  <div className="pt-1 border-t border-[var(--arc-border)] text-xs">
-                    <span className="font-medium">Completed Today (Verified): </span>
-                    {selectedReport.sections.prioritiesAndTasks.completedToday?.length || 0} task(s)
-                  </div>
-                )}
-              </Card>
-
-              <Card className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <BookOpen className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                    Study &amp; JEE Summary
-                  </div>
-                  <Badge tone="neutral">
-                    {selectedReport.sections.studySummary.completedTodayMinutes} /{' '}
-                    {selectedReport.sections.studySummary.targetMinutes}m
-                  </Badge>
-                </div>
-
-                <div className="text-xs text-[var(--arc-text-muted)] flex items-center justify-between gap-2">
-                  <span>
-                    Focus sessions today:{' '}
-                    <strong className="text-[var(--arc-text)]">
-                      {selectedReport.sections.studySummary.sessionsRecordedCount}
-                    </strong>
-                  </span>
-                  <Link
-                    href="/study"
-                    className="text-[11px] font-medium text-[var(--arc-accent-text)] hover:underline"
+            {/* Concise 3×2 Actionable Expandable Report Grid (no nested scrollbars!) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+              {/* 1. Priorities & Tasks */}
+              <div className="arc-bento-card p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleCard('priorities')}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--arc-text)] cursor-pointer min-w-0"
                   >
-                    Open Timer →
+                    <CheckCircle2 className="h-4 w-4 text-[var(--arc-accent-text)] shrink-0" />
+                    <span className="truncate">Priorities &amp; tasks</span>
+                  </button>
+                  <Link href="/plan" className="text-[11px] font-semibold text-[var(--arc-text-muted)] hover:text-[var(--arc-accent-text)] shrink-0">
+                    {selectedReport.sections.prioritiesAndTasks.totalOpenCount} open →
                   </Link>
                 </div>
 
-                {selectedReport.sections.studySummary.dueRevisions.length > 0 && (
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)] mb-1">
-                      Due Revisions
-                    </div>
-                    <ul className="space-y-1.5 text-xs">
-                      {selectedReport.sections.studySummary.dueRevisions.slice(0, 5).map((r) => {
-                        const done = Boolean(completedRevIds[r.id]);
-                        return (
-                          <li key={r.id} className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleCompleteRevision(r.id, r.title)}
-                              className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                {selectedReport.sections.prioritiesAndTasks.topThree.length > 0 ? (
+                  <ul className="space-y-1.5 text-xs">
+                    {(expandedCards.priorities
+                      ? selectedReport.sections.prioritiesAndTasks.topThree
+                      : selectedReport.sections.prioritiesAndTasks.topThree.slice(0, 3)
+                    ).map((t) => {
+                      const done = Boolean(completedTaskIds[t.id]);
+                      return (
+                        <li key={t.id} className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleTaskDone(t.id, t.title)}
+                            className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                          >
+                            <span
+                              className={cn(
+                                'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition-colors',
+                                done
+                                  ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-white'
+                                  : 'border-[var(--arc-border-strong)] bg-[var(--arc-bg)]'
+                              )}
                             >
-                              <span
-                                className={cn(
-                                  'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
-                                  done
-                                    ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-white'
-                                    : 'border-[var(--arc-border-strong)]'
-                                )}
-                              >
-                                {done && <Check className="h-2.5 w-2.5" />}
-                              </span>
-                              <span className={cn('truncate', done && 'line-through opacity-60')}>
-                                {r.title}
-                              </span>
-                            </button>
-                            {r.overdue && !done && <Badge tone="red">Overdue</Badge>}
-                            {done && <Badge tone="green">Done</Badge>}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                )}
-
-                {selectedReport.sections.studySummary.studyTodosPending.length > 0 && (
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)] mb-1">
-                      Pending Study To-Dos
-                    </div>
-                    <ul className="space-y-1 text-xs text-[var(--arc-text-muted)]">
-                      {selectedReport.sections.studySummary.studyTodosPending.slice(0, 4).map((t) => (
-                        <li key={t.id} className="truncate">• {t.title}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {selectedReport.sections.studySummary.activeExams.length > 0 && (
-                  <div className="text-[11px] text-[var(--arc-text-muted)]">
-                    Upcoming Exam:{' '}
-                    {selectedReport.sections.studySummary.activeExams[0].name}
-                    {selectedReport.sections.studySummary.activeExams[0].examDate
-                      ? ` (${selectedReport.sections.studySummary.activeExams[0].examDate})`
-                      : ''}
-                  </div>
-                )}
-              </Card>
-            </div>
-
-            {/* Business & Gmail Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Card className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <Briefcase className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                    Business &amp; LeadSense
-                  </div>
-                  <Badge tone="neutral">
-                    {selectedReport.sections.businessSummary.businessTasks.length} tasks
-                  </Badge>
-                </div>
-
-                {selectedReport.sections.businessSummary.businessTasks.length > 0 ? (
-                  <ul className="space-y-1 text-xs">
-                    {selectedReport.sections.businessSummary.businessTasks.slice(0, 5).map((t) => (
-                      <li key={t.id} className="flex items-center justify-between gap-2">
-                        <span className="truncate">{t.title}</span>
-                        {t.dueDate && (
-                          <span className="text-[11px] text-[var(--arc-text-muted)] shrink-0">
-                            {t.dueDate}
-                          </span>
-                        )}
-                      </li>
-                    ))}
+                              {done && <Check className="h-2.5 w-2.5" />}
+                            </span>
+                            <span className={cn('truncate text-[11.5px]', done && 'line-through opacity-60')}>
+                              {t.title}
+                            </span>
+                          </button>
+                          <Badge tone={t.priority === 'urgent' || t.priority === 'high' ? 'accent' : 'neutral'} className="shrink-0">
+                            {t.priority}
+                          </Badge>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
-                  <p className="text-xs text-[var(--arc-text-muted)]">
-                    No open LeadSense or business tasks recorded.
-                  </p>
+                  <p className="text-xs text-[var(--arc-text-muted)]">No pinned priorities in this snapshot.</p>
                 )}
 
-                {selectedReport.sections.businessSummary.dueFollowUps.length > 0 && (
-                  <div className="pt-1 border-t border-[var(--arc-border)]">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)] mb-1">
-                      Follow-Ups Due
-                    </div>
-                    <ul className="space-y-1 text-xs">
-                      {selectedReport.sections.businessSummary.dueFollowUps.slice(0, 4).map((f, i) => (
-                        <li key={i} className="truncate">
-                          • {f.name}
-                          {f.company ? ` (${f.company})` : ''}
-                        </li>
-                      ))}
-                    </ul>
+                {selectedReport.sections.prioritiesAndTasks.overdue.length > 0 && (
+                  <div className="border-t border-[var(--arc-border)]/70 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleCard('overdue')}
+                      className="text-[11px] font-semibold text-[var(--arc-danger)] hover:underline cursor-pointer"
+                    >
+                      {selectedReport.sections.prioritiesAndTasks.overdue.length} overdue {expandedCards.overdue ? '▾' : '▸'}
+                    </button>
+                    {expandedCards.overdue && (
+                      <ul className="mt-1.5 space-y-1 text-[11px]">
+                        {selectedReport.sections.prioritiesAndTasks.overdue.slice(0, 6).map((t) => {
+                          const done = Boolean(completedTaskIds[t.id]);
+                          return (
+                            <li key={t.id}>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleTaskDone(t.id, t.title)}
+                                className="flex items-center gap-1.5 text-left text-[var(--arc-text-secondary)] cursor-pointer"
+                              >
+                                <span className={cn('truncate', done && 'line-through opacity-60')}>• {t.title}</span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </div>
                 )}
-              </Card>
+              </div>
 
-              <Card className="space-y-3">
+              {/* 2. Study & JEE Summary */}
+              <div className="arc-bento-card p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <Mail className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                    Email Highlights (Gmail)
+                  <button
+                    type="button"
+                    onClick={() => toggleCard('study')}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--arc-text)] cursor-pointer min-w-0"
+                  >
+                    <BookOpen className="h-4 w-4 text-[var(--arc-accent-text)] shrink-0" />
+                    <span className="truncate">Study &amp; JEE</span>
+                  </button>
+                  <Link href="/study" className="arc-mono text-[10.5px] font-semibold text-[var(--arc-accent-text)] shrink-0 hover:underline">
+                    {selectedReport.sections.studySummary.completedTodayMinutes}/{selectedReport.sections.studySummary.targetMinutes}m →
+                  </Link>
+                </div>
+
+                <p className="text-[11.5px] text-[var(--arc-text-muted)]">
+                  Focus sessions: <strong className="text-[var(--arc-text)]">{selectedReport.sections.studySummary.sessionsRecordedCount}</strong>
+                  {' · '}
+                  {selectedReport.sections.studySummary.studyTodosPending.length} study to-dos
+                </p>
+
+                {selectedReport.sections.studySummary.dueRevisions.length > 0 && (
+                  <ul className="space-y-1 text-[11.5px]">
+                    {(expandedCards.study
+                      ? selectedReport.sections.studySummary.dueRevisions
+                      : selectedReport.sections.studySummary.dueRevisions.slice(0, 2)
+                    ).map((r) => {
+                      const done = Boolean(completedRevIds[r.id]);
+                      return (
+                        <li key={r.id} className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleCompleteRevision(r.id, r.title)}
+                            className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
+                          >
+                            <span
+                              className={cn(
+                                'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                                done ? 'border-[var(--arc-success)] bg-[var(--arc-success)] text-white' : 'border-[var(--arc-border-strong)]'
+                              )}
+                            >
+                              {done && <Check className="h-2.5 w-2.5" />}
+                            </span>
+                            <span className={cn('truncate', done && 'line-through opacity-60')}>{r.title}</span>
+                          </button>
+                          {r.overdue && !done && <Badge tone="red">Due</Badge>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              {/* 3. Calendar & Realistic Focus Windows */}
+              {(() => {
+                const slotCheck = sanitizeDisplayedFreeSlots(
+                  selectedReport.sections.calendarSummary.freeSlots || []
+                );
+                return (
+                  <div className="arc-bento-card p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleCard('calendar')}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--arc-text)] cursor-pointer min-w-0"
+                      >
+                        <CalendarDays className="h-4 w-4 text-[var(--arc-accent-text)] shrink-0" />
+                        <span className="truncate">Calendar &amp; windows</span>
+                      </button>
+                      <Link href="/calendar" className="text-[10.5px] font-semibold text-[var(--arc-text-muted)] hover:text-[var(--arc-accent-text)] shrink-0">
+                        {selectedReport.sections.calendarSummary.events.length} Google →
+                      </Link>
+                    </div>
+
+                    {selectedReport.sections.calendarSummary.conflicts.length > 0 && (
+                      <div className="rounded-lg bg-[var(--arc-danger-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--arc-danger)]">
+                        {selectedReport.sections.calendarSummary.conflicts.length} conflict(s) detected
+                      </div>
+                    )}
+
+                    {slotCheck.slots.length > 0 ? (
+                      <div className="space-y-1">
+                        <div className="text-[10.5px] font-semibold text-[var(--arc-text-secondary)]">
+                          Paced focus windows (90m max + breaks):
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {slotCheck.slots.slice(0, expandedCards.calendar ? 4 : 2).map((s, idx) => (
+                            <span
+                              key={idx}
+                              className="arc-mono rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)] px-2 py-0.5 text-[10px]"
+                            >
+                              {s}
+                            </span>
+                          ))}
+                        </div>
+                        {slotCheck.hadOversizedSlot && (
+                          <p className="text-[10px] text-[var(--arc-text-muted)]">
+                            Empty Google Calendar split into sustainable blocks — check live Study blocks before starting.
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11.5px] text-[var(--arc-text-muted)]">
+                        {selectedReport.sections.calendarSummary.headline}
+                      </p>
+                    )}
+
+                    {expandedCards.calendar && selectedReport.sections.calendarSummary.events.length > 0 && (
+                      <ul className="space-y-1 border-t border-[var(--arc-border)]/70 pt-2 text-[11px]">
+                        {selectedReport.sections.calendarSummary.events.map((ev, i) => (
+                          <li key={i} className="flex justify-between gap-2">
+                            <span className="truncate">{ev.summary}</span>
+                            <span className="arc-mono text-[var(--arc-text-muted)] shrink-0">{ev.timeLabel}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                );
+              })()}
+
+              {/* 4. Email Highlights (Gmail) */}
+              <div className="arc-bento-card p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleCard('gmail')}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--arc-text)] cursor-pointer min-w-0"
+                  >
+                    <Mail className="h-4 w-4 text-[var(--arc-accent-text)] shrink-0" />
+                    <span className="truncate">Email highlights</span>
+                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <Badge tone={selectedReport.sections.gmailHighlights.connected ? 'green' : 'neutral'}>
                       {selectedReport.sections.gmailHighlights.connected
-                        ? 'Synced'
-                        : 'Not Connected'}
+                        ? `${selectedReport.sections.gmailHighlights.messages.length} unread`
+                        : 'Off'}
                     </Badge>
                     <button
                       type="button"
                       onClick={() => void handleGenerate(selectedReport.report_type)}
                       disabled={generatingType !== null}
                       aria-label="Refresh Gmail and regenerate briefing"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-accent)] cursor-pointer disabled:opacity-50"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)] cursor-pointer"
                     >
                       <RefreshCw
                         className={cn(
@@ -1770,127 +1604,166 @@ export function BriefingsWorkspace() {
                   </div>
                 </div>
 
-                <p className="text-xs text-[var(--arc-text-muted)]">
-                  {selectedReport.sections.gmailHighlights.statusNote}
-                </p>
-
                 {selectedReport.sections.gmailHighlights.messages.length > 0 ? (
-                  <div className="space-y-2 max-h-[320px] overflow-y-auto pr-0.5">
-                    {selectedReport.sections.gmailHighlights.messages.map((m) => {
+                  <ul className="space-y-1.5 text-[11.5px]">
+                    {(expandedCards.gmail
+                      ? selectedReport.sections.gmailHighlights.messages
+                      : selectedReport.sections.gmailHighlights.messages.slice(0, 2)
+                    ).map((m) => {
                       const cat = GMAIL_CATEGORY_META[m.category || 'fyi'] || GMAIL_CATEGORY_META.fyi;
                       return (
-                        <div
-                          key={m.id}
-                          className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-3 py-2 text-xs space-y-1"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {m.isUnread !== false && (
-                                <span
-                                  className="h-2 w-2 shrink-0 rounded-full bg-[var(--arc-accent)]"
-                                  aria-label="Unread"
-                                />
-                              )}
-                              <span className="font-medium truncate">{m.subject}</span>
-                            </div>
-                            <Badge tone={cat.tone} className="shrink-0">
-                              {cat.label}
-                            </Badge>
+                        <li key={m.id} className="space-y-0.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-medium truncate">{m.subject}</span>
+                            <Badge tone={cat.tone} className="shrink-0">{cat.label}</Badge>
                           </div>
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--arc-text-muted)]">
+                          <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--arc-text-muted)]">
                             <span className="truncate">{m.from}</span>
                             <button
                               type="button"
                               onClick={() =>
                                 void handleAskSubmit(undefined, `Summarize what matters in the email "${m.subject}"`)
                               }
-                              className="shrink-0 text-[var(--arc-accent-text)] hover:underline cursor-pointer"
+                              className="text-[var(--arc-accent-text)] hover:underline cursor-pointer shrink-0"
                             >
                               Ask
                             </button>
                           </div>
-                          {m.snippet && (
-                            <p className="text-[11px] text-[var(--arc-text-muted)] line-clamp-2 leading-relaxed">
-                              {m.snippet}
-                            </p>
-                          )}
-                        </div>
+                        </li>
                       );
                     })}
-                  </div>
-                ) : !selectedReport.sections.gmailHighlights.connected ? (
-                  <Link
-                    href="/settings"
-                    className="inline-flex text-xs font-medium text-[var(--arc-accent-text)] hover:underline"
-                  >
-                    Connect Gmail in Settings →
-                  </Link>
-                ) : null}
-              </Card>
-            </div>
+                    {selectedReport.sections.gmailHighlights.messages.length > 2 && (
+                      <li>
+                        <button
+                          type="button"
+                          onClick={() => toggleCard('gmail')}
+                          className="text-[11px] font-semibold text-[var(--arc-accent-text)] hover:underline cursor-pointer"
+                        >
+                          {expandedCards.gmail
+                            ? 'Show fewer'
+                            : `View all ${selectedReport.sections.gmailHighlights.messages.length} emails`}
+                        </button>
+                      </li>
+                    )}
+                  </ul>
+                ) : (
+                  <p className="text-[11.5px] text-[var(--arc-text-muted)]">
+                    {selectedReport.sections.gmailHighlights.connected
+                      ? selectedReport.sections.gmailHighlights.statusNote
+                      : 'Connect Gmail in Settings to pull unread highlights.'}
+                  </p>
+                )}
+              </div>
 
-            {/* Tomorrow Preview */}
-            {selectedReport.sections.tomorrowPreview && (
-              <Card className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <Clock className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                    Tomorrow Preview ({selectedReport.sections.tomorrowPreview.date})
+              {/* 5. Business & LeadSense */}
+              <div className="arc-bento-card p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--arc-text)] min-w-0">
+                    <Briefcase className="h-4 w-4 text-[var(--arc-accent-text)] shrink-0" />
+                    <span className="truncate">Business &amp; LeadSense</span>
                   </div>
+                  <Link href="/business" className="text-[10.5px] font-semibold text-[var(--arc-text-muted)] hover:text-[var(--arc-accent-text)] shrink-0">
+                    {selectedReport.sections.businessSummary.businessTasks.length} tasks →
+                  </Link>
+                </div>
+                {selectedReport.sections.businessSummary.businessTasks.length > 0 ? (
+                  <ul className="space-y-1 text-[11.5px]">
+                    {selectedReport.sections.businessSummary.businessTasks.slice(0, 3).map((t) => (
+                      <li key={t.id} className="truncate">• {t.title}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[11.5px] text-[var(--arc-text-muted)]">
+                    No open LeadSense or business tasks.
+                  </p>
+                )}
+              </div>
+
+              {/* 6. Tomorrow Preview */}
+              <div className="arc-bento-card p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleCard('tomorrow')}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--arc-text)] cursor-pointer min-w-0"
+                  >
+                    <Clock className="h-4 w-4 text-[var(--arc-accent-text)] shrink-0" />
+                    <span className="truncate">Tomorrow preview</span>
+                  </button>
                   <Badge tone="neutral">
-                    {selectedReport.sections.tomorrowPreview.events.length} events ·{' '}
-                    {selectedReport.sections.tomorrowPreview.tasksDue.length} tasks
+                    {(selectedReport.sections.tomorrowPreview?.tasksDue.length || 0) +
+                      (selectedReport.sections.tomorrowPreview?.events.length || 0)}{' '}
+                    items
                   </Badge>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)] mb-1">
-                      Calendar
-                    </div>
-                    {selectedReport.sections.tomorrowPreview.events.length > 0 ? (
-                      <ul className="space-y-1">
-                        {selectedReport.sections.tomorrowPreview.events.slice(0, 5).map((e, i) => (
-                          <li key={i} className="truncate">
-                            • {e.summary} ({e.timeLabel})
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-[var(--arc-text-muted)]">No scheduled events tomorrow.</p>
-                    )}
-                  </div>
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)] mb-1">
-                      Tasks &amp; Revisions Due
-                    </div>
-                    {selectedReport.sections.tomorrowPreview.tasksDue.length > 0 ||
-                    selectedReport.sections.tomorrowPreview.revisionsDue.length > 0 ? (
-                      <ul className="space-y-1">
-                        {selectedReport.sections.tomorrowPreview.tasksDue.map((t) => (
-                          <li key={t.id} className="truncate">• [Task] {t.title}</li>
-                        ))}
-                        {selectedReport.sections.tomorrowPreview.revisionsDue.map((r) => (
-                          <li key={r.id} className="truncate">• [Revision] {r.title}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-[var(--arc-text-muted)]">Nothing due tomorrow yet.</p>
-                    )}
-                  </div>
-                </div>
-              </Card>
-            )}
+                {selectedReport.sections.tomorrowPreview &&
+                (selectedReport.sections.tomorrowPreview.tasksDue.length > 0 ||
+                  selectedReport.sections.tomorrowPreview.events.length > 0 ||
+                  selectedReport.sections.tomorrowPreview.revisionsDue.length > 0) ? (
+                  <ul className="space-y-1 text-[11.5px]">
+                    {selectedReport.sections.tomorrowPreview.events
+                      .slice(0, expandedCards.tomorrow ? 5 : 1)
+                      .map((e, i) => (
+                        <li key={`ev-${i}`} className="truncate">• {e.summary} ({e.timeLabel})</li>
+                      ))}
+                    {selectedReport.sections.tomorrowPreview.tasksDue
+                      .slice(0, expandedCards.tomorrow ? 6 : 2)
+                      .map((t) => (
+                        <li key={t.id} className="truncate">• {t.title}</li>
+                      ))}
+                  </ul>
+                ) : (
+                  <p className="text-[11.5px] text-[var(--arc-text-muted)]">Nothing scheduled for tomorrow yet.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-[10.5px] text-[var(--arc-text-muted)] px-1">
+              <span>Saved snapshot ({selectedReport.report_date}) · tick actions update live records.</span>
+              <span className="arc-mono">Updated {new Date(selectedReport.updated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+            </div>
           </div>
 
-          {/* Right Column: Ask ARC + Previous Reports Archive */}
-          <div className="lg:col-span-4 space-y-5 min-w-0">
-            <Card className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-semibold">
+          {/* RIGHT COLUMN: PODCAST PLAYER + ASK ARC + SEARCHABLE ARCHIVE */}
+          <div className="lg:col-span-4 space-y-4 min-w-0">
+            <BriefingPodcastPlayer
+              chapters={creative.chapters}
+              activeChapterIdx={safeChapterIdx}
+              isSpeaking={isSpeaking}
+              voiceRate={voiceRate}
+              rateOptions={VOICE_RATE_OPTIONS}
+              activeProviderLabel={
+                activeAudioProvider === 'cartesia'
+                  ? 'Cartesia'
+                  : activeAudioProvider === 'google'
+                    ? 'Google (Kore)'
+                    : 'Free'
+              }
+              ttsEngineChoice={cartesiaFallbackActive && ttsEngineChoice === 'auto' ? 'browser' : ttsEngineChoice}
+              cartesiaConfigured={cartesiaConfigured}
+              googleCloudConfigured={googleCloudConfigured}
+              onPlayPause={() => (isSpeaking ? stopSpeech(false) : playFromChapter(safeChapterIdx))}
+              onPrev={() => playFromChapter(safeChapterIdx - 1)}
+              onNext={() => playFromChapter(safeChapterIdx + 1)}
+              onStop={() => stopSpeech(true)}
+              onSelectChapter={(idx) => playFromChapter(idx)}
+              onChangeRate={(rate) => writeBriefingPref(VOICE_RATE_STORAGE_KEY, rate)}
+              onChangeEngine={(next) => {
+                cartesiaExhaustedRef.current = false;
+                fallbackToastShownRef.current = false;
+                setCartesiaFallbackActive(false);
+                writeBriefingPref(TTS_ENGINE_STORAGE_KEY, next);
+              }}
+            />
+
+            {/* Ask ARC */}
+            <section className="arc-bento-card p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold">
                 <Sparkles className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                Ask ARC About This Briefing
+                Ask ARC about this briefing
               </div>
-              <p className="text-xs text-[var(--arc-text-muted)]">
-                Ask typed follow-up questions grounded strictly in this saved briefing. Microphone is never activated automatically.
+              <p className="text-[11.5px] text-[var(--arc-text-muted)]">
+                Ask typed follow-up questions grounded strictly in this saved briefing.
               </p>
 
               <div className="flex flex-wrap gap-1.5">
@@ -1905,40 +1778,44 @@ export function BriefingsWorkspace() {
                     type="button"
                     onClick={() => void handleAskSubmit(undefined, preset)}
                     disabled={asking}
-                    className="rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-1 text-[11px] hover:border-[var(--arc-accent)] cursor-pointer transition-colors"
+                    className="rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)]/80 px-2.5 py-1 text-[11px] hover:border-[var(--arc-accent)] cursor-pointer transition-colors"
                   >
                     {preset}
                   </button>
                 ))}
               </div>
 
-              <form onSubmit={handleAskSubmit} className="flex gap-2">
+              <form onSubmit={handleAskSubmit} className="flex items-center gap-2">
                 <Input
                   value={questionInput}
                   onChange={(e) => setQuestionInput(e.target.value)}
                   placeholder="Ask about this report..."
                   aria-label="Ask ARC about this briefing"
+                  className="rounded-full min-h-[38px] text-xs"
                 />
-                <Button type="submit" size="sm" loading={asking} aria-label="Send question">
+                <button
+                  type="submit"
+                  disabled={asking || !questionInput.trim()}
+                  aria-label="Send question"
+                  className="arc-spring-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--arc-accent)] text-[#222222] shadow-sm cursor-pointer disabled:opacity-45"
+                >
                   <Send className="h-4 w-4" />
-                </Button>
+                </button>
               </form>
 
               {qaHistory.length > 0 && (
-                <div className="space-y-2.5 pt-2 border-t border-[var(--arc-border)]">
+                <div className="space-y-2 pt-2 border-t border-[var(--arc-border)]">
                   {qaHistory.map((item) => (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3 space-y-1.5"
+                      className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-bg)]/70 p-3 space-y-1"
                     >
                       <div className="text-[11px] font-semibold text-[var(--arc-accent-text)]">
                         {item.question}
                       </div>
                       <p className="text-xs leading-relaxed">{item.answer}</p>
                       <div className="flex items-center justify-between pt-1">
-                        <Badge tone="neutral">
-                          {item.usedAi ? 'ARC AI + Report' : 'Report Grounded'}
-                        </Badge>
+                        <Badge tone="neutral">{item.usedAi ? 'ARC AI + Report' : 'Report Grounded'}</Badge>
                         <button
                           type="button"
                           onClick={() => speakSingleText(item.speechText)}
@@ -1951,140 +1828,101 @@ export function BriefingsWorkspace() {
                   ))}
                 </div>
               )}
-            </Card>
+            </section>
 
-            <Card className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <FileText className="h-4 w-4 text-[var(--arc-accent-text)]" />
-                Previous Reports ({reports.length})
-              </div>
-              <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
-                {reports.map((rep) => {
-                  const active = rep.id === selectedReport.id;
-                  return (
-                    <button
-                      key={rep.id}
-                      type="button"
-                      onClick={() => handleSelectReport(rep)}
-                      className={cn(
-                        'w-full text-left rounded-xl border px-3 py-2 text-xs cursor-pointer transition-colors',
-                        active
-                          ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)]'
-                          : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] hover:border-[var(--arc-border-strong)]'
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium truncate">
-                          {rep.report_type === 'morning' ? 'Morning' : 'Nightly'} · {rep.report_date}
-                        </span>
-                        <Badge tone="neutral">{rep.generated_by}</Badge>
-                      </div>
-                      <p className="mt-1 text-[11px] text-[var(--arc-text-muted)] line-clamp-2">
-                        {rep.recommended_first_priority || rep.summary_text}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* Floating Mini Podcast / Chapter Audio Player */}
-      {playerVisible && creative && currentChapter && (
-        <div
-          role="region"
-          aria-label="Briefing audio player"
-          className="arc-liquid-glass-panel fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[min(94vw,680px)] rounded-2xl p-3 shadow-xl border border-[var(--arc-border-strong)]"
-        >
-          <div className="flex items-center gap-3">
-            <ArcCompanion
-              state={isSpeaking ? currentChapter.mood : 'idle'}
-              className="h-9 w-9 shrink-0"
-              preserveGrain={false}
-            />
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold truncate">
-                  {currentChapter.label} · {creative.personaLabel}
-                </span>
-                <span className="arc-mono text-[10px] text-[var(--arc-text-muted)] shrink-0">
-                  {activeAudioProvider === 'cartesia'
-                    ? 'Cartesia · '
-                    : activeAudioProvider === 'google'
-                      ? 'Google · '
-                      : 'Free · '}
-                  {safeChapterIdx + 1}/{creative.chapters.length}
-                </span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--arc-border)]">
-                <div
-                  className="h-full rounded-full bg-[var(--arc-accent)] transition-all duration-300"
-                  style={{ width: `${chapterProgress}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                aria-label="Previous chapter"
-                disabled={safeChapterIdx <= 0}
-                onClick={() => playFromChapter(safeChapterIdx - 1)}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-accent)] disabled:opacity-40 cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                aria-label={isSpeaking ? 'Pause briefing' : 'Resume briefing'}
-                onClick={() =>
-                  isSpeaking ? stopSpeech(false) : playFromChapter(safeChapterIdx)
-                }
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--arc-accent)] text-[#222222] shadow cursor-pointer"
-              >
-                {isSpeaking ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-              </button>
-              <button
-                type="button"
-                aria-label="Next chapter"
-                disabled={safeChapterIdx >= creative.chapters.length - 1}
-                onClick={() => playFromChapter(safeChapterIdx + 1)}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] hover:border-[var(--arc-accent)] disabled:opacity-40 cursor-pointer"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                aria-label="Close audio player"
-                onClick={() => stopSpeech(true)}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] hover:text-[var(--arc-danger)] cursor-pointer"
-              >
-                <Square className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {creative.chapters.length > 1 && (
-            <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
-              {creative.chapters.map((ch, idx) => (
+            {/* Previous Reports Chronological Archive */}
+            <section className="arc-bento-card p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-sm font-bold">
+                  <FileText className="h-4 w-4 text-[var(--arc-accent-text)]" />
+                  Previous reports ({reports.length})
+                </div>
                 <button
-                  key={ch.id}
                   type="button"
-                  onClick={() => playFromChapter(idx)}
+                  onClick={() => setArchiveFilterOpen((v) => !v)}
                   className={cn(
-                    'shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium cursor-pointer transition-colors',
-                    idx === safeChapterIdx
+                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer',
+                    archiveFilterOpen
                       ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-accent-text)]'
-                      : 'border-[var(--arc-border)] bg-[var(--arc-surface)]/70 text-[var(--arc-text-muted)] hover:text-[var(--arc-text)]'
+                      : 'border-[var(--arc-border)] bg-[var(--arc-bg)] text-[var(--arc-text-secondary)]'
                   )}
                 >
-                  {ch.label}
+                  <Filter className="h-3 w-3" /> Filter
                 </button>
-              ))}
-            </div>
-          )}
+              </div>
+
+              {archiveFilterOpen && (
+                <div className="space-y-2 rounded-xl border border-[var(--arc-border)] bg-[var(--arc-bg)]/60 p-2.5">
+                  <Input
+                    value={archiveSearch}
+                    onChange={(e) => setArchiveSearch(e.target.value)}
+                    placeholder="Search date or text..."
+                    className="min-h-[32px] text-xs py-1 rounded-full"
+                  />
+                  <div className="flex gap-1">
+                    {(['all', 'morning', 'nightly'] as const).map((type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setArchiveTypeFilter(type)}
+                        className={cn(
+                          'flex-1 rounded-full py-1 text-[10.5px] font-semibold capitalize cursor-pointer',
+                          archiveTypeFilter === type
+                            ? 'bg-[var(--arc-accent)] text-[#222222]'
+                            : 'bg-[var(--arc-surface-elevated)] text-[var(--arc-text-muted)]'
+                        )}
+                      >
+                        {type}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                {reports
+                  .filter((rep) => {
+                    if (archiveTypeFilter !== 'all' && rep.report_type !== archiveTypeFilter) return false;
+                    const q = archiveSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      rep.report_date.includes(q) ||
+                      (rep.recommended_first_priority || '').toLowerCase().includes(q) ||
+                      (rep.summary_text || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .slice(0, archiveFilterOpen ? 20 : 6)
+                  .map((rep) => {
+                    const active = rep.id === selectedReport.id;
+                    return (
+                      <button
+                        key={rep.id}
+                        type="button"
+                        onClick={() => handleSelectReport(rep)}
+                        className={cn(
+                          'w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs text-left cursor-pointer transition-colors',
+                          active
+                            ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)]'
+                            : 'border-[var(--arc-border)] bg-[var(--arc-bg)]/55 hover:border-[var(--arc-border-strong)]'
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-2 font-semibold truncate">
+                          {rep.report_type === 'morning' ? (
+                            <Sun className="h-3.5 w-3.5 text-[var(--arc-accent)] shrink-0" />
+                          ) : (
+                            <Moon className="h-3.5 w-3.5 text-[var(--arc-text-muted)] shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {rep.report_type === 'morning' ? 'Morning' : 'Nightly'} · {rep.report_date}
+                          </span>
+                        </span>
+                        <Badge tone="neutral" className="shrink-0">{rep.generated_by}</Badge>
+                      </button>
+                    );
+                  })}
+              </div>
+            </section>
+          </div>
         </div>
       )}
     </div>

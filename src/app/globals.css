@@ -1992,3 +1992,30 @@ h1,
     transition: none !important;
   }
 }
+
+/* =====================================================================
+ * Living Briefing Desk — Decorative Speaking Waveform Indicator
+ * ===================================================================== */
+@keyframes arc-wave-pulse {
+  0%,
+  100% {
+    transform: scaleY(0.42);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.arc-wave-bar {
+  transform-origin: center;
+  animation: arc-wave-pulse 920ms ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc-wave-bar {
+    animation: none !important;
+    transform: none !important;
+  }
+}
