@@ -191,14 +191,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Outside click closing for More & Notifications frosted glass popovers
+  // Guarantee overlays close cleanly after route transitions complete
+  useEffect(() => {
+    queueMicrotask(() => {
+      setMoreOpen(false);
+      setNotifOpen(false);
+    });
+  }, [pathname]);
+
+  // Outside click closing for desktop More & Notifications frosted glass popovers
   useEffect(() => {
     if (!moreOpen && !notifOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (moreOpen) {
+        const el = target instanceof Element ? target : null;
         const insideDesktopMore = moreWrapRef.current?.contains(target) ?? false;
-        const insideMobileMore = mobileMoreSheetRef.current?.contains(target) ?? false;
+        const insideMobileMore =
+          (mobileMoreSheetRef.current?.contains(target) ?? false) ||
+          Boolean(el?.closest('[data-arc-more-sheet], [data-arc-mobile-more-trigger]'));
         if (!insideDesktopMore && !insideMobileMore) {
           setMoreOpen(false);
         }
@@ -406,6 +417,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     showToast({ title: 'Session locked', tone: 'neutral' });
     router.push('/login');
     router.refresh();
+  };
+
+  const navigateFromMenu = (href: string) => {
+    if (pathname !== href) {
+      router.push(href);
+    }
+    // Defer sheet unmount slightly so mobile browsers finish dispatching navigation
+    window.setTimeout(() => setMoreOpen(false), 120);
   };
 
   const toggleTheme = () => {
@@ -746,9 +765,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 href={item.href}
                                 data-arc-more-item
                                 title={item.shortcut ? `${item.label} (${item.shortcut})` : item.label}
-                                onClick={() => setMoreOpen(false)}
+                                onClick={(e) => {
+                                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  navigateFromMenu(item.href);
+                                }}
                                 className={cn(
-                                  'flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition-colors border',
+                                  'touch-manipulation flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition-colors border',
                                   active
                                     ? 'border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] text-[var(--arc-text)]'
                                     : 'border-transparent text-[var(--arc-text-secondary)] hover:bg-[var(--arc-surface-elevated)]/80 hover:border-[var(--arc-border)] hover:text-[var(--arc-text)]'
@@ -900,9 +925,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {/* Mobile More Button */}
             <button
               type="button"
-              onClick={() => setMoreOpen(true)}
+              data-arc-mobile-more-trigger
+              onClick={() => setMoreOpen((v) => !v)}
               aria-label="More modules"
-              className="arc-liquid-glass-pill flex md:hidden h-10 w-10 items-center justify-center rounded-full text-[var(--arc-text)] active:scale-[0.95] cursor-pointer"
+              aria-expanded={moreOpen}
+              className="touch-manipulation arc-liquid-glass-pill flex md:hidden h-10 w-10 items-center justify-center rounded-full text-[var(--arc-text)] active:scale-[0.95] cursor-pointer"
             >
               <Grid2x2 className="h-4 w-4" />
             </button>
@@ -967,7 +994,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   aria-label={item.label}
                   title={item.label}
                   className={cn(
-                    'relative z-10 flex h-full items-center justify-center transition-colors duration-150',
+                    'touch-manipulation relative z-10 flex h-full items-center justify-center transition-colors duration-150',
                     active
                       ? 'text-[var(--arc-accent-ink)]'
                       : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
@@ -1126,7 +1153,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Overflow Modules Sheet (< md) */}
       {moreOpen && (
         <div
-          className="md:hidden fixed inset-0 z-50 flex items-end bg-black/55 backdrop-blur-xs"
+          className="md:hidden fixed inset-0 z-[80] flex items-end bg-black/55 backdrop-blur-xs pointer-events-auto"
           role="dialog"
           aria-modal="true"
           aria-label="More modules"
@@ -1136,7 +1163,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         >
           <div
             ref={mobileMoreSheetRef}
-            className="arc-sheet-enter w-full rounded-t-[28px] arc-liquid-glass-panel p-5 pb-safe max-h-[85dvh] overflow-y-auto shadow-2xl"
+            data-arc-more-sheet
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="arc-sheet-enter w-full rounded-t-[28px] arc-liquid-glass-panel p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] max-h-[85dvh] overflow-y-auto shadow-2xl pointer-events-auto"
           >
             <div className="mb-4 flex items-center justify-between border-b border-[var(--arc-border)] pb-3">
               <div>
@@ -1169,21 +1200,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         <Link
                           key={item.href}
                           href={item.href}
-                          onClick={() => setMoreOpen(false)}
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                              return;
+                            }
+                            e.preventDefault();
+                            navigateFromMenu(item.href);
+                          }}
                           className={cn(
-                            'flex items-center gap-3 rounded-xl border px-3 py-2.5 min-h-[44px] text-sm font-medium transition-colors',
+                            'touch-manipulation flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 min-h-[46px] text-sm font-medium transition-colors active:scale-[0.99]',
                             active
                               ? 'border-[var(--arc-accent)] bg-[var(--arc-accent-soft)] text-[var(--arc-text)]'
                               : 'border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/80 text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
                           )}
                         >
-                          <Icon
-                            className={cn(
-                              'h-4 w-4 shrink-0',
-                              active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
-                            )}
-                          />
-                          <span className="truncate">{item.label}</span>
+                          <span className="flex items-center gap-3 min-w-0">
+                            <Icon
+                              className={cn(
+                                'h-4 w-4 shrink-0',
+                                active ? 'text-[var(--arc-accent-text)]' : 'text-[var(--arc-text-muted)]'
+                              )}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {item.shortcut && (
+                            <span className="arc-mono text-[9.5px] text-[var(--arc-text-muted)] shrink-0">
+                              {item.shortcut}
+                            </span>
+                          )}
                         </Link>
                       );
                     })}
