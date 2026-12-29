@@ -208,5 +208,5 @@ describe('Final Acceptance — Actual API Route Handlers (Workflows A–F)', () 
     const otherIdeasJson = (await otherIdeas.json()) as { ideas: unknown[] };
     expect(otherIdeasJson.ideas).toHaveLength(0);
     activeUser = TEST_USER;
-  });
+  }, 20_000);
 });

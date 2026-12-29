@@ -19,6 +19,7 @@ import {execFile as runCatalog} from 'node:child_process';
 import {fileURLToPath as catalogPath} from 'node:url';
 import { NeuralSpeech } from './neural-speech.js';
 import { LocalActivityTracker } from './activity-tracker.js';
+import { CloudSyncWorker } from './cloud-sync-worker.js';
 
 loadArcRootEnv();
 
@@ -74,7 +75,18 @@ const activityTracker = new LocalActivityTracker({
   storePath: isMain ? path.join(resolveArcDataDir(), 'local-activity-store.json') : null,
   isEmergencyStopped: () => policy.isEmergencyStopped(),
 });
-if (isMain) activityTracker.start();
+const cloudSyncWorker = new CloudSyncWorker({
+  queueFilePath: isMain ? path.join(resolveArcDataDir(), 'cloud-sync-queue.json') : null,
+  getActivityStats: () => activityTracker.getStatus(),
+  getAggregatesForSync: (sinceIso) => activityTracker.getEntries({ sinceIso, aggregatesOnly: true }),
+  isEmergencyStopped: () => policy.isEmergencyStopped(),
+  getWakeEngine: () => wake.getStatus().engine,
+  getFreefallAvailable: () => freefall.getCachedStatus().installed,
+});
+if (isMain) {
+  activityTracker.start();
+  cloudSyncWorker.start();
+}
 let recovering = isMain;
 let disconnected = false;
 let observing: AbortController | null = null;
@@ -140,12 +152,24 @@ export function createLocalAgentServer() {
 
     // Public loopback health probe without leaking secrets
     if (pathname === '/health' && req.method === 'GET') {
-      const ff = await freefall.getStatus(false);
+      const fullProbe = url.searchParams.get('full') === '1';
+      let ff = freefall.getCachedStatus();
+      if (fullProbe) {
+        ff = await Promise.race([
+          freefall.getStatus(false),
+          new Promise<ReturnType<typeof freefall.getCachedStatus>>((resolve) =>
+            setTimeout(() => resolve(freefall.getCachedStatus()), 800)
+          ),
+        ]);
+      }
       const wk = wake.getStatus();
       const mc = mic.getStatus();
       const ov = overlay.getState();
+      const act = activityTracker.getStatus();
       return sendJson(res, 200, {
         ok: true,
+        agentPid: process.pid,
+        uptimeSeconds: Math.floor(process.uptime()),
         freefallInstalled: ff.installed,
         freefallConnected: ff.connected,
         freefallState: ff.state,
@@ -155,11 +179,15 @@ export function createLocalAgentServer() {
         wakeModelReady: wk.active,
         microphoneEnabled: speech.active || (mc.permissionGranted && (mc.monitoringStandby || mc.recordingCommand)),
         orbState: ov.state,
-        activityTrackingEnabled: activityTracker.getStatus().trackingEnabled,
-        activityTrackingPaused: activityTracker.getStatus().paused,
-        activityCaptureState: activityTracker.getStatus().captureState,
-        activityLastSampleAt: activityTracker.getStatus().lastSampleAt,
-        activityLastError: activityTracker.getStatus().lastError,
+        activityTrackingEnabled: act.trackingEnabled,
+        activityTrackingPaused: act.paused,
+        activityCaptureState: act.captureState,
+        activityWorkerMode: act.workerMode,
+        activityWorkerRunning: act.workerRunning,
+        activityLastSampleAt: act.lastSampleAt,
+        activityLastSuccessfulSampleAt: act.lastSuccessfulSampleAt,
+        activityLastError: act.lastError,
+        cloudSync: cloudSyncWorker.getStatus(),
         emergencyStop: policy.isEmergencyStopped(),
         pairingConfigured: PAIRING_CONFIGURED,
         pairingFingerprint: PAIRING_FINGERPRINT,
@@ -175,6 +203,38 @@ export function createLocalAgentServer() {
     const ownerCheck = policy.verifyDeviceOwnerBinding(req);
     if (!ownerCheck.ok) {
       return sendJson(res, 403, { error: ownerCheck.reason });
+    }
+
+    if (pathname === '/cloud/status' && req.method === 'GET') {
+      return sendJson(res, 200, { ok: true, cloudSync: cloudSyncWorker.getStatus() });
+    }
+
+    if (pathname === '/cloud/configure' && req.method === 'POST') {
+      const body = await readBody(req).catch((): Record<string, unknown> => ({}));
+      const next = cloudSyncWorker.configure({
+        cloudApiUrl: typeof body.cloudApiUrl === 'string' ? body.cloudApiUrl : undefined,
+        deviceToken: typeof body.deviceToken === 'string' ? body.deviceToken : undefined,
+        heartbeatConsent: typeof body.heartbeatConsent === 'boolean' ? body.heartbeatConsent : undefined,
+        cloudSyncEnabled: typeof body.cloudSyncEnabled === 'boolean' ? body.cloudSyncEnabled : undefined,
+      });
+      cloudSyncWorker.start();
+      return sendJson(res, 200, { ok: true, cloudSync: next });
+    }
+
+    if (pathname === '/cloud/clear-queue' && req.method === 'POST') {
+      const cleared = cloudSyncWorker.clearOutboundQueue();
+      return sendJson(res, 200, { ok: true, cleared, cloudSync: cloudSyncWorker.getStatus() });
+    }
+
+    if (pathname === '/cloud/sync-now' && req.method === 'POST') {
+      const hb = await cloudSyncWorker.sendHeartbeatNow();
+      const sync = await cloudSyncWorker.syncNow();
+      return sendJson(res, sync.ok ? 200 : 409, {
+        ok: sync.ok,
+        heartbeat: hb,
+        sync,
+        cloudSync: cloudSyncWorker.getStatus(),
+      });
     }
 
     if (pathname === '/overlay/state' && req.method === 'GET') {
@@ -297,6 +357,7 @@ export function createLocalAgentServer() {
       orbQueue.clear();
       speech.stop();
       synthesis.stop();
+      cloudSyncWorker.stop();
       activityTracker.stop();
       policy.setEmergencyStop(true);
       if (isMain) {
@@ -647,50 +708,150 @@ export function createLocalAgentServer() {
   });
 }
 
+export type ExistingAgentProbeResult =
+  | { status: 'absent' }
+  | { status: 'compatible_same_pairing'; agentPid: number | null; captureState: string | null }
+  | { status: 'compatible_different_pairing'; agentPid: number | null }
+  | { status: 'unrelated' };
+
+/**
+ * Probes 127.0.0.1:<port>/health?fast=1 to distinguish between a free port,
+ * a healthy compatible ARC local agent, a mismatched pairing, or an unrelated process.
+ */
+export async function probeExistingLocalAgent(
+  port: number,
+  expectedFingerprint: string | null
+): Promise<ExistingAgentProbeResult> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/health?fast=1`, {
+      signal: AbortSignal.timeout(2000),
+      redirect: 'manual',
+    });
+    if (!res.ok) return { status: 'unrelated' };
+    const data = (await res.json()) as Record<string, unknown>;
+    if (data?.ok === true && typeof data.pairingFingerprint === 'string') {
+      const pid = typeof data.agentPid === 'number' ? data.agentPid : null;
+      if (expectedFingerprint && data.pairingFingerprint !== expectedFingerprint) {
+        return { status: 'compatible_different_pairing', agentPid: pid };
+      }
+      return {
+        status: 'compatible_same_pairing',
+        agentPid: pid,
+        captureState: typeof data.activityCaptureState === 'string' ? data.activityCaptureState : null,
+      };
+    }
+    return { status: 'unrelated' };
+  } catch (err) {
+    const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+    if (/ECONNREFUSED|fetch failed/i.test(msg)) return { status: 'absent' };
+    return { status: 'unrelated' };
+  }
+}
+
+async function handleBindConflict(port: number, expectedFingerprint: string | null): Promise<number> {
+  const probe = await probeExistingLocalAgent(port, expectedFingerprint);
+  if (probe.status === 'compatible_same_pairing') {
+    console.log(
+      `[ARC Local Agent] Healthy compatible instance already running on http://127.0.0.1:${port}` +
+        `${probe.agentPid ? ` (PID ${probe.agentPid})` : ''}. Reusing existing agent.`
+    );
+    activityTracker.stop();
+    return 0;
+  }
+  if (probe.status === 'compatible_different_pairing') {
+    console.error(
+      `[ARC Local Agent] Port 127.0.0.1:${port} is already used by an ARC Local Agent with a DIFFERENT pairing token.` +
+        ` Stop the older agent via scripts\\stop-arc-beta.ps1 before starting a new one.`
+    );
+    activityTracker.stop();
+    return 1;
+  }
+  console.error(
+    `[ARC Local Agent] Port 127.0.0.1:${port} is already occupied by an unrelated or unresponsive process.` +
+      ` ARC will NOT kill unrelated processes automatically.`
+  );
+  activityTracker.stop();
+  return 1;
+}
+
 // Start server only when executed directly as entrypoint
 if (isMain) {
-  const server = createLocalAgentServer();
-  server.listen(PORT, '127.0.0.1', () => {
-    console.log(`[ARC Local Agent] Listening strictly on http://127.0.0.1:${PORT}`);
-    if (PAIRING_CONFIGURED) {
-      console.log(`[ARC Local Agent] Paired via ARC_LOCAL_AGENT_TOKEN (fingerprint: ${PAIRING_FINGERPRINT}).`);
-    } else {
-      console.log('[ARC Local Agent] Generated ephemeral session pairing credential (set ARC_LOCAL_AGENT_TOKEN in .env.local for paired web requests).');
-    }
-    if (freefall.getConfig().mcpEnabled) {
-      void freefall
-        .detect()
-        .then(async (d) => {
-          if (d.installed) {
-            await freefall.ensureConnected().catch(() => null);
-          }
-          await taskRunner.reconcileOnStartup();
-          recovering = false;
-        })
-        .catch(() => console.error('Desktop startup reconciliation failed. Execution blocked.'));
-    } else {
-      void taskRunner.reconcileOnStartup().then(() => { recovering = false; }).catch(() => console.error('Desktop reconciliation failed.'));
-    }
-  });
-
-  const gracefulShutdown = async (signal: string) => {
-    recovering = true;
-    disconnected = true;
-    console.log(`[ARC Local Agent] Received ${signal}, shutting down cleanly...`);
-    observing?.abort();
-    speech.stop();
-    synthesis.stop();
-    activityTracker.stop();
-    await wake.stop().catch(() => null);
-    await taskRunner.stopActiveTask(`Shutdown (${signal})`).catch(() => null);
-    await freefall.shutdown().catch(() => null);
-    server.close(() => {
+  const startServer = async () => {
+    const existing = await probeExistingLocalAgent(PORT, PAIRING_CONFIGURED ? PAIRING_FINGERPRINT : null);
+    if (existing.status === 'compatible_same_pairing') {
+      console.log(
+        `[ARC Local Agent] Single-instance check: reusing healthy agent on http://127.0.0.1:${PORT}` +
+          `${existing.agentPid ? ` (PID ${existing.agentPid})` : ''}.`
+      );
+      activityTracker.stop();
       process.exit(0);
+    }
+    if (existing.status === 'compatible_different_pairing') {
+      console.error(
+        `[ARC Local Agent] Single-instance check: port 127.0.0.1:${PORT} holds an ARC agent with a mismatched pairing token. Run scripts\\stop-arc-beta.ps1 and relaunch.`
+      );
+      activityTracker.stop();
+      process.exit(1);
+    }
+
+    const server = createLocalAgentServer();
+    server.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE') {
+        void handleBindConflict(PORT, PAIRING_CONFIGURED ? PAIRING_FINGERPRINT : null).then((code) =>
+          process.exit(code)
+        );
+        return;
+      }
+      console.error(`[ARC Local Agent] HTTP server error (${err.code || 'unknown'}): ${err.message}`);
+      activityTracker.stop();
+      process.exit(1);
     });
-    setTimeout(() => process.exit(0), 2000).unref();
+
+    server.listen(PORT, '127.0.0.1', () => {
+      console.log(`[ARC Local Agent] Listening strictly on http://127.0.0.1:${PORT} (PID ${process.pid})`);
+      if (PAIRING_CONFIGURED) {
+        console.log(`[ARC Local Agent] Paired via ARC_LOCAL_AGENT_TOKEN (fingerprint: ${PAIRING_FINGERPRINT}).`);
+      } else {
+        console.log('[ARC Local Agent] Generated ephemeral session pairing credential (set ARC_LOCAL_AGENT_TOKEN in .env.local for paired web requests).');
+      }
+      if (freefall.getConfig().mcpEnabled) {
+        void freefall
+          .detect()
+          .then(async (d) => {
+            if (d.installed) {
+              await freefall.ensureConnected().catch(() => null);
+            }
+            await taskRunner.reconcileOnStartup();
+            recovering = false;
+          })
+          .catch(() => console.error('Desktop startup reconciliation failed. Execution blocked.'));
+      } else {
+        void taskRunner.reconcileOnStartup().then(() => { recovering = false; }).catch(() => console.error('Desktop reconciliation failed.'));
+      }
+    });
+
+    const gracefulShutdown = async (signal: string) => {
+      recovering = true;
+      disconnected = true;
+      console.log(`[ARC Local Agent] Received ${signal}, shutting down cleanly...`);
+      observing?.abort();
+      speech.stop();
+      synthesis.stop();
+      cloudSyncWorker.stop();
+      activityTracker.stop();
+      await wake.stop().catch(() => null);
+      await taskRunner.stopActiveTask(`Shutdown (${signal})`).catch(() => null);
+      await freefall.shutdown().catch(() => null);
+      server.close(() => {
+        process.exit(0);
+      });
+      setTimeout(() => process.exit(0), 2000).unref();
+    };
+
+    process.on('SIGINT', () => void gracefulShutdown('SIGINT'));
+    process.once('disconnect', () => void gracefulShutdown('launcher disconnected'));
+    process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
   };
 
-  process.on('SIGINT', () => void gracefulShutdown('SIGINT'));
-  process.once('disconnect', () => void gracefulShutdown('launcher disconnected'));
-  process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
+  void startServer();
 }

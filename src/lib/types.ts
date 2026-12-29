@@ -1022,6 +1022,15 @@ export interface AgentApprovalRecord {
   updated_at: string;
 }
 
+export type DeviceFreshnessState =
+  | 'online'
+  | 'stale'
+  | 'offline'
+  | 'paused'
+  | 'sync_pending'
+  | 'disconnected'
+  | 'revoked';
+
 export interface AgentDeviceRecord {
   id: string;
   user_id: string;
@@ -1030,13 +1039,28 @@ export interface AgentDeviceRecord {
   agent_version: string;
   loopback_port: number;
   pairing_fingerprint: string;
-  status: 'online' | 'offline' | 'degraded' | 'paused';
+  status: 'online' | 'offline' | 'degraded' | 'paused' | 'stale' | 'revoked' | 'disconnected';
   freefall_available: boolean;
   wake_engine: 'openwakeword' | 'porcupine' | 'hotkey' | 'disabled';
   last_seen_at: string | null;
   capabilities: Record<string, unknown>;
+  credential_prefix?: string;
+  heartbeat_consent?: boolean;
+  cloud_sync_enabled?: boolean;
+  capture_state?: string;
+  last_cloud_sync_at?: string | null;
+  pending_sync_count?: number;
+  sync_requested_at?: string | null;
+  revoked_at?: string | null;
+  emergency_stop_active?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface CloudAgentDeviceDto extends AgentDeviceRecord {
+  freshness_state: DeviceFreshnessState;
+  last_seen_age_seconds: number | null;
+  is_live: boolean;
 }
 
 export interface AgentPreferenceRecord {
@@ -1346,6 +1370,8 @@ export interface ActivityEventRecord {
   manual_override: boolean;
   is_idle: boolean;
   is_calendar_scheduled: boolean;
+  device_id?: string | null;
+  sync_idempotency_key?: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;

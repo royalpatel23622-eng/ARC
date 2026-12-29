@@ -350,6 +350,21 @@ export function isCronSecretConfigured(): boolean {
   return getCronSecret().length >= 24;
 }
 
+/**
+ * Distinguishes remote cloud deployments (Vercel or explicit ARC_AGENT_MODE=cloud)
+ * from local desktop sessions where 127.0.0.1:47821 loopback is reachable.
+ */
+export function isCloudDeployment(): boolean {
+  const override = process.env.ARC_AGENT_MODE?.trim().toLowerCase();
+  if (override === 'local') return false;
+  if (override === 'cloud') return true;
+  return Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+}
+
+export function getAgentRuntimeMode(): 'cloud' | 'local' {
+  return isCloudDeployment() ? 'cloud' : 'local';
+}
+
 export function getRuntimeStatus(): RuntimeStatus {
   const sb = getSupabasePublicConfig();
   const aiConfigured = isAiConfigured();

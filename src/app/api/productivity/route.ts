@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/session';
+import { getAgentRuntimeMode, isCloudDeployment } from '@/lib/config';
 import { getRepository } from '@/lib/db';
+import {
+  listCloudAgentDevices,
+  updateCloudAgentDevice,
+} from '@/lib/integrations/cloud-agent-store';
 import { addDaysToDateOnly, getTodayDateStr } from '@/lib/domain/calculations';
 import {
   buildProjectProductivitySnapshot,
@@ -9,11 +14,37 @@ import {
   classifyAppCategory,
   createDefaultTrackingSettings,
   matchActivityToProject,
+  normalizeAppName,
   sanitizeActivityLabel,
   shouldCaptureActivity,
   stripForbiddenActivityFields,
 } from '@/lib/domain/productivity-intelligence';
 import { LocalAgentBridge } from '@/integrations/local-agent/local-agent-bridge';
+
+const userSyncChains = new Map<string, Promise<unknown>>();
+
+/**
+ * Serializes concurrent sync_from_agent calls per user within the server process
+ * so multiple tabs/clicks never double-insert overlapping activity records.
+ */
+async function runWithUserSyncLock<T>(userId: string, work: () => Promise<T>): Promise<T> {
+  const previous = userSyncChains.get(userId) || Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.catch(() => undefined).then(() => gate);
+  userSyncChains.set(userId, tail);
+  await previous.catch(() => undefined);
+  try {
+    return await work();
+  } finally {
+    release();
+    if (userSyncChains.get(userId) === tail) {
+      userSyncChains.delete(userId);
+    }
+  }
+}
 
 const activityPostSchema = z.discriminatedUnion('action', [
   z.object({
@@ -148,17 +179,33 @@ export async function GET(request: Request) {
     return true;
   });
 
+  const agentMode = getAgentRuntimeMode();
+  const cloudDevices = await listCloudAgentDevices(auth.user.id).catch(() => []);
+  const activeCloudDevice =
+    cloudDevices.find((d) => d.freshness_state !== 'revoked' && d.is_live) ||
+    cloudDevices.find((d) => d.freshness_state !== 'revoked') ||
+    null;
+
   const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
-  let localAgentStatus = await bridge
-    .getActivityStatus()
-    .catch(() => ({ ok: false as const, error: 'Local agent unreachable.' }));
+  let localAgentStatus = isCloudDeployment()
+    ? {
+        ok: false as const,
+        connectionState: 'cloud_mode' as const,
+        error: activeCloudDevice
+          ? `Cloud mode active — monitoring paired device "${activeCloudDevice.device_name}" via outbound HTTPS.`
+          : 'Cloud mode active — pair a Windows device below to receive live heartbeats and sync approved activity aggregates.',
+      }
+    : await bridge
+        .getActivityStatus()
+        .catch(() => ({ ok: false as const, error: 'Local agent unreachable.' }));
 
   const agentProjectRuleCount =
-    localAgentStatus.ok && localAgentStatus.status
+    localAgentStatus.ok && 'status' in localAgentStatus && localAgentStatus.status
       ? (localAgentStatus.status as { projectRuleCount?: unknown }).projectRuleCount
       : undefined;
   // Auto-hydrate project rules onto a freshly restarted local agent (never alters tracking/privacy toggles)
   if (
+    !isCloudDeployment() &&
     localAgentStatus.ok &&
     settings.project_rules.length > 0 &&
     typeof agentProjectRuleCount === 'number' &&
@@ -175,9 +222,10 @@ export async function GET(request: Request) {
     }
   }
 
-  const localActivityPreview = localAgentStatus.ok
-    ? await bridge.getLocalActivityPreview(25).catch(() => ({ ok: false as const }))
-    : { ok: false as const };
+  const localActivityPreview =
+    !isCloudDeployment() && localAgentStatus.ok
+      ? await bridge.getLocalActivityPreview(25).catch(() => ({ ok: false as const }))
+      : { ok: false as const };
 
   return NextResponse.json({
     ...snapshot,
@@ -190,6 +238,9 @@ export async function GET(request: Request) {
     },
     projects: projects.map((p) => ({ id: p.id, name: p.name, status: p.status })),
     settings,
+    agentMode,
+    cloudDevices,
+    activeCloudDevice,
     localAgent: localAgentStatus,
     localActivityPreview: localActivityPreview.ok ? localActivityPreview : null,
   });
@@ -273,6 +324,7 @@ export async function POST(request: Request) {
 
   // sync_from_agent: pulls authorized sanitized records from paired Windows Local Agent /activity/sync
   if (data.action === 'sync_from_agent') {
+    return runWithUserSyncLock(auth.user.id, async () => {
     const [settingsRows, projects, existingEvents] = await Promise.all([
       repo.list('activity_tracking_settings', auth.user.id),
       repo.list('projects', auth.user.id),
@@ -297,6 +349,37 @@ export async function POST(request: Request) {
       );
     }
 
+    // Cloud-aware sync path: never attempt a 127.0.0.1 loopback call from Vercel/cloud deployments
+    if (isCloudDeployment()) {
+      const devices = await listCloudAgentDevices(auth.user.id).catch(() => []);
+      const target =
+        devices.find((d) => d.freshness_state !== 'revoked' && d.is_live) ||
+        devices.find((d) => d.freshness_state !== 'revoked') ||
+        null;
+      if (!target) {
+        return NextResponse.json(
+          {
+            ok: false,
+            mode: 'cloud',
+            error: 'No paired Windows device found. Register your PC in Paired Windows Devices first.',
+          },
+          { status: 404 }
+        );
+      }
+      const requested = await updateCloudAgentDevice(auth.user.id, target.id, { request_sync: true });
+      return NextResponse.json({
+        ok: true,
+        mode: 'cloud',
+        status: 'sync_pending',
+        deviceId: target.id,
+        deviceName: target.device_name,
+        device: requested,
+        message: target.cloud_sync_enabled
+          ? `Cloud sync requested for ${target.device_name}. It will upload approved aggregates on its next outbound heartbeat.`
+          : `Sync requested for ${target.device_name}, but Cloud Upload is currently disabled for this device.`,
+      });
+    }
+
     // Request option can NEVER weaken persisted sync_aggregates_only privacy preference
     const aggregatesOnly = settings.sync_aggregates_only || Boolean(data.aggregates_only);
     const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
@@ -305,7 +388,15 @@ export async function POST(request: Request) {
       aggregatesOnly,
     });
     if (!syncRes.ok) {
-      return NextResponse.json({ ok: false, error: syncRes.error || 'Local agent sync failed.' }, { status: 502 });
+      return NextResponse.json(
+        {
+          ok: false,
+          connectionState: syncRes.connectionState,
+          latencyMs: syncRes.latencyMs,
+          error: syncRes.error || 'Local agent sync failed.',
+        },
+        { status: 502 }
+      );
     }
     if (syncRes.localOnly) {
       return NextResponse.json({
@@ -320,13 +411,15 @@ export async function POST(request: Request) {
     const existingKeys = new Set<string>();
     const existingIntervals = new Map<string, Array<[number, number]>>();
     for (const e of existingEvents) {
+      const normApp = normalizeAppName(e.app_name);
+      existingKeys.add(`${e.source}|${normApp}|${e.started_at}|${e.ended_at}`);
       existingKeys.add(`${e.source}|${e.app_name}|${e.started_at}|${e.ended_at}`);
       const dk = (e.metadata as Record<string, unknown> | undefined)?.dedupeKey;
       if (typeof dk === 'string' && dk) existingKeys.add(dk);
       const sMs = Date.parse(e.started_at);
       const eMs = Date.parse(e.ended_at);
       if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs) {
-        const bKey = `${e.app_name.trim().toLowerCase()}|${e.is_idle}|${e.project_id || ''}`;
+        const bKey = `${normApp}|${e.is_idle}|${e.project_id || ''}`;
         const list = existingIntervals.get(bKey) || [];
         list.push([sMs, eMs]);
         existingIntervals.set(bKey, list);
@@ -377,13 +470,18 @@ export async function POST(request: Request) {
         const startedAt = new Date(startMs).toISOString();
         const endedAt = new Date(endMs).toISOString();
         const projPart = verifiedProjectId || '';
-        const key = `local_agent|agg|${agg.appName.trim().toLowerCase()}|${agg.isIdle}|${projPart}|${startedAt}|${endedAt}`;
-        if (existingKeys.has(key) || (!projPart && existingKeys.has(`local_agent|${agg.appName}|${startedAt}|${endedAt}`))) {
+        const normAggApp = normalizeAppName(agg.appName);
+        const key = `local_agent|agg|${normAggApp}|${agg.isIdle}|${projPart}|${startedAt}|${endedAt}`;
+        if (
+          existingKeys.has(key) ||
+          (!projPart && existingKeys.has(`local_agent|${normAggApp}|${startedAt}|${endedAt}`)) ||
+          (!projPart && existingKeys.has(`local_agent|${agg.appName}|${startedAt}|${endedAt}`))
+        ) {
           dedupedCount += 1;
           advanceWatermark(endedAt);
           continue;
         }
-        const bKey = `${agg.appName.trim().toLowerCase()}|${agg.isIdle}|${projPart}`;
+        const bKey = `${normAggApp}|${agg.isIdle}|${projPart}`;
         const prior = existingIntervals.get(bKey) || [];
         const coveredSeconds = prior
           .filter(([ps, pe]) => ps < endMs && pe > startMs)
@@ -443,8 +541,8 @@ export async function POST(request: Request) {
           rejectedCount += 1;
           continue;
         }
-        const dedupeKey = `local_agent|${ev.appName}|${ev.startedAt}|${ev.endedAt}`;
-        if (existingKeys.has(dedupeKey)) {
+        const dedupeKey = `local_agent|${normalizeAppName(ev.appName)}|${ev.startedAt}|${ev.endedAt}`;
+        if (existingKeys.has(dedupeKey) || existingKeys.has(`local_agent|${ev.appName}|${ev.startedAt}|${ev.endedAt}`)) {
           dedupedCount += 1;
           advanceWatermark(ev.endedAt);
           continue;
@@ -492,6 +590,8 @@ export async function POST(request: Request) {
       acceptedCount,
       rejectedCount,
       dedupedCount,
+      latencyMs: syncRes.latencyMs,
+    });
     });
   }
 
@@ -517,7 +617,7 @@ export async function POST(request: Request) {
 
   const retentionCutoffMs = Date.now() - Math.max(1, settings.retention_days) * 86_400_000;
   const dedupeSet = new Set(
-    existingBatchEvents.map((e) => `${e.source}|${e.app_name}|${e.started_at}|${e.ended_at}`)
+    existingBatchEvents.map((e) => `${e.source}|${normalizeAppName(e.app_name)}|${e.started_at}|${e.ended_at}`)
   );
   const accepted = [];
   let rejected = 0;
@@ -540,7 +640,7 @@ export async function POST(request: Request) {
       rejected += 1;
       continue;
     }
-    const dedupeKey = `local_agent|${ev.app_name}|${ev.started_at}|${ev.ended_at}`;
+    const dedupeKey = `local_agent|${normalizeAppName(ev.app_name)}|${ev.started_at}|${ev.ended_at}`;
     if (dedupeSet.has(dedupeKey)) {
       rejected += 1;
       continue;

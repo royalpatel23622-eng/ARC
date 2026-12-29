@@ -883,6 +883,37 @@ export class FreefallManager {
     };
   }
 
+  /**
+   * Returns cached runtime status synchronously without running OS/filesystem probes.
+   * Safe for fast non-blocking `/health` probes during startup, sleep/resume, or high load.
+   */
+  getCachedStatus(): FreefallRuntimeStatus {
+    const controlPath = path.join(os.homedir(), '.freefall', `control-${this.config.brainPort}.json`);
+    return {
+      installed: Boolean(this.installed),
+      connected: Boolean(this.connected),
+      state: this.lifecycleState,
+      transportMode: this.connected ? 'stdio' : 'unavailable',
+      binaryPath: this.binaryLabel || this.binaryPath,
+      windowsExePath: this.config.windowsExePath,
+      discoveredTools: [...this.discoveredTools],
+      brainRunning: this.connected,
+      brainManagedByArc: this.brainManagedByArc,
+      brainUrl: `http://${this.config.brainHost}:${this.config.brainPort}`,
+      controlFilePresent: this.existsFn(controlPath),
+      windowsClientRunning: false,
+      provider: this.config.provider,
+      decider: this.config.decider,
+      mode: this.currentMode,
+      ollamaReachable: false,
+      ollamaModelAvailable: false,
+      ollamaSizeVram: null,
+      validationErrors: [...this.config.validationErrors],
+      restartAttempts: this.restartAttempts,
+      lastError: this.lastError,
+    };
+  }
+
   async getStatus(includeLiveProbes = true): Promise<FreefallRuntimeStatus> {
     if (this.installed === null) {
       await this.detect();

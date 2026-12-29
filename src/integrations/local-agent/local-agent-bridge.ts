@@ -1,4 +1,5 @@
 import { stageTimer } from '@/lib/ai/stage-timer';
+import { isCloudDeployment } from '@/lib/config';
 import crypto from 'node:crypto';
 import type {
   DesktopRuntimeDiagnosticsDto,
@@ -7,10 +8,23 @@ import type {
   FreefallMode,
 } from '@/integrations/freefall/types';
 
+export type LocalAgentConnectionState =
+  | 'online'
+  | 'slow'
+  | 'timeout'
+  | 'offline'
+  | 'cloud_mode'
+  | 'unpaired'
+  | 'wrong_owner'
+  | 'wrong_device'
+  | 'http_error';
+
 export interface LocalAgentStatusDto {
   reachable: boolean;
   paired: boolean;
   pairingConfigured: boolean;
+  connectionState?: LocalAgentConnectionState;
+  latencyMs?: number;
   baseUrl: string;
   freefallInstalled: boolean;
   freefallConnected: boolean;
@@ -38,6 +52,63 @@ export interface DesktopHealthSnapshot {
 }
 
 let cachedStatus: { key: string; expires: number; value: Promise<LocalAgentStatusDto> } | undefined;
+const inFlightActivityStatus = new Map<
+  string,
+  Promise<{
+    ok: boolean;
+    status?: Record<string, unknown>;
+    connectionState?: LocalAgentConnectionState;
+    latencyMs?: number;
+    error?: string;
+  }>
+>();
+
+export function classifyLocalAgentFetchError(err: unknown): {
+  state: 'timeout' | 'offline';
+  error: string;
+} {
+  const name = err instanceof Error ? err.name : '';
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (name === 'TimeoutError' || name === 'AbortError' || /timeout|timed out|aborted/i.test(msg)) {
+    return {
+      state: 'timeout',
+      error: 'Windows Local Agent is running slowly or timed out. Check if it is starting up or busy.',
+    };
+  }
+  return {
+    state: 'offline',
+    error: 'Windows Local Agent is not running on 127.0.0.1.',
+  };
+}
+
+export function classifyLocalAgentHttpStatus(
+  status: number,
+  errorText?: string | null
+): { state: LocalAgentConnectionState; error: string } {
+  const detail = (errorText || '').trim();
+  if (status === 401) {
+    return {
+      state: 'unpaired',
+      error: detail || 'ARC_LOCAL_AGENT_TOKEN does not match the running Windows Local Agent.',
+    };
+  }
+  if (status === 403) {
+    if (/device/i.test(detail)) {
+      return {
+        state: 'wrong_device',
+        error: detail || 'Forbidden: desktop agent is bound to a different ARC device ID.',
+      };
+    }
+    return {
+      state: 'wrong_owner',
+      error: detail || 'Forbidden: desktop agent is paired to a different ARC user.',
+    };
+  }
+  return {
+    state: 'http_error',
+    error: detail || `Local agent returned HTTP ${status}.`,
+  };
+}
 
 export class LocalAgentBridge {
   private readonly baseUrl: string;
@@ -124,12 +195,30 @@ export class LocalAgentBridge {
   }
 
   async getStatus(): Promise<LocalAgentStatusDto> {
+    if (isCloudDeployment()) {
+      return {
+        reachable: false,
+        paired: false,
+        pairingConfigured: Boolean(this.pairingToken),
+        connectionState: 'cloud_mode',
+        baseUrl: this.baseUrl,
+        freefallInstalled: false,
+        freefallConnected: false,
+        wakeEngine: 'disabled',
+        wakeActive: false,
+        microphoneEnabled: false,
+        orbState: 'sleeping',
+        emergencyStop: false,
+        lastError: 'Cloud deployment mode: Windows Local Agent connects via outbound HTTPS sync (no loopback connection attempted).',
+      };
+    }
     const ownership = this.checkOwnership();
     if (!ownership.ok) {
       return {
         reachable: false,
         paired: false,
         pairingConfigured: Boolean(this.pairingToken),
+        connectionState: 'wrong_owner',
         baseUrl: this.baseUrl,
         freefallInstalled: false,
         freefallConnected: false,
@@ -141,16 +230,22 @@ export class LocalAgentBridge {
         lastError: ownership.error,
       };
     }
+    const startedAt = Date.now();
     try {
       const res = await fetch(`${this.baseUrl}/health`, {
         headers: this.headers(),
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(4000),
       });
+      const latencyMs = Date.now() - startedAt;
       if (!res.ok) {
+        const bodyErr = await res.json().catch(() => null) as { error?: string } | null;
+        const classified = classifyLocalAgentHttpStatus(res.status, bodyErr?.error);
         return {
           reachable: false,
           paired: false,
           pairingConfigured: Boolean(this.pairingToken),
+          connectionState: classified.state,
+          latencyMs,
           baseUrl: this.baseUrl,
           freefallInstalled: false,
           freefallConnected: false,
@@ -159,7 +254,7 @@ export class LocalAgentBridge {
           microphoneEnabled: false,
           orbState: 'sleeping',
           emergencyStop: false,
-          lastError: `Local agent returned HTTP ${res.status}.`,
+          lastError: classified.error,
         };
       }
       const data = (await res.json()) as Partial<LocalAgentStatusDto> & {
@@ -171,6 +266,11 @@ export class LocalAgentBridge {
           data.pairingFingerprint &&
           data.pairingFingerprint === this.expectedFingerprint
       );
+      const connectionState: LocalAgentConnectionState = !paired
+        ? 'unpaired'
+        : latencyMs >= 1500
+          ? 'slow'
+          : 'online';
       const pairingWarning = !paired
         ? this.pairingToken
           ? 'ARC_LOCAL_AGENT_TOKEN does not match the running local-agent process.'
@@ -180,6 +280,8 @@ export class LocalAgentBridge {
         reachable: true,
         paired,
         pairingConfigured: Boolean(data.pairingConfigured ?? this.pairingToken),
+        connectionState,
+        latencyMs,
         baseUrl: this.baseUrl,
         freefallInstalled: Boolean(data.freefallInstalled),
         freefallConnected: Boolean(data.freefallConnected),
@@ -193,11 +295,15 @@ export class LocalAgentBridge {
         emergencyStop: Boolean(data.emergencyStop),
         lastError: data.lastError || pairingWarning,
       };
-    } catch {
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const classified = classifyLocalAgentFetchError(err);
       return {
         reachable: false,
         paired: false,
         pairingConfigured: Boolean(this.pairingToken),
+        connectionState: classified.state,
+        latencyMs,
         baseUrl: this.baseUrl,
         freefallInstalled: false,
         freefallConnected: false,
@@ -206,7 +312,7 @@ export class LocalAgentBridge {
         microphoneEnabled: false,
         orbState: 'sleeping',
         emergencyStop: false,
-        lastError: 'Windows Local Agent is not running on 127.0.0.1.',
+        lastError: classified.error,
       };
     }
   }
@@ -530,19 +636,72 @@ export class LocalAgentBridge {
     }
   }
 
-  async getActivityStatus(): Promise<{ ok: boolean; status?: Record<string, unknown>; error?: string }> {
-    const ownership = this.checkOwnership();
-    if (!ownership.ok) return { ok: false, error: ownership.error };
-    try {
-      const res = await fetch(`${this.baseUrl}/activity/status`, {
-        headers: this.headers(),
-        signal: AbortSignal.timeout(2500),
-      });
-      const json = (await res.json()) as { ok?: boolean; status?: Record<string, unknown>; error?: string };
-      return res.ok ? { ok: true, status: json.status } : { ok: false, error: json.error };
-    } catch {
-      return { ok: false, error: 'Windows Local Agent unreachable.' };
+  async getActivityStatus(): Promise<{
+    ok: boolean;
+    status?: Record<string, unknown>;
+    connectionState?: LocalAgentConnectionState;
+    latencyMs?: number;
+    error?: string;
+  }> {
+    if (isCloudDeployment()) {
+      return {
+        ok: false,
+        connectionState: 'cloud_mode',
+        error: 'Cloud deployment mode: activity status is reported via outbound device heartbeats.',
+      };
     }
+    const ownership = this.checkOwnership();
+    if (!ownership.ok) {
+      return { ok: false, connectionState: 'wrong_owner', error: ownership.error };
+    }
+    const dedupeKey = `${this.baseUrl}|${this.expectedFingerprint || 'none'}|${this.ownerUserId || 'none'}|${this.deviceId || 'none'}`;
+    const existing = inFlightActivityStatus.get(dedupeKey);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      const startedAt = Date.now();
+      try {
+        const res = await fetch(`${this.baseUrl}/activity/status`, {
+          headers: this.headers(),
+          signal: AbortSignal.timeout(5000),
+        });
+        const latencyMs = Date.now() - startedAt;
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          status?: Record<string, unknown>;
+          error?: string;
+        };
+        if (res.ok) {
+          return {
+            ok: true,
+            status: json.status,
+            connectionState: (latencyMs >= 1500 ? 'slow' : 'online') as LocalAgentConnectionState,
+            latencyMs,
+          };
+        }
+        const classified = classifyLocalAgentHttpStatus(res.status, json.error);
+        return {
+          ok: false,
+          connectionState: classified.state,
+          latencyMs,
+          error: classified.error,
+        };
+      } catch (err) {
+        const latencyMs = Date.now() - startedAt;
+        const classified = classifyLocalAgentFetchError(err);
+        return {
+          ok: false,
+          connectionState: classified.state,
+          latencyMs,
+          error: classified.error,
+        };
+      } finally {
+        inFlightActivityStatus.delete(dedupeKey);
+      }
+    })();
+
+    inFlightActivityStatus.set(dedupeKey, promise);
+    return promise;
   }
 
   async configureActivity(patch: Record<string, unknown>): Promise<{ ok: boolean; status?: Record<string, unknown>; error?: string }> {
@@ -594,17 +753,23 @@ export class LocalAgentBridge {
     }>;
     error?: string;
   }> {
+    if (isCloudDeployment()) {
+      return {
+        ok: false,
+        error: 'Cloud deployment mode: on-device raw activity preview is only available on localhost.',
+      };
+    }
     const ownership = this.checkOwnership();
     if (!ownership.ok) return { ok: false, error: ownership.error };
     try {
       const res = await fetch(`${this.baseUrl}/activity/preview?limit=${Math.min(100, Math.max(1, limit))}`, {
         headers: this.headers(),
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(5000),
       });
-      const json = (await res.json()) as Record<string, unknown>;
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       return res.ok ? { ok: true, ...json } : { ok: false, error: String(json.error || 'Preview unavailable.') };
-    } catch {
-      return { ok: false, error: 'Windows Local Agent unreachable.' };
+    } catch (err) {
+      return { ok: false, error: classifyLocalAgentFetchError(err).error };
     }
   }
 
@@ -654,18 +819,29 @@ export class LocalAgentBridge {
       confidence?: 'high' | 'medium' | 'none';
       matchReason?: string;
     }>;
+    connectionState?: LocalAgentConnectionState;
+    latencyMs?: number;
     error?: string;
   }> {
+    if (isCloudDeployment()) {
+      return {
+        ok: false,
+        connectionState: 'cloud_mode',
+        error: 'Cloud deployment mode: use outbound cloud sync request instead of loopback sync.',
+      };
+    }
     const ownership = this.checkOwnership();
-    if (!ownership.ok) return { ok: false, error: ownership.error };
+    if (!ownership.ok) return { ok: false, connectionState: 'wrong_owner', error: ownership.error };
+    const startedAt = Date.now();
     try {
       const res = await fetch(`${this.baseUrl}/activity/sync`, {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify(params || {}),
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(8000),
       });
-      const json = (await res.json()) as {
+      const latencyMs = Date.now() - startedAt;
+      const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         localOnly?: boolean;
         entries?: Array<{
@@ -693,9 +869,30 @@ export class LocalAgentBridge {
         }>;
         error?: string;
       };
-      return res.ok ? { ok: true, ...json } : { ok: false, error: json.error };
-    } catch {
-      return { ok: false, error: 'Windows Local Agent unreachable.' };
+      if (res.ok) {
+        return {
+          ok: true,
+          ...json,
+          connectionState: latencyMs >= 2500 ? 'slow' : 'online',
+          latencyMs,
+        };
+      }
+      const classified = classifyLocalAgentHttpStatus(res.status, json.error);
+      return {
+        ok: false,
+        connectionState: classified.state,
+        latencyMs,
+        error: classified.error,
+      };
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const classified = classifyLocalAgentFetchError(err);
+      return {
+        ok: false,
+        connectionState: classified.state,
+        latencyMs,
+        error: classified.error,
+      };
     }
   }
 }

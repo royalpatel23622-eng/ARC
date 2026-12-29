@@ -18,7 +18,7 @@ for (const envCandidate of [
       const eq = trimmed.indexOf('=');
       if (eq <= 0) continue;
       const key = trimmed.slice(0, eq).trim();
-      if (!['ARC_LOCAL_AGENT_PORT','ARC_LOCAL_AGENT_TOKEN','ARC_WEB_URL','ARC_WAKE_HOTKEY'].includes(key) || process.env[key]) continue;
+      if (!['ARC_LOCAL_AGENT_PORT','ARC_LOCAL_AGENT_TOKEN','ARC_LOCAL_AGENT_OWNER_ID','ARC_LOCAL_AGENT_DEVICE_ID','ARC_WEB_URL','ARC_WAKE_HOTKEY'].includes(key) || process.env[key]) continue;
       const val = trimmed.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
       if (val) process.env[key] = val;
     }
@@ -40,6 +40,34 @@ let currentPosition = 'bottom-right';
 let currentState = 'sleeping';
 let sseConnected = false;
 let sseReq = null;
+let sseRetryDelayMs = 1500;
+let sseRetryTimer = null;
+
+function scheduleSseReconnect() {
+  if (sseRetryTimer) return;
+  const wait = sseRetryDelayMs;
+  sseRetryDelayMs = Math.min(30000, Math.round(sseRetryDelayMs * 1.8));
+  updateTrayStatus();
+  sseRetryTimer = setTimeout(() => {
+    sseRetryTimer = null;
+    connectOverlayStream();
+  }, wait);
+  sseRetryTimer.unref();
+}
+
+function agentAuthHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  if (process.env.ARC_LOCAL_AGENT_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.ARC_LOCAL_AGENT_TOKEN}`;
+  }
+  if (process.env.ARC_LOCAL_AGENT_OWNER_ID) {
+    headers['X-ARC-User-Id'] = process.env.ARC_LOCAL_AGENT_OWNER_ID;
+  }
+  if (process.env.ARC_LOCAL_AGENT_DEVICE_ID) {
+    headers['X-ARC-Device-Id'] = process.env.ARC_LOCAL_AGENT_DEVICE_ID;
+  }
+  return headers;
+}
 
 function getTargetDisplay(index = 0) {
   const displays = screen.getAllDisplays();
@@ -166,12 +194,7 @@ function postToLocalAgent(pathname, body = {}) {
         port: AGENT_PORT,
         path: pathname,
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(process.env.ARC_LOCAL_AGENT_TOKEN
-            ? { Authorization: `Bearer ${process.env.ARC_LOCAL_AGENT_TOKEN}` }
-            : {}),
-        },
+        headers: agentAuthHeaders(),
       },
       (res) => {
         let raw = '';
@@ -207,17 +230,17 @@ function connectOverlayStream() {
       hostname: '127.0.0.1',
       port: AGENT_PORT,
       path: '/overlay/events',
-      headers: {
-        Authorization: `Bearer ${process.env.ARC_LOCAL_AGENT_TOKEN}`,
-      },
+      headers: agentAuthHeaders(),
     },
     (res) => {
       if (res.statusCode !== 200) {
         sseConnected = false;
-        setTimeout(connectOverlayStream, 3000).unref();
+        scheduleSseReconnect();
         return;
       }
       sseConnected = true;
+      sseRetryDelayMs = 1500;
+      updateTrayStatus();
       res.setEncoding('utf8');
       res.on('data', (chunk) => {
         buffer += chunk;
@@ -238,13 +261,13 @@ function connectOverlayStream() {
       });
       res.on('end', () => {
         sseConnected = false;
-        setTimeout(connectOverlayStream, 2000).unref();
+        scheduleSseReconnect();
       });
     }
   );
   sseReq.on('error', () => {
     sseConnected = false;
-    setTimeout(connectOverlayStream, 3000).unref();
+    scheduleSseReconnect();
   });
 }
 
@@ -282,13 +305,28 @@ function createArcTrayIcon() {
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
-function createTray() {
-  const image = createArcTrayIcon();
-  tray = new Tray(image);
-  tray.setToolTip('ARC Personal AI Companion');
+function updateTrayStatus() {
+  if (!tray) return;
+  const label = sseConnected ? 'Connected' : 'Reconnecting…';
+  tray.setToolTip(`ARC Companion — ${label} (127.0.0.1:${AGENT_PORT})`);
   const menu = Menu.buildFromTemplate([
+    { label: `Agent: ${label}`, enabled: false },
+    { type: 'separator' },
     { label: 'Wake ARC Orb (Ctrl+Shift+A)', click: () => wakeOrbWindow('listening', 'Activated from tray') },
     { label: 'Sleep / Hide Orb', click: () => sleepOrbWindow() },
+    { type: 'separator' },
+    {
+      label: 'Pause Activity Tracking',
+      click: async () => {
+        await postToLocalAgent('/activity/configure', { paused: true });
+      },
+    },
+    {
+      label: 'Resume Activity Tracking',
+      click: async () => {
+        await postToLocalAgent('/activity/configure', { paused: false });
+      },
+    },
     { type: 'separator' },
     {
       label: 'Emergency Stop',
@@ -302,6 +340,12 @@ function createTray() {
     { label: 'Quit Companion', click: () => app.quit() },
   ]);
   tray.setContextMenu(menu);
+}
+
+function createTray() {
+  const image = createArcTrayIcon();
+  tray = new Tray(image);
+  updateTrayStatus();
   tray.on('click', () => {
     if (win?.isVisible()) sleepOrbWindow();
     else wakeOrbWindow('listening', 'Tray toggle');
@@ -406,5 +450,6 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  if (sseRetryTimer) clearTimeout(sseRetryTimer);
   if (sseReq) sseReq.destroy();
 });

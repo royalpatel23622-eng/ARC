@@ -1,17 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * Loads key=value pairs from ARC's root `.env.local` and `.env` without
  * overwriting variables already present in `process.env`, and never logs values.
  */
 export function loadArcRootEnv(startDir = process.cwd()): void {
-  const candidates = [
-    path.resolve(startDir, '.env.local'),
-    path.resolve(startDir, '.env'),
-    path.resolve(startDir, '..', '.env.local'),
-    path.resolve(startDir, '..', '.env'),
-  ];
+  const candidates = Array.from(
+    new Set([
+      path.resolve(startDir, '.env.local'),
+      path.resolve(startDir, '.env'),
+      path.resolve(startDir, '..', '.env.local'),
+      path.resolve(startDir, '..', '.env'),
+      path.resolve(MODULE_DIR, '..', '..', '.env.local'),
+      path.resolve(MODULE_DIR, '..', '..', '.env'),
+    ])
+  );
 
   for (const filePath of candidates) {
     let raw: string;

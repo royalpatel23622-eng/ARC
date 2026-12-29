@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
+import type { CloudAgentDeviceDto } from '@/lib/types';
 
 export interface LocalAgentActivityStatusPayload {
   trackingEnabled?: boolean;
@@ -77,6 +78,92 @@ export interface LocalActivityPreviewPayload {
   }>;
 }
 
+export type AgentConnectionState =
+  | 'online'
+  | 'slow'
+  | 'timeout'
+  | 'offline'
+  | 'cloud_mode'
+  | 'unpaired'
+  | 'wrong_owner'
+  | 'wrong_device'
+  | 'http_error';
+
+export function describeConnectionBadge(params: {
+  agentOnline: boolean;
+  connectionState?: AgentConnectionState;
+  latencyMs?: number;
+  cloudDevice?: CloudAgentDeviceDto | null;
+}): { label: string; tone: 'green' | 'amber' | 'red' | 'neutral'; hint: string | null } {
+  const { agentOnline, connectionState, latencyMs, cloudDevice } = params;
+  const latSuffix = typeof latencyMs === 'number' && latencyMs >= 0 ? ` (${latencyMs}ms)` : '';
+  if (agentOnline) {
+    if (connectionState === 'slow') {
+      return {
+        label: `Slow${latSuffix}`,
+        tone: 'amber',
+        hint: 'Local Agent is responding slowly (over 1.5s). It may be waking from sleep or under heavy CPU load.',
+      };
+    }
+    return { label: `Online${latSuffix}`, tone: 'green', hint: null };
+  }
+  if (connectionState === 'cloud_mode') {
+    if (!cloudDevice) {
+      return {
+        label: 'Cloud · No Device',
+        tone: 'neutral',
+        hint: 'No Windows device is paired for outbound cloud sync yet. Pair your PC below.',
+      };
+    }
+    const f = cloudDevice.freshness_state;
+    if (f === 'online') return { label: `Cloud · ${cloudDevice.device_name} Online`, tone: 'green', hint: null };
+    if (f === 'sync_pending') return { label: `Cloud · Sync Pending`, tone: 'amber', hint: 'Waiting for your paired Windows device to upload approved aggregates on its next outbound cycle.' };
+    if (f === 'paused') return { label: `Cloud · Paused`, tone: 'amber', hint: 'Capture or Emergency Stop is paused on the Windows device.' };
+    if (f === 'stale') return { label: `Cloud · Stale (>2m)`, tone: 'amber', hint: 'Last heartbeat is older than 2 minutes — cached state, not confirmed live.' };
+    if (f === 'offline') return { label: `Cloud · Offline (>10m)`, tone: 'red', hint: 'Paired PC has not sent a heartbeat in over 10 minutes. Check that ARC Local Agent is running on Windows.' };
+    if (f === 'revoked') return { label: `Cloud · Revoked`, tone: 'red', hint: 'Device credential was revoked. Pair a new device to reconnect.' };
+    return { label: 'Cloud · Disconnected', tone: 'neutral', hint: 'Waiting for first heartbeat from your paired Windows device.' };
+  }
+  switch (connectionState) {
+    case 'timeout':
+      return {
+        label: `Timed Out${latSuffix}`,
+        tone: 'amber',
+        hint: 'The agent port responded too slowly instead of being offline. Wait a few seconds and click Refresh.',
+      };
+    case 'unpaired':
+      return {
+        label: 'Unpaired (Token)',
+        tone: 'red',
+        hint: 'ARC_LOCAL_AGENT_TOKEN does not match the running agent. Stop old agent processes with scripts\\stop-arc-beta.ps1 and relaunch.',
+      };
+    case 'wrong_owner':
+      return {
+        label: 'Different User',
+        tone: 'red',
+        hint: 'This desktop agent is paired exclusively to a different ARC user account.',
+      };
+    case 'wrong_device':
+      return {
+        label: 'Wrong Device ID',
+        tone: 'red',
+        hint: 'ARC_LOCAL_AGENT_DEVICE_ID does not match the paired desktop agent.',
+      };
+    case 'http_error':
+      return {
+        label: 'Agent Error',
+        tone: 'amber',
+        hint: 'The local agent returned an unexpected HTTP error. Check .arc-data\\logs\\local-agent.err.log.',
+      };
+    default:
+      return {
+        label: 'Offline',
+        tone: 'red',
+        hint: 'Start ARC cleanly via START-ARC-BETA.cmd (canonical ports 3000 & 47821).',
+      };
+  }
+}
+
 export function describeCaptureBadge(params: {
   agentOnline: boolean;
   trackingEnabled: boolean;
@@ -123,33 +210,54 @@ function formatTimeAgo(iso?: string | null): string {
 export function ActivityDiagnosticsPanel({
   agentOnline,
   agentError,
+  connectionState,
+  latencyMs,
+  cloudDevice,
   status,
   localOnly,
   trackingEnabled,
   paused,
   lastSyncedAt,
+  syncRetrying,
   preview,
   onRefresh,
 }: {
   agentOnline: boolean;
   agentError?: string | null;
+  connectionState?: AgentConnectionState;
+  latencyMs?: number;
+  cloudDevice?: CloudAgentDeviceDto | null;
   status?: LocalAgentActivityStatusPayload;
   localOnly: boolean;
   trackingEnabled: boolean;
   paused: boolean;
   lastSyncedAt: string | null;
+  syncRetrying?: boolean;
   preview?: LocalActivityPreviewPayload | null;
   onRefresh?: () => void;
 }) {
-  const badge = describeCaptureBadge({ agentOnline, trackingEnabled, paused, status });
+  const connBadge = describeConnectionBadge({ agentOnline, connectionState, latencyMs, cloudDevice });
+  const effectiveCaptureStatus =
+    !agentOnline && connectionState === 'cloud_mode' && cloudDevice
+      ? { captureState: cloudDevice.capture_state, ...status }
+      : status;
+  const effectiveOnline = agentOnline || Boolean(connectionState === 'cloud_mode' && cloudDevice?.is_live);
+  const badge = describeCaptureBadge({
+    agentOnline: effectiveOnline,
+    trackingEnabled,
+    paused,
+    status: effectiveCaptureStatus,
+  });
   const aggregates = (preview?.aggregates || []).filter((a) => !a.isIdle);
   const recent = (preview?.recentBlocks || []).slice(0, 6);
 
   const actionableError =
     status?.lastError ||
-    (!agentOnline && trackingEnabled
-      ? agentError || 'Windows Local Agent is offline. Start it via START-ARC-BETA.cmd.'
+    (!agentOnline && connectionState === 'cloud_mode' && connBadge.hint) ||
+    (!agentOnline && (trackingEnabled || (connectionState && connectionState !== 'offline'))
+      ? agentError || connBadge.hint
       : null) ||
+    (connectionState === 'slow' ? connBadge.hint : null) ||
     (agentOnline && trackingEnabled && !paused && status?.trackingEnabled === false
       ? 'Tracking is enabled in ARC, but still disabled on the running Local Agent. Click Save Settings to push config.'
       : null);
@@ -162,18 +270,19 @@ export function ActivityDiagnosticsPanel({
           <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--arc-text-secondary)]">
             Activity Tracker Diagnostics
           </h4>
-          <Badge tone={agentOnline ? 'green' : 'red'}>
-            Agent: {agentOnline ? 'Online' : 'Offline'}
+          <Badge tone={connBadge.tone}>
+            Agent: {connBadge.label}
           </Badge>
           <Badge tone={badge.tone}>
             Capture: {badge.label}
           </Badge>
-          {localOnly && (
-            <Badge tone="neutral">
-              <Lock className="h-3 w-3 mr-1 inline" />
-              On-Device Only
-            </Badge>
+          {syncRetrying && (
+            <Badge tone="amber">Syncing…</Badge>
           )}
+          <Badge tone={localOnly ? 'neutral' : 'green'}>
+            <Lock className="h-3 w-3 mr-1 inline" />
+            {localOnly ? 'On-Device Only' : 'Aggregate Cloud Sync'}
+          </Badge>
         </div>
         {onRefresh && (
           <Button type="button" size="sm" variant="secondary" onClick={onRefresh}>
@@ -209,11 +318,20 @@ export function ActivityDiagnosticsPanel({
         </div>
 
         <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-bg)]/60 p-2.5">
-          <div className="arc-mono text-[9.5px] uppercase text-[var(--arc-text-muted)]">Last Good Sample</div>
-          <div className="mt-0.5 font-semibold">{formatTimeAgo(status?.lastSuccessfulSampleAt || status?.lastSampleAt)}</div>
+          <div className="arc-mono text-[9.5px] uppercase text-[var(--arc-text-muted)]">
+            {connectionState === 'cloud_mode' ? 'Last Heartbeat' : 'Last Good Sample'}
+          </div>
+          <div className="mt-0.5 font-semibold">
+            {connectionState === 'cloud_mode'
+              ? formatTimeAgo(cloudDevice?.last_seen_at)
+              : formatTimeAgo(status?.lastSuccessfulSampleAt || status?.lastSampleAt)}
+          </div>
           <div className="text-[10.5px] text-[var(--arc-text-muted)]">
-            {status?.lastProbeElapsedMs != null ? `${status.lastProbeElapsedMs}ms` : '—'}
-            {status?.sessionId != null ? ` · Win S${status.sessionId}` : ''}
+            {connectionState === 'cloud_mode'
+              ? cloudDevice
+                ? `${cloudDevice.is_live ? 'Live' : cloudDevice.freshness_state} · v${cloudDevice.agent_version}`
+                : 'No device paired'
+              : `${status?.lastProbeElapsedMs != null ? `${status.lastProbeElapsedMs}ms` : '—'}${status?.sessionId != null ? ` · Win S${status.sessionId}` : ''}`}
           </div>
         </div>
 
@@ -227,9 +345,13 @@ export function ActivityDiagnosticsPanel({
 
         <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-bg)]/60 p-2.5">
           <div className="arc-mono text-[9.5px] uppercase text-[var(--arc-text-muted)]">Last Cloud Sync</div>
-          <div className="mt-0.5 font-semibold">{localOnly ? 'Blocked (Local)' : formatTimeAgo(lastSyncedAt)}</div>
+          <div className="mt-0.5 font-semibold">
+            {localOnly ? 'Blocked (Local)' : formatTimeAgo(cloudDevice?.last_cloud_sync_at || lastSyncedAt)}
+          </div>
           <div className="text-[10.5px] text-[var(--arc-text-muted)]">
-            {status?.bufferedCount ?? 0} local record(s)
+            {connectionState === 'cloud_mode'
+              ? `${cloudDevice?.pending_sync_count ?? 0} pending upload(s)`
+              : `${status?.bufferedCount ?? 0} local record(s)`}
           </div>
         </div>
 

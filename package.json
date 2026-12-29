@@ -5,9 +5,9 @@
   "scripts": {
     "wake:doctor": "node --env-file-if-exists=.env.local scripts/wake-doctor.mjs",
     "arc": "npm --prefix local-agent run build && node start-arc.mjs",
-    "dev": "next dev --hostname 127.0.0.1",
+    "dev": "next dev -p 3000 --hostname 127.0.0.1",
     "build": "next build",
-    "start": "next start --hostname 127.0.0.1",
+    "start": "next start -p 3000 --hostname 127.0.0.1",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

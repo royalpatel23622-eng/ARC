@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 
-const serverOnly = new Set(['integration_connections', 'integration_secrets', 'integration_oauth_nonces', 'push_subscriptions', 'push_rate_limits', 'project_integration_connections']);
+const serverOnly = new Set(['integration_connections', 'integration_secrets', 'integration_oauth_nonces', 'push_subscriptions', 'push_rate_limits', 'project_integration_connections', 'agent_device_credentials']);
 const policyName = '"?([a-z_][a-z_0-9]*)"?';
 const tableName = '(?:public\\.)?"?([a-z_][a-z_0-9]*)"?';
 

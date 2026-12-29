@@ -18,11 +18,49 @@ export interface ToastInput {
   description?: string;
   tone?: ToastTone;
   durationMs?: number;
+  /** Optional stable key to replace an active toast in-place instead of stacking duplicates. */
+  dedupeKey?: string;
 }
 
 interface ToastItem extends Required<Pick<ToastInput, 'title' | 'tone'>> {
   id: string;
   description?: string;
+  dedupeKey?: string;
+  repeatCount?: number;
+}
+
+export function upsertToastList(
+  prev: ToastItem[],
+  incoming: { id: string; title: string; description?: string; tone: ToastTone; dedupeKey?: string },
+  maxVisible = 4
+): ToastItem[] {
+  if (incoming.dedupeKey) {
+    const existingIdx = prev.findIndex((t) => t.dedupeKey === incoming.dedupeKey);
+    if (existingIdx !== -1) {
+      const existing = prev[existingIdx];
+      const updated: ToastItem = {
+        ...existing,
+        title: incoming.title,
+        description: incoming.description,
+        tone: incoming.tone,
+        repeatCount: (existing.repeatCount || 1) + 1,
+      };
+      const next = [...prev];
+      next[existingIdx] = updated;
+      return next;
+    }
+  }
+  return [
+    ...prev.slice(-(maxVisible - 1)),
+    {
+      id: incoming.id,
+      title: incoming.title,
+      description: incoming.description,
+      tone: incoming.tone,
+      dedupeKey: incoming.dedupeKey,
+      repeatCount: 1,
+    },
+  ];
 }
 
 interface ToastContextValue {
@@ -49,22 +87,37 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const showToast = useCallback(
-    ({ title, description, tone = 'neutral', durationMs = 3600 }: ToastInput) => {
+    ({ title, description, tone = 'neutral', durationMs = 3600, dedupeKey }: ToastInput) => {
+      const effectiveKey =
+        dedupeKey || (tone === 'red' || tone === 'amber' ? `${tone}:${title}` : undefined);
       const id =
         typeof crypto !== 'undefined' && 'randomUUID' in crypto
           ? crypto.randomUUID()
           : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-      setToasts((prev) => [...prev.slice(-3), { id, title, description, tone }]);
+      let resolvedId = id;
+      setToasts((prev) => {
+        if (effectiveKey) {
+          const existing = prev.find((t) => t.dedupeKey === effectiveKey);
+          if (existing) resolvedId = existing.id;
+        }
+        return upsertToastList(prev, { id, title, description, tone, dedupeKey: effectiveKey }, 4);
+      });
+
+      const oldTimer = timersRef.current.get(resolvedId);
+      if (oldTimer !== undefined) {
+        window.clearTimeout(oldTimer);
+        timersRef.current.delete(resolvedId);
+      }
 
       if (durationMs > 0) {
         const timer = window.setTimeout(() => {
-          dismissToast(id);
+          dismissToast(resolvedId);
         }, durationMs);
-        timersRef.current.set(id, timer);
+        timersRef.current.set(resolvedId, timer);
       }
 
-      return id;
+      return resolvedId;
     },
     [dismissToast]
   );
@@ -128,8 +181,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             >
               <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', iconColor)} />
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold text-[var(--arc-text)]">
-                  {toast.title}
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--arc-text)]">
+                  <span className="truncate">{toast.title}</span>
+                  {toast.repeatCount && toast.repeatCount > 1 && (
+                    <span className="shrink-0 rounded-full bg-[var(--arc-surface-elevated)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--arc-text-muted)]">
+                      ×{toast.repeatCount}
+                    </span>
+                  )}
                 </div>
                 {toast.description && (
                   <p className="mt-0.5 text-[11px] text-[var(--arc-text-secondary)] leading-snug">

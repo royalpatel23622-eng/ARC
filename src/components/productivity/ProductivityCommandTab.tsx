@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -26,14 +26,16 @@ import {
 import {
   ActivityDiagnosticsPanel,
   describeCaptureBadge,
+  type AgentConnectionState,
   type LocalActivityPreviewPayload,
   type LocalAgentActivityStatusPayload,
 } from '@/components/productivity/ActivityDiagnosticsPanel';
+import { CloudDevicesPanel } from '@/components/productivity/CloudDevicesPanel';
 import { ProductivitySettingsPanel } from '@/components/productivity/ProductivitySettingsPanel';
 import { Badge, Button, Card, EmptyState, Input, Select, cn } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
 import type { ProductivityCommandSnapshot } from '@/lib/domain/productivity-intelligence';
-import type { ActivityTrackingSettingsRecord } from '@/lib/types';
+import type { ActivityTrackingSettingsRecord, CloudAgentDeviceDto } from '@/lib/types';
 
 function StatCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -51,8 +53,13 @@ interface ApiPayload extends ProductivityCommandSnapshot {
   timelineMeta: { total: number; limit: number; offset: number; hasMore: boolean };
   projects: Array<{ id: string; name: string; status: string }>;
   settings: ActivityTrackingSettingsRecord;
+  agentMode?: 'cloud' | 'local';
+  cloudDevices?: CloudAgentDeviceDto[];
+  activeCloudDevice?: CloudAgentDeviceDto | null;
   localAgent: {
     ok: boolean;
+    connectionState?: AgentConnectionState;
+    latencyMs?: number;
     status?: LocalAgentActivityStatusPayload;
     error?: string;
   };
@@ -74,7 +81,11 @@ export function ProductivityCommandTab({ rangePreset }: { rangePreset: '7d' | '3
   const effectiveRange = rangePreset === 'custom' ? '7d' : rangePreset;
   const [data, setData] = useState<ApiPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [subView, setSubView] = useState<'dashboard' | 'timeline' | 'analyst' | 'privacy'>('dashboard');
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const syncInFlightRef = useRef(false);
+  const syncChannelRef = useRef<BroadcastChannel | null>(null);
 
   const [projectFilter, setProjectFilter] = useState('');
   const [appFilter, setAppFilter] = useState('');
@@ -98,24 +109,50 @@ export function ProductivityCommandTab({ rangePreset }: { rangePreset: '7d' | '3
   const [asking, setAsking] = useState(false);
 
   const loadData = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     const qs = new URLSearchParams({ range: effectiveRange });
     if (projectFilter) qs.set('projectId', projectFilter);
     if (appFilter.trim()) qs.set('app', appFilter.trim());
     if (typeFilter) qs.set('type', typeFilter);
     try {
-      const res = await fetch(`/api/productivity?${qs.toString()}`);
+      const res = await fetch(`/api/productivity?${qs.toString()}`, { signal: controller.signal });
       if (res.ok) {
         const json = (await res.json()) as ApiPayload;
         setData(json);
       }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
     } finally {
-      setLoading(false);
+      if (loadAbortRef.current === controller) {
+        loadAbortRef.current = null;
+        setLoading(false);
+      }
     }
   }, [appFilter, effectiveRange, projectFilter, typeFilter]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void loadData(), 0);
-    return () => window.clearTimeout(t);
+    return () => {
+      window.clearTimeout(t);
+      loadAbortRef.current?.abort();
+    };
+  }, [loadData]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel('arc-productivity-sync');
+    syncChannelRef.current = ch;
+    ch.onmessage = (ev) => {
+      if (ev.data === 'synced') {
+        void loadData();
+      }
+    };
+    return () => {
+      syncChannelRef.current = null;
+      ch.close();
+    };
   }, [loadData]);
 
   const handleLogManual = async (e: React.FormEvent) => {
@@ -161,48 +198,83 @@ export function ProductivityCommandTab({ rangePreset }: { rangePreset: '7d' | '3
   };
 
   const handleSyncAgent = async () => {
-    const res = await fetch('/api/productivity', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'sync_from_agent' }),
-    });
-    const json = (await res.json().catch(() => ({}))) as {
-      acceptedCount?: number;
-      dedupedCount?: number;
-      rejectedCount?: number;
-      localOnly?: boolean;
-      message?: string;
-      error?: string;
-    };
-    if (res.ok) {
-      if (json.localOnly) {
-        showToast({
-          title: 'Local-Only Mode Active — Not Uploaded',
-          description:
-            json.message ||
-            'Your activity is being stored on this device. Inspect it in Activity Tracker Diagnostics or turn off Local-Only mode to sync aggregates.',
-          tone: 'amber',
-          durationMs: 4000,
-        });
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
+    setSyncing(true);
+    try {
+      const res = await fetch('/api/productivity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync_from_agent' }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        mode?: 'cloud' | 'local';
+        status?: string;
+        acceptedCount?: number;
+        dedupedCount?: number;
+        rejectedCount?: number;
+        localOnly?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (res.ok) {
+        if (json.mode === 'cloud' && json.status === 'sync_pending') {
+          showToast({
+            dedupeKey: 'cloud-sync-requested',
+            title: 'Cloud sync requested (Pending)',
+            description:
+              json.message ||
+              'Your paired Windows Local Agent will upload approved aggregates on its next outbound heartbeat.',
+            tone: 'accent',
+            durationMs: 4000,
+          });
+        } else if (json.localOnly) {
+          showToast({
+            dedupeKey: 'local-agent-sync-local-only',
+            title: 'Local-Only Mode Active — Not Uploaded',
+            description:
+              json.message ||
+              'Your activity is being stored on this device. Inspect it in Activity Tracker Diagnostics or turn off Local-Only mode to sync aggregates.',
+            tone: 'amber',
+            durationMs: 4000,
+          });
+        } else {
+          showToast({
+            dedupeKey: 'local-agent-sync-ok',
+            title: `Synced ${json.acceptedCount ?? 0} session(s) from local agent`,
+            description: json.dedupedCount
+              ? `${json.dedupedCount} duplicate(s) skipped.`
+              : json.rejectedCount
+                ? `${json.rejectedCount} filtered by privacy rules.`
+                : undefined,
+            tone: 'green',
+            durationMs: 2500,
+          });
+          syncChannelRef.current?.postMessage('synced');
+        }
+        await loadData();
       } else {
         showToast({
-          title: `Synced ${json.acceptedCount ?? 0} session(s) from local agent`,
-          description: json.dedupedCount
-            ? `${json.dedupedCount} duplicate(s) skipped.`
-            : json.rejectedCount
-              ? `${json.rejectedCount} filtered by privacy rules.`
-              : undefined,
-          tone: 'green',
-          durationMs: 2500,
+          dedupeKey: 'local-agent-sync-error',
+          title: 'Local agent sync unavailable',
+          description: json.error || 'Ensure the desktop agent is running and tracking is enabled.',
+          tone: 'amber',
         });
       }
-      await loadData();
-    } else {
+    } catch (err) {
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
       showToast({
-        title: 'Local agent sync unavailable',
-        description: json.error || 'Ensure the desktop agent is running and tracking is enabled.',
+        dedupeKey: 'local-agent-sync-error',
+        title: isTimeout ? 'Local agent sync timed out' : 'Local agent sync unavailable',
+        description: isTimeout
+          ? 'The local agent took too long to reply. Try again in a moment.'
+          : 'Could not reach ARC server for local agent sync.',
         tone: 'amber',
       });
+    } finally {
+      syncInFlightRef.current = false;
+      setSyncing(false);
     }
   };
 
@@ -309,8 +381,17 @@ export function ProductivityCommandTab({ rangePreset }: { rangePreset: '7d' | '3
           >
             <Download className="h-3.5 w-3.5" /> CSV Report
           </a>
-          <Button size="sm" variant="secondary" onClick={() => void handleSyncAgent()}>
-            <Activity className="h-3.5 w-3.5" /> Sync Local Agent
+          <Button size="sm" variant="secondary" disabled={syncing} onClick={() => void handleSyncAgent()}>
+            <Activity className={cn('h-3.5 w-3.5', syncing && 'animate-pulse')} />{' '}
+            {syncing
+              ? data.agentMode === 'cloud'
+                ? 'Requesting…'
+                : 'Syncing…'
+              : data.agentMode === 'cloud'
+                ? data.activeCloudDevice?.freshness_state === 'sync_pending'
+                  ? 'Sync Pending…'
+                  : 'Request Cloud Sync'
+                : 'Sync Local Agent'}
           </Button>
           <Button size="sm" onClick={() => setLogOpen((v) => !v)}>
             <Plus className="h-3.5 w-3.5" /> Log Work
@@ -349,6 +430,9 @@ export function ProductivityCommandTab({ rangePreset }: { rangePreset: '7d' | '3
           projects={data.projects}
           localAgentOnline={data.localAgent.ok}
           localAgentError={data.localAgent.error}
+          localAgentConnectionState={data.localAgent.connectionState}
+          localAgentLatencyMs={data.localAgent.latencyMs}
+          cloudDevice={data.activeCloudDevice}
           localAgentStatus={data.localAgent.status}
           localActivityPreview={data.localActivityPreview}
           onRefresh={() => void loadData()}
@@ -505,13 +589,23 @@ export function ProductivityCommandTab({ rangePreset }: { rangePreset: '7d' | '3
           <ActivityDiagnosticsPanel
             agentOnline={data.localAgent.ok}
             agentError={data.localAgent.error}
+            connectionState={data.localAgent.connectionState}
+            latencyMs={data.localAgent.latencyMs}
+            cloudDevice={data.activeCloudDevice}
             status={data.localAgent.status}
             localOnly={data.settings.local_only}
             trackingEnabled={data.settings.tracking_enabled}
             paused={data.settings.paused}
             lastSyncedAt={data.settings.last_synced_at}
+            syncRetrying={syncing}
             preview={data.localActivityPreview}
             onRefresh={() => void loadData()}
+          />
+
+          <CloudDevicesPanel
+            devices={data.cloudDevices || []}
+            agentMode={data.agentMode || 'local'}
+            onChanged={() => void loadData()}
           />
 
           {/* KPI Row */}

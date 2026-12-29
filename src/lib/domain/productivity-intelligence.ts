@@ -506,7 +506,7 @@ export function deduplicateActivityIntervals(
   let totalActiveSeconds = 0;
   let focusedSeconds = 0;
   const byProjectSeconds = new Map<string, number>();
-  const byAppSeconds = new Map<string, number>();
+  const byAppSecondsNorm = new Map<string, { label: string; seconds: number }>();
   const byCategorySeconds = new Map<string, number>();
   const byDateSeconds = new Map<string, number>();
 
@@ -562,13 +562,30 @@ export function deduplicateActivityIntervals(
     const projKey = item.entry.projectId || '__unassigned__';
     byProjectSeconds.set(projKey, (byProjectSeconds.get(projKey) || 0) + keptSec);
     if (item.entry.appName) {
-      byAppSeconds.set(item.entry.appName, (byAppSeconds.get(item.entry.appName) || 0) + keptSec);
+      const rawLabel = item.entry.appName.trim();
+      const normKey = normalizeAppName(rawLabel);
+      if (normKey) {
+        const existingApp = byAppSecondsNorm.get(normKey);
+        const hasUpper = /[A-Z]/.test(rawLabel);
+        const existingHasUpper = existingApp ? /[A-Z]/.test(existingApp.label) : false;
+        const preferredLabel =
+          !existingApp || (hasUpper && !existingHasUpper) ? rawLabel : existingApp.label;
+        byAppSecondsNorm.set(normKey, {
+          label: preferredLabel,
+          seconds: (existingApp?.seconds || 0) + keptSec,
+        });
+      }
     }
     byCategorySeconds.set(
       item.entry.category,
       (byCategorySeconds.get(item.entry.category) || 0) + keptSec
     );
     byDateSeconds.set(item.entry.dateKey, (byDateSeconds.get(item.entry.dateKey) || 0) + keptSec);
+  }
+
+  const byAppSeconds = new Map<string, number>();
+  for (const { label, seconds } of byAppSecondsNorm.values()) {
+    byAppSeconds.set(label, seconds);
   }
 
   return {

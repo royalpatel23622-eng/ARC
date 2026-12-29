@@ -1,0 +1,72 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ARC: Start (Canonical Port 3000 + Local Agent)",
+      "type": "shell",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\scripts\\start-arc-beta.ps1",
+        "-OpenBrowser"
+      ],
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "ARC: Start Dev (Canonical Port 3000)",
+      "type": "shell",
+      "command": "node",
+      "args": ["start-arc.mjs", "--dev"],
+      "problemMatcher": [],
+      "isBackground": true
+    },
+    {
+      "label": "ARC: Health Check",
+      "type": "shell",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\scripts\\check-arc-beta-health.ps1"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "ARC: Rebuild & Restart",
+      "type": "shell",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\scripts\\start-arc-beta.ps1",
+        "-Rebuild",
+        "-OpenBrowser"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "ARC: Stop Local Services",
+      "type": "shell",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\scripts\\stop-arc-beta.ps1"
+      ],
+      "problemMatcher": []
+    }
+  ]
+}

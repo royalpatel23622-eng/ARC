@@ -13,6 +13,7 @@ import {
 import {
   ActivityDiagnosticsPanel,
   describeCaptureBadge,
+  type AgentConnectionState,
   type LocalActivityPreviewPayload,
   type LocalAgentActivityStatusPayload,
 } from '@/components/productivity/ActivityDiagnosticsPanel';
@@ -21,6 +22,7 @@ import { useToast } from '@/components/ui/ToastProvider';
 import type {
   ActivityCategoryPermissions,
   ActivityTrackingSettingsRecord,
+  CloudAgentDeviceDto,
   ProjectMatchRule,
 } from '@/lib/types';
 
@@ -29,6 +31,9 @@ interface Props {
   projects: Array<{ id: string; name: string }>;
   localAgentOnline: boolean;
   localAgentError?: string | null;
+  localAgentConnectionState?: AgentConnectionState;
+  localAgentLatencyMs?: number;
+  cloudDevice?: CloudAgentDeviceDto | null;
   localAgentStatus?: LocalAgentActivityStatusPayload;
   localActivityPreview?: LocalActivityPreviewPayload | null;
   onRefresh?: () => void;
@@ -51,6 +56,9 @@ export function ProductivitySettingsPanel({
   projects,
   localAgentOnline,
   localAgentError,
+  localAgentConnectionState,
+  localAgentLatencyMs,
+  cloudDevice,
   localAgentStatus,
   localActivityPreview,
   onRefresh,
@@ -239,6 +247,9 @@ export function ProductivitySettingsPanel({
       <ActivityDiagnosticsPanel
         agentOnline={localAgentOnline}
         agentError={localAgentError}
+        connectionState={localAgentConnectionState}
+        latencyMs={localAgentLatencyMs}
+        cloudDevice={cloudDevice}
         status={localAgentStatus}
         localOnly={draft.local_only}
         trackingEnabled={draft.tracking_enabled}

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/session';
+import { isCloudDeployment } from '@/lib/config';
 import { getRepository } from '@/lib/db';
 import { createDefaultTrackingSettings } from '@/lib/domain/productivity-intelligence';
 import { LocalAgentBridge } from '@/integrations/local-agent/local-agent-bridge';
@@ -105,7 +106,18 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Unable to save tracking settings.' }, { status: 500 });
   }
 
-  // Push privacy configuration + local project attribution rules to paired Windows Local Agent
+  // Push privacy configuration + local project attribution rules to paired Windows Local Agent (local mode only)
+  if (isCloudDeployment()) {
+    return NextResponse.json({
+      settings: saved,
+      agentSync: {
+        ok: false,
+        skippedCloud: true,
+        message:
+          'Settings saved in cloud. Your paired Windows Local Agent will respect updated privacy/sync permissions on its next heartbeat.',
+      },
+    });
+  }
   const projects = await repo.list('projects', auth.user.id).catch(() => []);
   const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
   const agentSync = await bridge
@@ -137,8 +149,10 @@ export async function DELETE() {
     await Promise.all(events.map((e) => repo.remove('activity_events', auth.user.id, e.id)));
   }
 
-  const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
-  await bridge.clearLocalActivity().catch(() => null);
+  if (!isCloudDeployment()) {
+    const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
+    await bridge.clearLocalActivity().catch(() => null);
+  }
 
   return NextResponse.json({ ok: true, deletedCount: events.length });
 }

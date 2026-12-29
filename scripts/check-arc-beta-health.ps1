@@ -41,15 +41,16 @@ try {
 } catch {}
 
 # Local Agent check
-$agentOk = $false; $agentMs = -1; $agentRam = 0; $agentStop = $false; $agentOrb = 'unknown'
+$agentOk = $false; $agentMs = -1; $agentRam = 0; $agentStop = $false; $agentOrb = 'unknown'; $agentCap = 'unknown'
 try {
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
-  $ah = Invoke-RestMethod -Uri 'http://127.0.0.1:47821/health' -TimeoutSec 3
+  $ah = Invoke-RestMethod -Uri 'http://127.0.0.1:47821/health?fast=1' -TimeoutSec 3
   $sw.Stop()
   $agentOk = [bool]$ah.ok
   $agentMs = [int]$sw.ElapsedMilliseconds
   $agentStop = [bool]$ah.emergencyStop
   $agentOrb = [string]$ah.orbState
+  $agentCap = [string]$ah.activityCaptureState
   $c47821 = Get-NetTCPConnection -LocalPort 47821 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($c47821) {
     $p = Get-Process -Id $c47821.OwningProcess -ErrorAction SilentlyContinue
@@ -77,13 +78,13 @@ $stopMarker = Test-Path -LiteralPath (Join-Path $dataDir 'emergency-stop.active'
 $errLogPath = Join-Path $logDir 'arc-server.err.log'
 $errLogBytes = if (Test-Path -LiteralPath $errLogPath) { (Get-Item -LiteralPath $errLogPath).Length } else { 0 }
 
-$line = "$ts | ARC=$($arcOk) ${arcMs}ms ${arcRam}MB (supa=$arcSupa vault=$arcVault ai=$arcAi) | AGENT=$($agentOk) ${agentMs}ms ${agentRam}MB (orb=$agentOrb stop=$agentStop marker=$stopMarker) | AI_TODAY=$aiReqsToday/$reqLimit req, $aiTokToday/$tokLimit tok | ERR_LOG=${errLogBytes}B"
+$line = "$ts | ARC=$($arcOk) ${arcMs}ms ${arcRam}MB (supa=$arcSupa vault=$arcVault ai=$arcAi) | AGENT=$($agentOk) ${agentMs}ms ${agentRam}MB (orb=$agentOrb cap=$agentCap stop=$agentStop marker=$stopMarker) | AI_TODAY=$aiReqsToday/$reqLimit req, $aiTokToday/$tokLimit tok | ERR_LOG=${errLogBytes}B"
 Add-Content -LiteralPath $monitorLog -Value $line -Encoding UTF8
 
 if (-not $Quiet) {
   Write-Host "Timestamp:         $ts"
   Write-Host "ARC Server (3000): $(if($arcOk){'UP'}else{'DOWN'}) | ${arcMs} ms | ${arcRam} MB RAM | supabase=$arcSupa vault=$arcVault ai=$arcAi"
-  Write-Host "Local Agent (47821): $(if($agentOk){'UP'}else{'DOWN'}) | ${agentMs} ms | ${agentRam} MB RAM | orb=$agentOrb emergencyStop=$agentStop marker=$stopMarker"
+  Write-Host "Local Agent (47821): $(if($agentOk){'UP'}else{'DOWN'}) | ${agentMs} ms | ${agentRam} MB RAM | orb=$agentOrb capture=$agentCap emergencyStop=$agentStop marker=$stopMarker"
   Write-Host "AI Budget (UTC):   $aiReqsToday / $reqLimit requests | $aiTokToday / $tokLimit tokens"
   Write-Host "Server Err Log:    $errLogBytes bytes ($errLogPath)"
   Write-Host "Monitor Log:       $monitorLog"
