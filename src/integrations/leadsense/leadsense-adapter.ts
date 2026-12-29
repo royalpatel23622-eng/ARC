@@ -10,6 +10,7 @@ import type {
 
 export const LEADSENSE_ENDPOINTS = {
   health: '/api/health',
+  arcSummary: '/api/integrations/arc/summary',
   opportunities: '/api/opportunities/search',
   salesClients: '/api/sales/clients',
   salesActivities: '/api/sales/activities',
@@ -99,8 +100,8 @@ export class LeadSenseAdapter {
    */
   async getPipelineSnapshot(): Promise<LeadSensePipelineSnapshot> {
     const checkedAt = new Date().toISOString();
-    const health = await this.checkHealth();
-    if (!health.configured) {
+    if (!this.baseUrl) {
+      const health = await this.checkHealth();
       return {
         state: 'unconfigured',
         health,
@@ -116,6 +117,12 @@ export class LeadSenseAdapter {
       };
     }
 
+    // When a dedicated integration token is configured, consume ONLY the read-only aggregate summary endpoint.
+    if (this.apiToken) {
+      return this.getArcReadonlySummarySnapshot(checkedAt);
+    }
+
+    const health = await this.checkHealth();
     if (!health.reachable) {
       return {
         state: 'unavailable',
@@ -191,6 +198,125 @@ export class LeadSenseAdapter {
       remindersError,
       checkedAt,
     };
+  }
+
+  private async getArcReadonlySummarySnapshot(checkedAt: string): Promise<LeadSensePipelineSnapshot> {
+    const failSnapshot = (statusNote: string): LeadSensePipelineSnapshot => ({
+      state: 'unavailable',
+      health: {
+        state: 'unavailable',
+        configured: true,
+        reachable: false,
+        baseUrl: this.baseUrl,
+        statusNote,
+        checkedAt,
+        endpoints: { ...LEADSENSE_ENDPOINTS },
+      },
+      prospects: null,
+      prospectsCount: null,
+      prospectsError: statusNote,
+      stageDistribution: null,
+      clientsCount: null,
+      clientsError: statusNote,
+      remindersCount: null,
+      remindersError: statusNote,
+      openOpportunities: null,
+      dueFollowUps: null,
+      pendingTasks: null,
+      pipelineValueTotal: null,
+      wonRevenueTotal: null,
+      recentActivities7d: null,
+      activityByKind7d: null,
+      conversionRatePercent: null,
+      readOnlyAggregate: true,
+      checkedAt,
+    });
+
+    try {
+      const res = await this.safeFetch(LEADSENSE_ENDPOINTS.arcSummary, {
+        headers: this.buildHeaders(),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) {
+        const hint =
+          res.status === 401 || res.status === 403
+            ? 'LeadSense rejected the integration token.'
+            : res.status === 404
+              ? 'LeadSense summary endpoint is not deployed or ARC_INTEGRATION_TOKEN is unset on LeadSense.'
+              : res.status === 429
+                ? 'LeadSense rate-limited or edge-challenged the request (HTTP 429).'
+                : `LeadSense summary returned HTTP ${res.status}.`;
+        return failSnapshot(hint);
+      }
+
+      const raw = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      const isNonNegInt = (v: unknown): v is number =>
+        typeof v === 'number' && Number.isInteger(v) && v >= 0;
+      const isNonNegNum = (v: unknown): v is number =>
+        typeof v === 'number' && Number.isFinite(v) && v >= 0;
+      const isStageMap = (v: unknown): v is Record<string, number> =>
+        Boolean(v) &&
+        typeof v === 'object' &&
+        !Array.isArray(v) &&
+        Object.values(v as Record<string, unknown>).every(isNonNegInt);
+
+      if (
+        !raw ||
+        raw.schemaVersion !== 1 ||
+        raw.readOnly !== true ||
+        !isNonNegInt(raw.prospects) ||
+        !isNonNegInt(raw.clients) ||
+        !isNonNegInt(raw.openOpportunities) ||
+        !isNonNegInt(raw.pendingFollowUps) ||
+        !isNonNegInt(raw.dueFollowUps) ||
+        !isNonNegInt(raw.recentActivities7d) ||
+        !isNonNegInt(raw.pendingTasks) ||
+        !isNonNegNum(raw.pipelineValueTotal) ||
+        !isNonNegNum(raw.wonRevenueTotal) ||
+        !isStageMap(raw.pipelineStages) ||
+        (raw.conversionRatePercent !== null &&
+          (!isNonNegNum(raw.conversionRatePercent) || raw.conversionRatePercent > 100))
+      ) {
+        return failSnapshot('Unexpected response schema from /api/integrations/arc/summary.');
+      }
+
+      const activityByKind7d = isStageMap(raw.activityByKind7d) ? raw.activityByKind7d : null;
+      return {
+        state: 'connected',
+        health: {
+          state: 'connected',
+          configured: true,
+          reachable: true,
+          baseUrl: this.baseUrl,
+          statusNote: 'Connected via read-only aggregate summary endpoint (zero customer PII).',
+          checkedAt: typeof raw.asOf === 'string' ? raw.asOf : checkedAt,
+          endpoints: { ...LEADSENSE_ENDPOINTS },
+        },
+        prospects: null,
+        prospectsCount: raw.prospects,
+        prospectsError: null,
+        stageDistribution: raw.pipelineStages,
+        clientsCount: raw.clients,
+        clientsError: null,
+        remindersCount: raw.pendingFollowUps,
+        remindersError: null,
+        openOpportunities: raw.openOpportunities,
+        dueFollowUps: raw.dueFollowUps,
+        pendingTasks: raw.pendingTasks,
+        pipelineValueTotal: raw.pipelineValueTotal,
+        wonRevenueTotal: raw.wonRevenueTotal,
+        recentActivities7d: raw.recentActivities7d,
+        activityByKind7d,
+        conversionRatePercent: raw.conversionRatePercent as number | null,
+        readOnlyAggregate: true,
+        checkedAt: typeof raw.asOf === 'string' ? raw.asOf : checkedAt,
+      };
+    } catch (err) {
+      return failSnapshot(
+        err instanceof Error ? err.message : 'Unable to reach LeadSense summary endpoint.'
+      );
+    }
   }
 
   private async fetchArrayCount(endpoint: string, keys: string[]): Promise<number> {

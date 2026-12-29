@@ -13,6 +13,7 @@ export interface LeadSenseHealthStatus {
   checkedAt: string;
   endpoints: {
     health: string;
+    arcSummary?: string;
     opportunities: string;
     salesClients: string;
     salesActivities: string;
@@ -45,6 +46,15 @@ export interface LeadSensePipelineSnapshot {
   clientsError: string | null;
   remindersCount: number | null;
   remindersError: string | null;
+  openOpportunities?: number | null;
+  dueFollowUps?: number | null;
+  pendingTasks?: number | null;
+  pipelineValueTotal?: number | null;
+  wonRevenueTotal?: number | null;
+  recentActivities7d?: number | null;
+  activityByKind7d?: Record<string, number> | null;
+  conversionRatePercent?: number | null;
+  readOnlyAggregate?: boolean;
   checkedAt: string;
 }
 

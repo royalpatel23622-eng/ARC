@@ -44,6 +44,15 @@ export async function GET() {
     clientsError: snapshot.clientsError,
     remindersCount: snapshot.remindersCount,
     remindersError: snapshot.remindersError,
+    openOpportunities: snapshot.openOpportunities ?? null,
+    dueFollowUps: snapshot.dueFollowUps ?? null,
+    pendingTasks: snapshot.pendingTasks ?? null,
+    pipelineValueTotal: snapshot.pipelineValueTotal ?? null,
+    wonRevenueTotal: snapshot.wonRevenueTotal ?? null,
+    recentActivities7d: snapshot.recentActivities7d ?? null,
+    activityByKind7d: snapshot.activityByKind7d ?? null,
+    conversionRatePercent: snapshot.conversionRatePercent ?? null,
+    readOnlyAggregate: Boolean(snapshot.readOnlyAggregate),
     checkedAt: snapshot.checkedAt,
   });
 }

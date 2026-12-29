@@ -60,6 +60,23 @@ export async function fetchExtendedLeadSenseSnapshot(options?: {
   });
   const base = await adapter.getPipelineSnapshot();
 
+  // When served via the read-only aggregate summary endpoint, reuse its verified counts with zero extra requests or PII.
+  if (base.readOnlyAggregate) {
+    const kindEntries = base.activityByKind7d ? Object.entries(base.activityByKind7d) : [];
+    return {
+      ...base,
+      activitiesCount: base.recentActivities7d ?? null,
+      activitiesError: base.state === 'connected' ? null : base.health.statusNote,
+      recentActivities: kindEntries.slice(0, 8).map(([kind, count]) => ({
+        id: `agg-${kind.toLowerCase()}`,
+        type: kind,
+        note: `${count} event(s) in last 7 days`,
+        date: base.checkedAt,
+      })),
+      conversionRatePercent: base.conversionRatePercent ?? null,
+    };
+  }
+
   let activitiesCount: number | null = null;
   let activitiesError: string | null = null;
   let recentActivities: Array<{ id: string; type: string; note: string; date: string }> = [];
