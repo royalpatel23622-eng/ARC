@@ -294,12 +294,14 @@ function EngineeringTab({ data, actions }: { data: ProjectDetailPayload; actions
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <GitBranch className="h-4 w-4 text-[var(--arc-accent-text)]" />
-            <h2 className="text-sm font-bold">Repository &amp; CI/CD Status</h2>
+            <h2 className="text-sm font-bold">Repository URL</h2>
           </div>
-          <Badge tone="neutral">GitHub Not Connected</Badge>
+          <Badge tone={data.project.repo_url ? 'green' : 'neutral'}>
+            {data.project.repo_url ? 'Repo Configured' : 'Optional Link'}
+          </Badge>
         </div>
         <p className="text-xs text-[var(--arc-text-secondary)]">
-          Read-only GitHub webhook/API tracking (commits, PRs, issues, releases, failed builds) is scheduled in Phase 3. No placeholder commit or build counts are displayed.
+          Live read-only GitHub commits, PRs, issues, releases, and workflow runs appear in the panel below when connected.
         </p>
         <form
           onSubmit={async (e) => {

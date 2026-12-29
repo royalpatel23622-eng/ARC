@@ -4,14 +4,15 @@
 **Mode:** **MAINTENANCE MODE (Feature development frozen)**  
 **Target Production Project:** Vercel **`arc`** (`prj_mNW9AA4lwNBsylwLJ5VGroHuIhT0`)  
 **Production Domain:** `https://arc-sigma-wheat.vercel.app`  
-**Live Production Deployment:** **`dpl_HvCvMp2PWcKKXJodbN4VZxkp4Fiq`** (`master` @ `0710831`, state: **`READY`** — redeployed with unified `ARC_INTEGRATION_ENCRYPTION_KEY`)  
-**Previous Deployment (Rollback):** **`dpl_GakE1CvWUdbMi5k2XBqTE7HQ6ye5`** (`0710831`, `isRollbackCandidate: true`) & **`dpl_FsXgUMf1sQYbH72ootLJXKrpP5C3`** (`8804edf`)  
+**Live Production Deployment:** **`dpl_2wprYvj9mcTRvxe2FhLMWLdKKUc1`** (`master` @ `4d9c6ef`, state: **`READY`** — redeployed with unified `ARC_INTEGRATION_ENCRYPTION_KEY` + `LEADSENSE_API_TOKEN`)  
+**Previous Deployments (Rollback):** **`dpl_2GknhAAsguVKyV4axeFsZiuU3GkS`** (`4d9c6ef`), **`dpl_HvCvMp2PWcKKXJodbN4VZxkp4Fiq`** (`0710831`), **`dpl_FsXgUMf1sQYbH72ootLJXKrpP5C3`** (`8804edf`)  
 **Isolated Preview Verified:** **`dpl_E6hoQ8fkLiCWHSQseFyJftbuu767`** (`preview/arc-v2-personal-edition` @ `0710831`, protected behind Vercel SSO)  
 **Git Remote:** `https://github.com/royalpatel23622-eng/ARC.git` (branch `master`)  
+**LeadSense Production:** `https://leadsense-mvp.onrender.com` (`royalpatel23622-eng/Leadsense_mvp`, `main` @ `2638bb9`)  
 **Supabase Production:** `fyoxskaxvtmcodzhkgdq` (migrations `0001`–`0017` applied)  
 **Additional Recurring Cost:** **`₹0 / month`** (`$0.00` — zero paid providers or infrastructure added)
 
-> **Status:** **COMPLETE & LIVE.** Shared AES-256-GCM encryption key alignment between Vercel Production and local ARC is **live-verified** — Google OAuth (reauthorized on Vercel), **both** GitHub repositories (`ARC` & `LeadSense_mvp`), Groq AI, Supabase RLS, and Vercel Production all passed end-to-end verification with zero secret exposure and zero data loss. ARC 2.0 Personal Edition is now in **maintenance mode**. LeadSense read-only integration (`feat/arc-readonly-summary` @ `0cea529`) is reviewed and awaiting your final approval before deployment.
+> **Status:** **ALL 5 PRODUCTION INTEGRATIONS LIVE & VERIFIED — MAINTENANCE MODE.** Shared AES-256-GCM encryption key alignment (`Vercel ↔ Local ↔ Supabase`), **Google Calendar** (`1,134` events synced), **GitHub** (`ARC` & `LeadSense_mvp`), **Groq AI** (`openai/gpt-oss-120b`), **Supabase RLS**, and **LeadSense** read-only aggregate summary (`GET /api/integrations/arc/summary`, `HTTP 200`, zero customer PII) are all live-verified with zero secret exposure and zero data loss. Both ARC 2.0 Personal Edition and its LeadSense integration are formally in **maintenance mode**.
 
 ---
 
@@ -126,36 +127,34 @@ Because `https://leadsense-mvp.onrender.com` uses **cookie-only auth** (`leadsen
 
 ---
 
-## 7. Post-Cutover Live Verification (2026-12-29)
+## 7. Final Live Production Verification (2026-12-29)
 
 | Integration / Check | Result | Verified Evidence |
 | --- | --- | --- |
-| **Shared Encryption Key (`Vercel ↔ Local ↔ Supabase`)** | **LIVE VERIFIED** | Google refresh token saved by Vercel decrypted cleanly with local `.env.local` key (`key_version: 1`, `plaintext_oauth_leak: false`); **both** GitHub tokens decrypted cleanly (`key_version: 1`) |
-| **Google OAuth & Calendar API** | **LIVE VERIFIED** | `status: "connected"`, `token_status: "valid"`, `last_error_code: null`, live `oauth2.googleapis.com/token` refresh **`HTTP 200`**, live `calendarList` **`HTTP 200`** (**`3` calendars**, `hasPrimary: true`), and **`133` real Google Calendar events** synced into `public.google_calendar_events` (`2026-12-29 14:04:28 UTC`) |
-| **GitHub — `royalpatel23622-eng/ARC`** | **LIVE VERIFIED** | Decrypt OK → live GitHub API **`HTTP 200`**, `repoAccessible: true`, `rateLimitRemaining: 4985` |
-| **GitHub — `royalpatel23622-eng/Leadsense_mvp`** | **LIVE VERIFIED** | Decrypt OK → live GitHub API **`HTTP 200`**, `repoAccessible: true`, `rateLimitRemaining: 4986` |
-| **Groq AI (`openai/gpt-oss-120b`)** | **LIVE VERIFIED** | Live completion **`HTTP 200`**, `123` tokens, `"ARC_FINAL_OK"`; conservative budgets active (`100` req/day, `100,000` tok/day; serverless in-memory per instance, local `.arc-data/ai-usage.json`) |
-| **Vercel Production (`dpl_HvCvMp2PWcKKXJodbN4VZxkp4Fiq`)** | **LIVE VERIFIED** | `READY` at `https://arc-sigma-wheat.vercel.app`; `/api/health: 200` (all flags `true`), `/login: 200`, `/api/projects: 401`, `/api/integrations/google/status: 401` |
-| **Existing Personal Data (Supabase)** | **LIVE VERIFIED** | 100% unchanged: `profiles: 1`, `projects: 2`, `tasks: 175`, `study_sessions: 18`, `briefing_reports: 33`, `notes: 2`, `content_items: 1`, `integration_connections: 1`, `integration_secrets: 1`, `project_integration_connections: 3`, `project_integration_events: 3` |
+| **Shared Encryption Key (`Vercel ↔ Local ↔ Supabase`)** | **LIVE VERIFIED** | Google refresh token saved by Vercel decrypted cleanly with local `.env.local` key (`key_version: 1`); **both** GitHub tokens decrypted cleanly (`key_version: 1`); `0` plaintext leaks |
+| **Google OAuth & Calendar API** | **LIVE VERIFIED** | `status: "connected"`, `token_status: "valid"`, `last_error_code: null`, live `oauth2.googleapis.com/token` refresh **`HTTP 200`**, live `calendarList` **`HTTP 200`** (**`3` calendars**), **`1,134` real events** synced into `public.google_calendar_events` |
+| **GitHub — `royalpatel23622-eng/ARC`** | **LIVE VERIFIED** | Decrypt OK (`key_version: 1`) → live GitHub API **`HTTP 200`**, `rateLimitRemaining: 4969`, DB `last_status: "connected"` |
+| **GitHub — `royalpatel23622-eng/Leadsense_mvp`** | **LIVE VERIFIED** | Decrypt OK (`key_version: 1`) → live GitHub API **`HTTP 200`**, `rateLimitRemaining: 4970`, DB `last_status: "connected"` |
+| **LeadSense (`GET /api/integrations/arc/summary`)** | **LIVE VERIFIED** | Render `main` @ `2638bb9`: no token → **`401`**, wrong token → **`401`**, valid token → **`200`** (`cache-control: no-store`, `application/json; charset=utf-8`, `piiKeys: []`, `containsEmailPattern: false`, zero Cloudflare `429` challenge); ARC connector `fetchExtendedLeadSenseSnapshot()` → **`state: "connected"`**, `readOnlyAggregate: true`; DB `project_integration_connections` updated (`last_status: "connected"`, `last_error: null`, `2026-12-29T14:26:30Z`) |
+| **Groq AI (`openai/gpt-oss-120b`)** | **LIVE VERIFIED** | Live completion **`HTTP 200`**, `132` tokens, exact `"ALL_GREEN"` reply; conservative budgets active (`100` req/day, `100,000` tok/day; serverless per-instance in-memory, local `.arc-data/ai-usage.json`) |
+| **Vercel Production (`dpl_2wprYvj9mcTRvxe2FhLMWLdKKUc1`)** | **LIVE VERIFIED** | `READY` at `https://arc-sigma-wheat.vercel.app`; `/api/health: 200` (`supabase`, `ai`, `allowlist`, `googleOAuth`, `vault`, `webPush`, `cronSecret` all `true`), `/login: 200`, `/api/leadsense: 401`, `/api/projects: 401`, `/api/integrations/google/status: 401` |
+| **Existing Personal Data (Supabase)** | **LIVE VERIFIED** | Intact: `projects: 2`, `tasks: 175`, `google_calendar_events: 1,134` (plus prior verified counts `profiles: 1`, `study_sessions: 18`, `briefing_reports: 33`, `notes: 2`, `content_items: 1`, `integration_connections: 1`, `integration_secrets: 1`, `project_integration_connections: 3`, `project_integration_events: 3`) |
 
-## 8. LeadSense Integration Status (Shipped — Awaiting 30-Second Secret Paste)
+## 8. LeadSense Read-Only Integration — Live Verification Details
 
-- **LeadSense `main` pushed:** `165eca3..0cea529` on `royalpatel23622-eng/Leadsense_mvp` (`3` files, `+243` lines, **zero DB migrations**).
-- **Live unauthenticated probe:** `GET https://leadsense-mvp.onrender.com/api/integrations/arc/summary` returned **`HTTP 404`** JSON (`application/json; charset=utf-8`, zero Cloudflare `429` challenge!) — failing closed properly until `ARC_INTEGRATION_TOKEN` is set on Render.
-- **ARC connector upgraded & pushed:** [leadsense-adapter.ts](file:///c:/Users/sd207/OneDrive/Desktop/ARC/src/integrations/leadsense/leadsense-adapter.ts), [leadsense-extended.ts](file:///c:/Users/sd207/OneDrive/Desktop/ARC/src/lib/integrations/leadsense-extended.ts), [types.ts](file:///c:/Users/sd207/OneDrive/Desktop/ARC/src/integrations/leadsense/types.ts), and [api/leadsense/route.ts](file:///c:/Users/sd207/OneDrive/Desktop/ARC/src/app/api/leadsense/route.ts) consume **`GET /api/integrations/arc/summary`** directly whenever `LEADSENSE_API_TOKEN` is set (strict runtime schema check, zero PII, honest `null` on `401/403/404/429/5xx`, powers Project Workspace, Business Desk, Daily Briefing, and Chief of Staff).
-- **Regression tests:** [leadsense-arc-summary.test.ts](file:///c:/Users/sd207/OneDrive/Desktop/ARC/tests/unit/leadsense-arc-summary.test.ts) + `freefall-and-leadsense` + `audit-corrections`: **`3/3` files, `12/12` pass**; LeadSense `test/arc-integration.test.mjs`: **`4/4` pass**; `typecheck`, `lint`, `next build` (**97/97** pages) all exit **`0`**.
-- **Dedicated secret generated (never printed):** `LEADSENSE_API_TOKEN` (`43` chars base64url, 256-bit entropy, SHA-256 prefix `a336231435ef`) saved in `.env.local`.
-- **Edge Security Policy:** Cloudflare was **not** weakened or bypassed broadly; origin enforces `crypto.timingSafeEqual` token check + `30 req/min` shared DB rate limit (`rpc/take_api_rate_limit_slot`).
-- **Rollback:** Instant Render manual rollback to `165eca3` and/or unset `ARC_INTEGRATION_TOKEN` (fails closed `404`; zero DB rollback required).
+- **LeadSense `main` deployed on Render:** `2638bb9` on `royalpatel23622-eng/Leadsense_mvp` (**zero DB migrations**; gracefully handles pre-`011` schemas where `external_prospects.deal_value` / `won_revenue` or optional follow-up/activity tables do not exist).
+- **Live security & privacy probe (`2026-12-29T14:23:13Z`):**
+  - Unauthenticated request → **`HTTP 401`**
+  - Wrong Bearer token → **`HTTP 401`**
+  - Valid dedicated `LEADSENSE_API_TOKEN` → **`HTTP 200`**, `schemaVersion: 1`, `readOnly: true`, `cache-control: no-store`, `piiKeys: []`, `containsEmailPattern: false`.
+  - Current aggregate values returned for configured owner: `prospects: 0`, `clients: 0`, `openOpportunities: 0`, `pipelineStages: {}`, `pipelineValueTotal: 0`, `wonRevenueTotal: 0`, `conversionRatePercent: null`, `pendingFollowUps: 0`, `dueFollowUps: 0`, `recentActivities7d: 0`, `activityByKind7d: {}`, `pendingTasks: 0`. *(Note: if you expect non-zero counts, verify `ARC_INTEGRATION_OWNER_ID` on Render matches the exact `app_users.id` UUID that owns those rows in LeadSense.)*
+- **Rate limit & edge security:** `server.mjs:140` enforces dedicated DB-backed bucket `arc-integration-summary` at **`30 req/min`**, `crypto.timingSafeEqual` token check, and **zero** broad Cloudflare bypasses.
+- **ARC workspaces connected:** [leadsense-adapter.ts](file:///c:/Users/sd207/OneDrive/Desktop/ARC/src/integrations/leadsense/leadsense-adapter.ts) & [leadsense-extended.ts](file:///c:/Users/sd207/OneDrive/Desktop/ARC/src/lib/integrations/leadsense-extended.ts) feed **Project Workspace**, **Business Desk**, **Daily Briefing**, and **AI Chief of Staff** from the same read-only aggregate snapshot (honest `null` on error or zero-denominator rates; zero customer PII stored or rendered).
+- **Regression tests:** `leadsense-arc-summary` + `freefall-and-leadsense` + `audit-corrections`: **`3/3` files, `12/12` pass**; LeadSense `test/arc-integration.test.mjs`: **`5/5` pass**.
+- **Rollback:** Instant Render rollback to `165eca3` and/or unset `ARC_INTEGRATION_TOKEN` (fails closed; zero DB rollback required).
 
 ## 9. Maintenance Mode Checklist
-- Feature development is **frozen** — both **ARC 2.0 Personal Edition** and **LeadSense** read-only integration code are shipped.
-- **One-time secret activation for live LeadSense metrics (~30 seconds):**
-  1. Copy the generated token straight to your clipboard (no screen/log exposure):
-     ```powershell
-     (Get-Content .env.local | Where-Object { $_ -match '^LEADSENSE_API_TOKEN=' }) -replace '^LEADSENSE_API_TOKEN=','' | Set-Clipboard
-     ```
-  2. Paste into **Render → `leadsense-mvp` → Environment** as `ARC_INTEGRATION_TOKEN`, and set `ARC_INTEGRATION_OWNER_ID` to your LeadSense `app_users.id` UUID.
-  3. Paste the same clipboard value into **Vercel → `arc` → Settings → Environment Variables (`Production`)** as `LEADSENSE_API_TOKEN` and redeploy.
-- **Cloud:** `https://arc-sigma-wheat.vercel.app` (**`133` real Google Calendar events** synced!).
-- **Desktop:** Run `START-ARC-BETA.cmd` (`stop-arc-beta.ps1` + restart once loads the patched Bug `#003`/`#004` Local Agent binary).
+- Feature development is **frozen** — **ARC 2.0 Personal Edition** and all **5 production integrations** (**Supabase**, **Google Calendar**, **GitHub**, **Groq AI**, **LeadSense**) are live and formally transitioned to **maintenance mode** (`₹0 / month` additional cost).
+- **Cloud:** `https://arc-sigma-wheat.vercel.app` (`dpl_2wprYvj9mcTRvxe2FhLMWLdKKUc1`, **`1,134` Google Calendar events**, live LeadSense summary connected).
+- **Desktop (optional reminder):** Restart `START-ARC-BETA.cmd` once (`scripts\stop-arc-beta.ps1` then `START-ARC-BETA.cmd`) so the Windows Local Agent runs the patched Bug `#003`/`#004` binary.
+- **Routine hygiene:** Rotate GitHub PAT and LeadSense token periodically; keep both local and Vercel Google OAuth redirect URIs registered; keep `.arc-data/backups/` stored safely offline.

@@ -102,8 +102,10 @@ export function LeadSenseStatusCard() {
     ? Object.entries(data.stageDistribution).sort((a, b) => b[1] - a[1])
     : [];
 
+  const largestStage = Math.max(1, ...stageEntries.map(([, count]) => count));
+
   return (
-    <Card className="space-y-4">
+    <Card className="arc-signal-card space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -172,17 +174,15 @@ export function LeadSenseStatusCard() {
               <div className="arc-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--arc-text-muted)]">
                 Pipeline Stage Distribution (Live)
               </div>
-              <div className="flex flex-wrap gap-2">
+              <ul className="arc-signal-distribution">
                 {stageEntries.map(([stage, count]) => (
-                  <span
-                    key={stage}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] px-2.5 py-1 text-xs"
-                  >
-                    <span className="font-medium text-[var(--arc-text)]">{stage}</span>
-                    <span className="arc-mono font-bold text-[var(--arc-accent-text)]">{count}</span>
-                  </span>
+                  <li key={stage} className="arc-signal-row">
+                    <span className="text-xs font-medium text-[var(--arc-text)] break-words">{stage}</span>
+                    <meter aria-label={stage} min={0} max={largestStage} value={count} />
+                    <span className="arc-mono font-bold text-xs tabular-nums">{count}</span>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           )}
 

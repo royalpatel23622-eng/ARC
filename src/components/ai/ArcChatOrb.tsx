@@ -1,12 +1,9 @@
 'use client';
 
-import React, { useRef } from 'react';
-import gsap from 'gsap';
-import { useGSAP } from '@gsap/react';
+import React from 'react';
 import { cn } from '@/components/ui/Primitives';
 import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
 
-gsap.registerPlugin(useGSAP);
 
 export type ArcOrbVisualState =
   | 'idle'
@@ -74,45 +71,11 @@ export function ArcChatOrb({
   onClick,
   className,
 }: ArcChatOrbProps) {
-  const rootRef = useRef<HTMLButtonElement | null>(null);
   const isHero = variant === 'hero';
   const sizeClass = isHero
     ? 'h-28 w-28 sm:h-36 sm:w-36 xl:h-40 xl:w-40'
     : 'h-10 w-10 sm:h-11 sm:w-11';
   const companionState = toCompanionState(state);
-
-  useGSAP(
-    () => {
-      const mm = gsap.matchMedia();
-      mm.add('(prefers-reduced-motion: no-preference)', () => {
-        const ring = '.arc-orb-ring';
-        const aura = '.arc-orb-aura';
-
-        if (state === 'listening') {
-          gsap.to(aura, { scale: 1.2, opacity: 1, duration: 0.48, repeat: -1, yoyo: true, ease: 'sine.inOut' });
-          gsap.to(ring, { rotation: 360, duration: 5.5, repeat: -1, ease: 'none', transformOrigin: '50% 50%' });
-        } else if (state === 'thinking') {
-          gsap.to(ring, { rotation: 360, duration: 1.35, repeat: -1, ease: 'none', transformOrigin: '50% 50%' });
-          gsap.to(aura, { scale: 1.15, opacity: 0.95, duration: 0.65, repeat: -1, yoyo: true, ease: 'sine.inOut' });
-        } else if (state === 'speaking') {
-          gsap.to(aura, { scale: 1.22, opacity: 0.95, duration: 0.38, repeat: -1, yoyo: true, ease: 'sine.inOut' });
-        } else if (state === 'success') {
-          gsap.to(aura, { scale: 1.18, opacity: 1, duration: 0.45, repeat: -1, yoyo: true, ease: 'sine.inOut' });
-        } else if (state === 'error') {
-          gsap.to(aura, { opacity: 0.65, duration: 0.3, ease: 'power2.out' });
-        } else if (state === 'awaiting_approval') {
-          gsap.to(ring, { rotation: 360, duration: 7, repeat: -1, ease: 'none', transformOrigin: '50% 50%' });
-          gsap.to(aura, { scale: 1.14, opacity: 0.9, duration: 0.7, repeat: -1, yoyo: true, ease: 'sine.inOut' });
-        } else if (state === 'paused' || state === 'paused_inactivity') {
-          gsap.to(aura, { opacity: 0.3, scale: 0.96, duration: 0.4, ease: 'power2.out' });
-        } else {
-          gsap.to(aura, { scale: 1.1, opacity: 0.85, duration: 2.8, repeat: -1, yoyo: true, ease: 'sine.inOut' });
-        }
-      });
-      return () => mm.revert();
-    },
-    { scope: rootRef, dependencies: [state, variant] }
-  );
 
   const primary =
     state === 'error'
@@ -140,7 +103,6 @@ export function ArcChatOrb({
 
   return (
     <button
-      ref={rootRef}
       type="button"
       onClick={onClick}
       data-flip-id="arc-orb"
@@ -159,7 +121,6 @@ export function ArcChatOrb({
         className="arc-orb-aura pointer-events-none absolute -inset-3 rounded-full"
         style={{
           background: `radial-gradient(circle, ${primary}44 0%, ${secondary}20 46%, transparent 72%)`,
-          filter: isHero ? 'blur(16px)' : 'blur(6px)',
           opacity: state === 'paused' || state === 'paused_inactivity' ? 0.35 : 0.9,
         }}
       />
@@ -205,6 +166,7 @@ export function ArcChatOrb({
       <ArcCompanion
         state={companionState}
         animate={state !== 'paused' && state !== 'paused_inactivity'}
+        preserveGrain={isHero}
         className={cn(
           'relative z-10',
           isHero ? 'h-[82%] w-[82%]' : 'h-[86%] w-[86%]'

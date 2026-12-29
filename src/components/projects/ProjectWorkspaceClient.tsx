@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Calendar, FolderKanban } from 'lucide-react';
+import { ArrowLeft, Calendar, CheckCircle2, Circle, FolderKanban } from 'lucide-react';
+import { ArcCompanion } from '@/components/brand/ArcCompanion';
 import { ProjectHealthBadge } from '@/components/founder/ProjectHealthBadge';
 import {
   ProjectSectionRenderer,
@@ -180,9 +181,9 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
     : 'overview';
 
   return (
-    <div className="space-y-4">
+    <div className="arc-project-workspace space-y-4" data-project-template={data.template}>
       {/* Header */}
-      <Card className="p-4 sm:p-5 space-y-3">
+      <Card className="arc-project-hero p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link href="/projects" className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--arc-text-muted)] hover:text-[var(--arc-text)]">
             <ArrowLeft className="h-3.5 w-3.5" /> Projects
@@ -192,18 +193,25 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             <ProjectHealthBadge status={data.health.status} compact />
           </div>
         </div>
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2.5">
-              <span className="h-3.5 w-3.5 rounded-full shrink-0" style={{ backgroundColor: data.project.color || '#FF6D1F' }} />
-              <h1 className="font-editorial text-2xl sm:text-3xl font-medium truncate">{data.project.name}</h1>
-            </div>
-            {data.project.description && (
-              <p className="mt-1 text-xs sm:text-sm text-[var(--arc-text-secondary)]">{data.project.description}</p>
+        <div className="arc-project-hero-content flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+          <div className="arc-project-identity flex items-center gap-4 min-w-0">
+            {(data.template === 'software_dev' || data.template === 'saas_startup') && (
+              <div className="arc-project-mascot" aria-hidden="true"><ArcCompanion animate={false} className="h-full w-full" /></div>
             )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5">
+                <span className="h-3.5 w-3.5 rounded-full shrink-0" style={{ backgroundColor: data.project.color || '#FF6D1F' }} />
+                <h1 className="font-editorial text-3xl sm:text-4xl font-medium break-words">{data.project.name}</h1>
+              </div>
+              {(data.template === 'software_dev' || data.template === 'saas_startup') && (
+                <p className="font-editorial text-xl sm:text-2xl font-medium">{data.template === 'software_dev' ? 'Product Foundry' : 'Signal Room'}</p>
+              )}
+              {data.project.description && (
+                <p className="mt-1 text-xs sm:text-sm text-[var(--arc-text-secondary)]">{data.project.description}</p>
+              )}
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs arc-mono text-[var(--arc-text-muted)] shrink-0">
-            <span>{data.progress.percent}% complete</span>
             {data.project.deadline && (
               <span className="inline-flex items-center gap-1">
                 <Calendar className="h-3.5 w-3.5" /> {data.project.deadline}
@@ -211,18 +219,67 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             )}
           </div>
         </div>
+        {effectiveSection === 'overview' && data.enabledSections.includes('roadmap') && (
+          <div className="arc-project-roadmap">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">{data.template === 'software_dev' ? 'Release roadmap' : 'Milestone roadmap'}</h2>
+              <Button size="sm" variant="secondary" onClick={() => setActiveSection('roadmap')}>Open roadmap</Button>
+            </div>
+            {data.milestones.length ? (
+              <ol className="arc-roadmap-track">
+                {data.milestones.slice(0, 4).map((milestone) => (
+                  <li key={milestone.id} className="arc-roadmap-node">
+                    {milestone.completed
+                      ? <CheckCircle2 aria-label="Completed" className="h-5 w-5 shrink-0 text-[var(--arc-success)]" />
+                      : <Circle aria-label="Not complete" className="h-5 w-5 shrink-0 text-[var(--arc-text-muted)]" />}
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold break-words">{milestone.title}</p>
+                      <p className="text-[11px] text-[var(--arc-text-muted)]">{milestone.due_date || 'No due date'}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="text-xs text-[var(--arc-text-muted)]">No milestones yet. Add your first milestone in the roadmap.</p>
+            )}
+          </div>
+        )}
+        {effectiveSection === 'overview' && data.template === 'saas_startup' && data.enabledSections.includes('business_metrics') && (
+          <div className="arc-signal-room-preview">
+            <div className="arc-signal-prism" aria-hidden="true" />
+            <div className="relative flex-1">
+              <h2 className="text-sm font-semibold">Business signals</h2>
+              <p className="text-xs text-[var(--arc-text-muted)] mt-1">{data.contacts.length} linked CRM {data.contacts.length === 1 ? 'contact' : 'contacts'}</p>
+            </div>
+            <Button size="sm" variant="secondary" onClick={() => setActiveSection('business_metrics')}>Open business metrics</Button>
+          </div>
+        )}
+        <div className="arc-project-progress-strip">
+          <div className="arc-project-metric">
+            <span className="text-xs text-[var(--arc-text-muted)]">Milestones</span>
+            <strong className="tabular-nums">{data.progress.completedMilestones}<span className="text-[var(--arc-text-muted)] font-normal"> / {data.progress.totalMilestones}</span></strong>
+          </div>
+          <div className="arc-project-metric">
+            <span className="text-xs text-[var(--arc-text-muted)]">Tasks completed</span>
+            <strong className="tabular-nums">{data.progress.completedTasks}<span className="text-[var(--arc-text-muted)] font-normal"> / {data.progress.totalTasks}</span></strong>
+          </div>
+          <div className="arc-project-metric arc-project-progress">
+            <span className="text-xs text-[var(--arc-text-muted)]">Project progress · {data.progress.percent}%</span>
+            <progress aria-label="Project progress" max={100} value={Math.min(100, Math.max(0, data.progress.percent))} />
+          </div>
+        </div>
       </Card>
 
       {/* Mobile scrollable section pills + Desktop left rail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <nav aria-label="Project workspace sections" className="lg:col-span-3 flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0 lg:sticky lg:top-20">
+        <nav aria-label="Project workspace sections" className="arc-project-section-rail lg:col-span-3 flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0 lg:sticky lg:top-20">
           {enabledDefs.map((sec) => (
             <button
               key={sec.id}
               type="button"
               onClick={() => setActiveSection(sec.id)}
               className={cn(
-                'shrink-0 lg:w-full text-left rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer',
+                'shrink-0 lg:w-full text-left rounded-xl border px-3 py-2 min-h-[44px] text-xs font-medium transition-colors cursor-pointer',
                 effectiveSection === sec.id
                   ? 'border-[var(--arc-accent)] bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
                   : 'border-[var(--arc-border)] bg-[var(--arc-surface)] text-[var(--arc-text-secondary)] hover:border-[var(--arc-accent)]/40 hover:text-[var(--arc-text)]'

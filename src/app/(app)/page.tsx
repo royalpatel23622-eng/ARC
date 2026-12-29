@@ -267,7 +267,7 @@ export default function HomeCommandCenterPage() {
       setRoamX(clamped);
       return;
     }
-    const duration = Math.min(2000, Math.max(700, Math.round(dist * 5.2)));
+    const duration = Math.min(920, Math.max(340, Math.round(dist * 3.1)));
     setRoamDir(clamped >= roamXRef.current ? 1 : -1);
     setRoamDurationMs(duration);
     setIsWalking(true);
@@ -286,7 +286,7 @@ export default function HomeCommandCenterPage() {
     if (!el || typeof window === 'undefined') return;
     const update = () => {
       const w = el.clientWidth;
-      const mascotW = 116;
+      const mascotW = el.querySelector("button")?.getBoundingClientRect().width || 116;
       const nextMax = window.innerWidth >= 1024 ? Math.max(0, Math.floor(w - mascotW)) : 0;
       setRoamMaxX(nextMax);
       setRoamX((prev) => (prev === 0 && nextMax > 0 ? nextMax : Math.min(prev, nextMax)));
@@ -340,6 +340,7 @@ export default function HomeCommandCenterPage() {
     ];
     let idx = 0;
     const tick = () => {
+      if (document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches || !window.matchMedia('(min-width: 1024px) and (hover: hover)').matches) return;
       const hour = Math.floor(nowMinutes / 60);
       const isNight = hour >= 22 || hour < 5;
       const nextMood = isNight ? (idx % 2 === 0 ? 'sleepy' : 'idle') : moods[idx % moods.length];
@@ -358,7 +359,7 @@ export default function HomeCommandCenterPage() {
         setIdleMood(nextMood);
       }
     };
-    const interval = window.setInterval(tick, 5200);
+    const interval = window.setInterval(tick, 9500);
     return () => window.clearInterval(interval);
   }, [nowMinutes, walkTo]);
 
@@ -687,39 +688,6 @@ export default function HomeCommandCenterPage() {
   }, [data, focusModeOpen, isLateNight, nowMinutes]);
 
   const bubbleFullText = mascotQuote || statusBubbleText;
-  const [typedBubble, setTypedBubble] = useState('');
-  const [isTypingBubble, setIsTypingBubble] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const id = requestAnimationFrame(() => {
-        setTypedBubble(bubbleFullText);
-        setIsTypingBubble(false);
-      });
-      return () => cancelAnimationFrame(id);
-    }
-
-    let index = 0;
-    const startId = requestAnimationFrame(() => {
-      setTypedBubble('');
-      setIsTypingBubble(true);
-    });
-    const timer = window.setInterval(() => {
-      index += 1;
-      setTypedBubble(bubbleFullText.slice(0, index));
-      if (index >= bubbleFullText.length) {
-        window.clearInterval(timer);
-        setIsTypingBubble(false);
-      }
-    }, 20);
-
-    return () => {
-      cancelAnimationFrame(startId);
-      window.clearInterval(timer);
-    };
-  }, [bubbleFullText]);
-
   const mascotState: ArcCompanionState = useMemo(() => {
     if (focusModeOpen) return 'focused';
     if (mascotReaction) return mascotReaction;
@@ -803,9 +771,9 @@ export default function HomeCommandCenterPage() {
     null;
 
   return (
-    <div className="space-y-4 pb-4">
+    <div className="arc-today-workspace space-y-4 pb-4">
       {/* ==================== 1. HERO & LIVING MASCOT ==================== */}
-      <section className="arc-stagger-enter flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-1 pb-1">
+      <section className="arc-today-hero arc-stagger-enter flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1.5 min-w-0">
           <div className="inline-flex items-center gap-2 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] px-3 py-1">
             <span className="h-2 w-2 rounded-full bg-[var(--arc-accent)]" aria-hidden="true" />
@@ -828,7 +796,7 @@ export default function HomeCommandCenterPage() {
           {/* Open horizontal stage where the ARC companion hops, waddles, and expresses freely */}
           <div
             ref={roamStageRef}
-            className="relative flex-1 min-w-[96px] h-[116px] sm:h-[126px] flex items-center"
+            className="arc-today-mascot-stage relative flex-1 min-w-[96px] h-[152px] sm:h-[212px] flex items-center"
           >
             <div
               className="absolute bottom-2 left-0 flex flex-col items-center will-change-transform"
@@ -869,7 +837,7 @@ export default function HomeCommandCenterPage() {
                 <ArcCompanion
                   state={mascotState}
                   followCursor
-                  className="h-22 w-22 sm:h-28 sm:w-28 drop-shadow-[0_14px_24px_rgba(238,89,81,0.28)]"
+                  className="h-28 w-28 sm:h-44 sm:w-44 drop-shadow-[0_14px_24px_rgba(238,89,81,0.28)]"
                 />
               </button>
               {/* Soft ground contact shadow synchronized with float & hop */}
@@ -900,14 +868,8 @@ export default function HomeCommandCenterPage() {
                 />
                 <path d="M14 0 L18 0 L18 8 L14 8 Z" fill="var(--arc-surface-elevated)" />
               </svg>
-              <span className="relative font-editorial text-[14px] sm:text-[15px] font-medium text-[var(--arc-text)] whitespace-nowrap">
-                {typedBubble || '\u00A0'}
-                {isTypingBubble && (
-                  <span
-                    aria-hidden="true"
-                    className="arc-caret-blink ml-0.5 inline-block h-3.5 w-[2px] align-middle rounded-full bg-[var(--arc-accent)]"
-                  />
-                )}
+              <span key={bubbleFullText} className="arc-mascot-speech relative font-editorial text-[14px] sm:text-[15px] font-medium text-[var(--arc-text)]">
+                {bubbleFullText}
               </span>
             </div>
 

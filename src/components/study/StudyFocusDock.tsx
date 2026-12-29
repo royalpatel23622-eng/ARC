@@ -174,7 +174,7 @@ export function StudyFocusDock({
             'pointer-events-none absolute z-30 flex items-start',
             isExpanded
               ? '-top-[90px] sm:-top-[104px] right-4 sm:right-8'
-              : '-top-[58px] right-2 sm:right-3'
+              : showHeading ? '-top-[58px] right-2 sm:right-3' : '-top-[23px] right-2 sm:right-3'
           )}
         >
           {showRays && (

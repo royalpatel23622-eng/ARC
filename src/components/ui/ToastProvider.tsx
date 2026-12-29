@@ -83,7 +83,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       <div
         aria-live="polite"
         aria-atomic="false"
-        className="pointer-events-none fixed inset-x-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] sm:inset-x-auto sm:bottom-auto sm:top-4 sm:right-4 z-[60] flex flex-col gap-2 sm:w-88"
+        className="pointer-events-none fixed inset-x-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] sm:inset-x-auto sm:bottom-auto sm:top-20 sm:right-4 z-[60] flex flex-col gap-2 sm:w-88"
       >
         {toasts.map((toast) => {
           const Icon =

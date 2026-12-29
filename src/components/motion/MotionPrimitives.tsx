@@ -1,11 +1,8 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
-import gsap from 'gsap';
-import { useGSAP } from '@gsap/react';
 import { cn } from '@/components/ui/Primitives';
 
-gsap.registerPlugin(useGSAP);
 
 /**
  * Inert stub retained for compatibility so dark/light matte canvas has zero ambient orbs.
@@ -15,7 +12,7 @@ export function LiquidBackground() {
 }
 
 /**
- * Smooth GSAP route transition respecting prefers-reduced-motion.
+ * Single CSS route entrance, with no competing JS tween.
  */
 export function PageTransition({
   routeKey,
@@ -26,26 +23,8 @@ export function PageTransition({
   className?: string;
   children: React.ReactNode;
 }) {
-  const ref = useRef<HTMLDivElement | null>(null);
-
-  useGSAP(
-    () => {
-      const mm = gsap.matchMedia();
-      mm.add('(prefers-reduced-motion: no-preference)', () => {
-        if (!ref.current) return;
-        gsap.fromTo(
-          ref.current,
-          { opacity: 0, y: 8 },
-          { opacity: 1, y: 0, duration: 0.26, ease: 'power2.out', clearProps: 'transform,opacity' }
-        );
-      });
-      return () => mm.revert();
-    },
-    { scope: ref, dependencies: [routeKey] }
-  );
-
   return (
-    <div ref={ref} key={routeKey} className={cn('arc-page-enter', className)}>
+    <div key={routeKey} className={cn('arc-page-enter', className)}>
       {children}
     </div>
   );
@@ -88,25 +67,28 @@ export function AnimatedNumber({
   decimals?: number;
 }) {
   const [display, setDisplay] = useState(value);
+  const displayRef = useRef(value);
 
   useEffect(() => {
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced) {
-      queueMicrotask(() => setDisplay(value));
+      queueMicrotask(() => { displayRef.current = value; setDisplay(value); });
       return;
     }
 
     let rafId = 0;
-    const startVal = 0;
-    const duration = 360;
+    const startVal = displayRef.current;
+    if (startVal === value) return;
+    const duration = 180;
     const startTime = performance.now();
 
     const step = (now: number) => {
       const elapsed = Math.min(1, (now - startTime) / duration);
       const eased = 1 - Math.pow(1 - elapsed, 3);
       const next = startVal + (value - startVal) * eased;
+      displayRef.current = next;
       setDisplay(next);
       if (elapsed < 1) {
         rafId = requestAnimationFrame(step);

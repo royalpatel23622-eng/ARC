@@ -8,10 +8,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import gsap from 'gsap';
 import { Flip } from 'gsap/Flip';
-import { SplitText } from 'gsap/SplitText';
 import { useGSAP } from '@gsap/react';
 
-gsap.registerPlugin(useGSAP, Flip, SplitText);
+gsap.registerPlugin(useGSAP, Flip);
 import {
   AlertCircle,
   CalendarDays,
@@ -158,6 +157,14 @@ export default function ArcAssistantPage() {
   const [wakeLabel, setWakeLabel] = useState('Starting');
   const [modelOptions, setModelOptions] = useState<Array<{ id: string; label: string }>>([]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [wideCompanionStage, setWideCompanionStage] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1200px) and (min-height: 540px)');
+    const update = () => setWideCompanionStage(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [voicePopoverOpen, setVoicePopoverOpen] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
@@ -187,7 +194,7 @@ export default function ArcAssistantPage() {
     const target = el ?? textareaRef.current;
     if (!target) return;
     target.style.height = 'auto';
-    const maxPx = 192; // ~8 lines
+    const maxPx = 120; // Keep the composer visible in short viewports.
     target.style.height = `${Math.min(target.scrollHeight, maxPx)}px`;
     target.style.overflowY = target.scrollHeight > maxPx ? 'auto' : 'hidden';
   }, []);
@@ -231,7 +238,8 @@ export default function ArcAssistantPage() {
     text: '',
     atMs: 0,
   });
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const wantsLatestRef = useRef(true);
   const pageScopeRef = useRef<HTMLDivElement | null>(null);
   const orbFlipStateRef = useRef<Flip.FlipState | null>(null);
   const prevMsgCountRef = useRef<number>(0);
@@ -476,12 +484,17 @@ export default function ArcAssistantPage() {
     };
   }, [loadChat, stopListening, clearApprovalSession]);
 
+  // Scroll only the thread, never the surrounding document or fixed composer.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [state?.messages.length]);
+    const thread = chatScrollRef.current;
+    if (!thread) return;
+    wantsLatestRef.current = true;
+    thread.scrollTop = state?.messages.length ? thread.scrollHeight : 0;
+  }, [state?.activeConversationId, state?.messages.length]);
 
   useEffect(() => {
-    if (streamText) messagesEndRef.current?.scrollIntoView({ block: 'nearest' });
+    const thread = chatScrollRef.current;
+    if (streamText && thread && wantsLatestRef.current) thread.scrollTop = thread.scrollHeight;
   }, [streamText]);
 
   const handleActionDecision = useCallback(
@@ -1290,92 +1303,7 @@ export default function ArcAssistantPage() {
   const messageCount = state?.messages.length ?? 0;
   const hasConversationNow = messageCount > 0;
 
-  // Staggered page-load entrance + SplitText on greeting only (respects prefers-reduced-motion)
-  useGSAP(
-    () => {
-      if (loading || !state) return;
-      const mm = gsap.matchMedia();
-      mm.add('(prefers-reduced-motion: no-preference)', () => {
-        gsap.from('[data-arc-header]', {
-          y: -10,
-          opacity: 0,
-          duration: 0.34,
-          ease: 'power2.out',
-          clearProps: 'transform,opacity',
-        });
-        gsap.from('[data-arc-sidebar]', {
-          x: 16,
-          opacity: 0,
-          duration: 0.38,
-          delay: 0.05,
-          ease: 'power2.out',
-          clearProps: 'transform,opacity',
-        });
-        const cards = gsap.utils.toArray<HTMLElement>('[data-arc-suggestion]');
-        if (cards.length > 0) {
-          gsap.from(cards, {
-            y: 12,
-            opacity: 0,
-            duration: 0.34,
-            stagger: 0.05,
-            delay: 0.1,
-            ease: 'power2.out',
-            clearProps: 'transform,opacity',
-          });
-        }
-        // Subtle hover/press feedback on send button and suggestion cards
-        const cleanups: Array<() => void> = [];
-        const interactive = gsap.utils.toArray<HTMLElement>('[data-arc-suggestion], [data-arc-send]');
-        for (const el of interactive) {
-          const onEnter = () => gsap.to(el, { scale: 1.02, duration: 0.16, ease: 'power2.out' });
-          const onLeave = () => gsap.to(el, { scale: 1, duration: 0.18, ease: 'power2.out' });
-          const onDown = () => gsap.to(el, { scale: 0.96, duration: 0.1, ease: 'power2.out' });
-          const onUp = () => gsap.to(el, { scale: 1.02, duration: 0.14, ease: 'power2.out' });
-          el.addEventListener('pointerenter', onEnter);
-          el.addEventListener('pointerleave', onLeave);
-          el.addEventListener('pointerdown', onDown);
-          el.addEventListener('pointerup', onUp);
-          cleanups.push(() => {
-            el.removeEventListener('pointerenter', onEnter);
-            el.removeEventListener('pointerleave', onLeave);
-            el.removeEventListener('pointerdown', onDown);
-            el.removeEventListener('pointerup', onUp);
-          });
-        }
-        return () => cleanups.forEach((fn) => fn());
-      });
-      return () => mm.revert();
-    },
-    { scope: pageScopeRef, dependencies: [loading] }
-  );
-
-  // SplitText entrance on empty-state greeting ONLY
-  useGSAP(
-    () => {
-      if (loading || !state || hasConversationNow) return;
-      const greetingEl = pageScopeRef.current?.querySelector('[data-arc-greeting]');
-      if (!greetingEl) return;
-      const mm = gsap.matchMedia();
-      let split: SplitText | null = null;
-      mm.add('(prefers-reduced-motion: no-preference)', () => {
-        split = SplitText.create(greetingEl, { type: 'words' });
-        gsap.from(split.words, {
-          y: 12,
-          opacity: 0,
-          duration: 0.4,
-          stagger: 0.04,
-          ease: 'power2.out',
-          clearProps: 'transform,opacity',
-        });
-      });
-      return () => {
-        mm.revert();
-        split?.revert();
-      };
-    },
-    { scope: pageScopeRef, dependencies: [loading, hasConversationNow] }
-  );
-
+  // Entry and pointer feedback use compositor-friendly CSS, avoiding per-card GSAP listeners.
   // Flip transition for orb hero <-> compact + new message slide/fade in
   useGSAP(
     () => {
@@ -1384,7 +1312,7 @@ export default function ArcAssistantPage() {
       mm.add('(prefers-reduced-motion: no-preference)', () => {
         if (prevHasConvRef.current !== hasConversationNow && orbFlipStateRef.current) {
           Flip.from(orbFlipStateRef.current, {
-            duration: 0.42,
+            duration: 0.22,
             ease: 'power2.inOut',
             scale: true,
             absolute: true,
@@ -1399,8 +1327,8 @@ export default function ArcAssistantPage() {
             gsap.from(newlyAdded, {
               y: 10,
               opacity: 0,
-              duration: 0.28,
-              stagger: 0.04,
+              duration: 0.16,
+              stagger: 0.015,
               ease: 'power2.out',
               clearProps: 'transform,opacity',
             });
@@ -1418,6 +1346,7 @@ export default function ArcAssistantPage() {
     if (
       typeof window !== 'undefined' &&
       !window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      !window.matchMedia('(min-width: 1200px) and (min-height: 540px)').matches &&
       pageScopeRef.current?.querySelector('[data-flip-id="arc-orb"]')
     ) {
       orbFlipStateRef.current = Flip.getState('[data-flip-id="arc-orb"]');
@@ -1507,7 +1436,7 @@ export default function ArcAssistantPage() {
       : [{ id: state.model, label: state.model }, ...modelOptions];
 
   return (
-    <div ref={pageScopeRef} className="mx-auto w-full max-w-[1440px] h-full min-h-0 flex flex-col gap-2.5 overflow-hidden">
+    <div ref={pageScopeRef} className="arc-living-conversation mx-auto w-full max-w-[1440px] h-full min-h-0 flex flex-col gap-2.5 overflow-hidden">
       {/* Compact One-Line Header */}
       <header
         data-arc-header
@@ -1568,38 +1497,47 @@ export default function ArcAssistantPage() {
       </header>
 
       {/* Main 2-Column Workspace: Chat + Collapsible Right History Sidebar */}
-      <div className="flex-1 min-h-0 flex gap-3 overflow-hidden">
-        {/* Main Soft-Glass Chat Panel */}
-        <section className="relative flex-1 min-w-0 min-h-0 flex flex-col rounded-[28px] arc-liquid-glass text-[var(--arc-text)] overflow-hidden">
-          {/* Subtle theme-aware ambient glow */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -left-24 h-72 w-72 rounded-full opacity-20"
-            style={{
-              background: 'radial-gradient(circle, var(--arc-accent) 0%, transparent 70%)',
-              filter: 'blur(48px)',
-            }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 -right-20 h-72 w-72 rounded-full opacity-15"
-            style={{
-              background: 'radial-gradient(circle, var(--arc-sand) 0%, transparent 70%)',
-              filter: 'blur(52px)',
-            }}
-          />
+      <div className="arc-conversation-layout flex-1 min-h-0 flex gap-3 overflow-hidden">
+        {/* Collapsible Left History Sidebar (Desktop) & Slide-Over Drawer (Mobile) */}
+        <ChatSessionSidebar
+          conversations={state.conversations}
+          activeConversationId={state.activeConversationId}
+          desktopOpen={sidebarOpen}
+          mobileOpen={mobileDrawerOpen}
+          onCloseMobile={() => setMobileDrawerOpen(false)}
+          onSelectConversation={selectConversation}
+          onNewSession={startNewSession}
+        />
 
+        {wideCompanionStage && (
+          <aside className="arc-companion-stage flex" aria-label="ARC voice companion">
+            <div className="arc-companion-heading"><span className="arc-companion-indicator" aria-hidden="true" />ARC companion</div>
+            <div className="arc-companion-art">
+              <div className="arc-stage-sculpture relative z-10">
+              <ArcChatOrb state={orbVisualState} variant="hero" continuousMode={continuousMode} liveCaption={interimCaption} onClick={toggleSingleMic} className="arc-stage-orb" />
+              </div>
+            </div>
+            <div className="arc-companion-caption">
+              <p role="status">{getOrbStatusLabel(orbVisualState, continuousMode, interimCaption)}</p>
+              <span>Tap ARC to speak</span>
+            </div>
+          </aside>
+        )}
+        {/* Main Soft-Glass Chat Panel */}
+        <section className="arc-chat-reading-pane relative flex-1 min-w-0 min-h-0 flex flex-col rounded-[28px] arc-liquid-glass text-[var(--arc-text)] overflow-hidden">
           {/* Compact Active-Conversation Orb Status Bar (appears after first message) */}
           {hasConversation && (
             <div className="relative z-10 shrink-0 flex items-center justify-between gap-2 border-b border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/65 backdrop-blur-md px-4 py-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <ArcChatOrb
-                  state={orbVisualState}
-                  variant="compact"
-                  continuousMode={continuousMode}
-                  liveCaption={interimCaption}
-                  onClick={toggleSingleMic}
-                />
+                {!wideCompanionStage && (
+                  <ArcChatOrb
+                    state={orbVisualState}
+                    variant="compact"
+                    continuousMode={continuousMode}
+                    liveCaption={interimCaption}
+                    onClick={toggleSingleMic}
+                  />
+                )}
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-[var(--arc-text)] truncate">
                     {orbVisualState === 'error' && !micError
@@ -1647,30 +1585,35 @@ export default function ArcAssistantPage() {
           {!state.configured && (
             <div className="relative z-10 shrink-0 mx-3 mt-2.5 sm:mx-5 flex items-center gap-2 rounded-xl border border-[var(--arc-warning)]/40 bg-[var(--arc-warning-soft)] px-3 py-2 text-[11px] text-[var(--arc-text-secondary)]">
               <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--arc-warning)]" />
-              <span className="min-w-0 truncate">
+              <span className="min-w-0 break-words">
                 Set <code className="arc-mono font-semibold">GROQ_API_KEY</code> on the server to enable live AI replies.
               </span>
             </div>
           )}
 
           {/* Scrollable Message Area / Centered Empty State */}
-          <div className="relative z-10 flex-1 min-h-0 flex flex-col overflow-y-auto px-3 py-3 sm:px-6 sm:py-4 space-y-4">
+          <div ref={chatScrollRef} onScroll={() => {
+            const el = chatScrollRef.current;
+            if (el) wantsLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+          }} className="arc-chat-scroll relative z-10 flex-1 min-h-0 flex flex-col overflow-y-auto px-3 py-3 sm:px-6 sm:py-4 space-y-4">
             {!hasConversation ? (
-              <div className="flex flex-col items-center justify-center gap-3 sm:gap-4 my-auto py-2 sm:py-4 max-w-2xl mx-auto">
-                <div className="flex flex-col items-center gap-2 sm:gap-3 text-center">
-                  <ArcChatOrb
-                    state={orbVisualState}
-                    variant="hero"
-                    continuousMode={continuousMode}
-                    liveCaption={interimCaption}
-                    onClick={toggleSingleMic}
-                  />
+              <div className="arc-chat-intro flex flex-col items-center justify-center gap-3 my-auto py-2 max-w-2xl mx-auto w-full shrink-0">
+                <div className="arc-chat-welcome flex flex-col items-center gap-2 sm:gap-3 text-center">
+                  {!wideCompanionStage && (
+                    <ArcChatOrb
+                      state={orbVisualState}
+                      variant="hero"
+                      continuousMode={continuousMode}
+                      liveCaption={interimCaption}
+                      onClick={toggleSingleMic}
+                    />
+                  )}
                   <div className="space-y-1">
                     <h2
                       data-arc-greeting
                       className="font-editorial text-xl sm:text-3xl font-medium tracking-tight text-[var(--arc-text)]"
                     >
-                      {getTimeGreeting()} What shall we focus on?
+                      {getTimeGreeting()}<span className="arc-greeting-break">What shall we focus on?</span>
                     </h2>
                     <p className="text-xs sm:text-sm text-[var(--arc-text-muted)]">
                       {orbVisualState === 'idle'
@@ -1694,7 +1637,7 @@ export default function ArcAssistantPage() {
                           captureOrbFlip();
                           void sendMessage(card.prompt, true, 'text');
                         }}
-                        className="group flex flex-col items-start gap-1.5 rounded-2xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/80 backdrop-blur-md p-2.5 sm:p-4 text-left hover:border-[var(--arc-accent)]/55 transition-colors disabled:opacity-45 cursor-pointer"
+                        className="arc-suggestion-tile group flex flex-col items-start gap-1.5 rounded-2xl border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)]/80 p-2.5 sm:p-3 text-left hover:border-[var(--arc-accent)]/55 transition-colors disabled:opacity-45 cursor-pointer"
                       >
                         <span className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-xl border border-[var(--arc-border)] bg-[var(--arc-surface)] text-[var(--arc-accent-text)] group-hover:border-[var(--arc-accent)]/40 transition-colors">
                           <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -1884,7 +1827,7 @@ export default function ArcAssistantPage() {
               busy={plannerBusy || sending}
               onAction={handlePlannerAction}
             />
-            <div ref={messagesEndRef} />
+
           </div>
 
           {/* Inline Banners (text errors separated cleanly from mic errors) */}
@@ -1942,8 +1885,11 @@ export default function ArcAssistantPage() {
             </div>
           )}
 
-          {/* Pinned Soft-Glass Composer */}
-          <div className="relative z-20 shrink-0 px-2.5 pb-2.5 pt-1 sm:px-5 sm:pb-4">
+        </section>
+      </div>
+
+          {/* Full-width composer, shared by the stage and conversation */}
+          <div className="arc-composer-dock relative z-20 shrink-0 px-1 pb-1 pt-1">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1952,7 +1898,7 @@ export default function ArcAssistantPage() {
                   void sendMessage(undefined, false, 'text');
                 }
               }}
-              className={`rounded-2xl border bg-[var(--arc-surface-elevated)]/95 backdrop-blur-md px-3 py-2 shadow-sm transition-colors ${
+              className={`arc-living-composer rounded-2xl border bg-[var(--arc-surface-elevated)]/95 px-3 py-2 shadow-sm transition-colors ${
                 isOverLimit
                   ? 'border-[var(--arc-danger)]'
                   : 'border-[var(--arc-border-strong)] focus-within:border-[var(--arc-accent)]'
@@ -1981,7 +1927,7 @@ export default function ArcAssistantPage() {
                     : 'Ask Calendar / schedule commands...'
                 }
                 disabled={sending}
-                className="w-full min-h-[24px] max-h-[192px] resize-none overflow-y-hidden border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--arc-text)] placeholder:text-[var(--arc-text-muted)] focus:outline-none"
+                className="w-full min-h-[24px] max-h-[120px] resize-none overflow-y-auto border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--arc-text)] placeholder:text-[var(--arc-text-muted)] focus:outline-none"
               />
 
               <div className="mt-1.5 flex items-center justify-between gap-2">
@@ -2104,19 +2050,6 @@ export default function ArcAssistantPage() {
               </div>
             </form>
           </div>
-        </section>
-
-        {/* Collapsible Right History Sidebar (Desktop) & Slide-Over Drawer (Mobile) */}
-        <ChatSessionSidebar
-          conversations={state.conversations}
-          activeConversationId={state.activeConversationId}
-          desktopOpen={sidebarOpen}
-          mobileOpen={mobileDrawerOpen}
-          onCloseMobile={() => setMobileDrawerOpen(false)}
-          onSelectConversation={selectConversation}
-          onNewSession={startNewSession}
-        />
-      </div>
     </div>
   );
 }

@@ -208,7 +208,7 @@ export default function ContentStudioPage() {
   return (
     <div className="space-y-4 pb-8">
       {/* ==================== EDITORIAL STUDIO HEADER ==================== */}
-      <header className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+      <header className="arc-content-header flex flex-col xl:flex-row xl:flex-wrap xl:items-center xl:justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="font-editorial text-3xl sm:text-[34px] font-semibold tracking-tight leading-none">

@@ -71,7 +71,7 @@ export function PlannerDraftCard({
                   {draft.status === 'needs_clarification'
                     ? 'Needs clarification'
                     : draft.status === 'partially_failed'
-                      ? 'Partial save â€” retry safe'
+                      ? 'Partial save — retry safe'
                       : 'Ready to approve'}
                 </Badge>
               </div>
@@ -79,13 +79,13 @@ export function PlannerDraftCard({
               <p className="text-xs text-[var(--arc-text-muted)] flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" />
-                  {draft.expanded.date_range.start_date} â†’ {draft.expanded.date_range.end_date} (
+                  {draft.expanded.date_range.start_date} → {draft.expanded.date_range.end_date} (
                   {draft.expanded.total_days} days, {draft.expanded.timezone})
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5 text-[var(--arc-accent-text)]" />
                   avg {formatHours(draft.expanded.stats.avg_daily_minutes)}/day (
-                  {formatHours(draft.expanded.stats.min_daily_minutes)}â€“
+                  {formatHours(draft.expanded.stats.min_daily_minutes)}–
                   {formatHours(draft.expanded.stats.max_daily_minutes)})
                 </span>
               </p>
@@ -247,7 +247,7 @@ export function PlannerDraftCard({
                       </span>
                       <span className="text-[11px] text-[var(--arc-text-secondary)] shrink-0">
                         {day.tasks.length} task{day.tasks.length === 1 ? '' : 's'}
-                        {day.revisions.length > 0 ? ` Â· ${day.revisions.length} rev` : ''} Â·{' '}
+                        {day.revisions.length > 0 ? ` · ${day.revisions.length} rev` : ''} ·{' '}
                         {formatHours(day.total_minutes)}
                       </span>
                     </button>
@@ -260,7 +260,7 @@ export function PlannerDraftCard({
                           <div key={t.key} className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <span className="arc-mono text-[10px] text-[var(--arc-accent-text)] mr-2">
-                                {t.start_time || '--:--'}â€“{t.end_time || '--:--'}
+                                {t.start_time || '--:--'}–{t.end_time || '--:--'}
                               </span>
                               <span className="break-words">{t.title}</span>
                               {t.is_planned_mock && (
@@ -281,7 +281,7 @@ export function PlannerDraftCard({
                             </div>
                             {day.revisions.map((r) => (
                               <div key={r.key} className="text-[var(--arc-text-secondary)]">
-                                â€¢ {r.title}
+                                • {r.title}
                               </div>
                             ))}
                           </div>
@@ -369,11 +369,11 @@ export function PlannerDraftCard({
                   </Badge>
                 </div>
                 <div className="text-[11px] text-[var(--arc-text-muted)]">
-                  {plan.date_range.start_date} â†’ {plan.date_range.end_date} Â· verified{' '}
+                  {plan.date_range.start_date} → {plan.date_range.end_date} · verified{' '}
                   {plan.verified_readback.tasks_present} tasks,{' '}
                   {plan.verified_readback.revisions_present} revisions
                   {plan.failed_items.length > 0
-                    ? ` Â· ${plan.failed_items.length} failed`
+                    ? ` · ${plan.failed_items.length} failed`
                     : ''}
                 </div>
               </div>

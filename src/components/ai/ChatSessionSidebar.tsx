@@ -61,7 +61,7 @@ function SidebarContent({
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--arc-border)] px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-[var(--arc-text)] truncate">History Chat</h2>
+          <h2 className="text-sm font-semibold text-[var(--arc-text)] truncate">Conversations</h2>
           <p className="arc-mono text-[10px] text-[var(--arc-text-muted)]">
             {conversations.length} session{conversations.length === 1 ? '' : 's'}
           </p>
@@ -163,7 +163,7 @@ export function ChatSessionSidebar({
         <aside
           data-arc-sidebar
           aria-label="Session history"
-          className="hidden lg:flex w-72 shrink-0 min-h-0 flex-col rounded-[28px] arc-liquid-glass overflow-hidden"
+          className="arc-conversation-history hidden lg:flex w-64 shrink-0 min-h-0 flex-col rounded-[28px] arc-liquid-glass overflow-hidden"
         >
           <SidebarContent
             conversations={conversations}

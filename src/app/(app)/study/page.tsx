@@ -1035,9 +1035,9 @@ function StudyCenterInner() {
   const quickPresets = [25, 45, 60, 90] as const;
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="arc-study-atelier space-y-4 pb-6">
       {/* ==================== 1. COMPACT STUDY LAB HEADER ==================== */}
-      <section className="arc-bento-card arc-stagger-enter px-5 py-3.5 sm:px-6 sm:py-4">
+      <section className="arc-atelier-header arc-bento-card arc-stagger-enter px-5 py-3.5 sm:px-6 sm:py-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           {/* Brand Title */}
           <div className="min-w-0 shrink-0">
@@ -1045,7 +1045,7 @@ function StudyCenterInner() {
               Focus Lab · {formattedHeaderDate}
             </div>
             <h1 className="font-editorial text-2xl sm:text-[30px] font-medium tracking-tight leading-tight">
-              Study Lab
+              Study Atelier
             </h1>
             <p className="text-[11px] text-[var(--arc-text-muted)]">
               One session at a time.
@@ -1082,7 +1082,7 @@ function StudyCenterInner() {
                 <Flame className="h-3.5 w-3.5 text-[var(--arc-accent-text)] shrink-0" />
                 <span>Consistency</span>
               </div>
-              <div className="mt-0.5 flex items-center gap-2">
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                 <span className="arc-mono text-sm sm:text-[15px] font-bold text-[var(--arc-text)] whitespace-nowrap tabular-nums">
                   {activeDaysLast7}/7 days
                 </span>
@@ -1206,10 +1206,10 @@ function StudyCenterInner() {
       {/* ==================== FOCUS & EXAMS TAB (3-Col Overview + Full Calendar Below) ==================== */}
       {tab === 'focus' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-4 items-stretch">
+          <div className="arc-atelier-layout grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-4 items-stretch">
             {/* COLUMN 1: FOCUS STATION */}
-            <section className="arc-bento-card xl:col-span-4 p-4 sm:p-5 flex flex-col justify-between gap-3 min-w-0">
-              <div className="space-y-3">
+            <section className="arc-study-station arc-bento-card xl:col-span-8 p-4 sm:p-5 flex flex-col justify-between gap-3 min-w-0">
+              <div className="arc-study-station-main space-y-3">
                 {/* Header: Mascot + Label + Mode Toggle + Expand */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -1273,7 +1273,7 @@ function StudyCenterInner() {
                 )}
 
                 {/* Tactile Retro Split-Flap ARC Focus Dock */}
-                <div className="pt-1 pb-0.5">
+                <div className="arc-atelier-desk pt-1 pb-0.5">
                   <StudyFocusDock
                     remainingSeconds={secondsLeft}
                     elapsedSeconds={elapsedSeconds}
@@ -1281,10 +1281,12 @@ function StudyCenterInner() {
                     visualState={dockVisualState}
                     mascotState={studyMascotState}
                     size="compact"
+                    showHeading={false}
                     followCursor
                   />
                 </div>
 
+                <div className="arc-study-timer-controls space-y-4">
                 {/* Duration Presets (25/45/60/90/Custom in one clean tactile row) */}
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -1344,7 +1346,7 @@ function StudyCenterInner() {
                 </div>
 
                 {/* Subject & Chapter Selectors */}
-                <div className="grid grid-cols-2 gap-2">
+                <div className="arc-study-subject-controls grid grid-cols-2 gap-2">
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-[var(--arc-text-muted)]">
                       Subject
@@ -1385,7 +1387,6 @@ function StudyCenterInner() {
                     </Select>
                   </div>
                 </div>
-              </div>
 
               {/* Action Buttons + Expandable Recent History */}
               <div className="space-y-2.5 pt-1">
@@ -1405,7 +1406,7 @@ function StudyCenterInner() {
                     type="button"
                     onClick={() => void startTimer()}
                     disabled={Boolean(durationError) || timerBusy}
-                    className="arc-spring-btn w-full h-10 inline-flex items-center justify-center gap-2 rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] text-sm font-semibold text-[var(--arc-accent-ink)] shadow-[0_10px_22px_-10px_rgba(255,109,31,0.75)] disabled:opacity-50 cursor-pointer"
+                    className="arc-spring-btn arc-glass-btn-primary w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full text-sm font-semibold text-[var(--arc-accent-ink)] shadow-[0_10px_22px_-10px_rgba(255,109,31,0.75)] disabled:opacity-50 cursor-pointer"
                   >
                     <Play className="h-4 w-4 fill-current" />
                     {timerBusy ? 'Starting…' : 'Start focus'}
@@ -1492,10 +1493,12 @@ function StudyCenterInner() {
                   </div>
                 )}
               </div>
+                </div>
+              </div>
             </section>
 
             {/* COLUMN 2: STUDY TO-DO LIST (Complete Independent Feature!) */}
-            <div className="xl:col-span-5 min-w-0">
+            <div className="arc-atelier-tasks xl:col-span-4 min-w-0">
               <StudyTodoList
                 tasks={studyTasks}
                 onTasksChange={setStudyTasks}
@@ -1507,7 +1510,7 @@ function StudyCenterInner() {
             </div>
 
             {/* COLUMN 3: EXAM GOALS + REVIEW QUEUE */}
-            <div className="md:col-span-2 xl:col-span-3 flex flex-col gap-4 min-w-0">
+            <div className="arc-atelier-goals md:col-span-2 xl:col-span-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4 min-w-0">
               {/* Exam Goals */}
               <section className="arc-bento-card p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3 min-w-0">
                 <div className="space-y-3">

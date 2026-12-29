@@ -172,6 +172,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const prevPathRef = useRef<string>(pathname);
 
   const isFullViewportChat = pathname === '/arc' || pathname.startsWith('/arc/');
+  const useWorkspaceRail = !isFullViewportChat && pathname !== '/study' && !pathname.startsWith('/projects/');
+  const workspaceGroup = MORE_GROUPS.find((group) => group.items.some((item) => isNavItemActive(pathname, item)));
+  const railItems = workspaceGroup?.items ?? PRIMARY_NAV;
   const isMoreRouteActive =
     !PRIMARY_NAV.some((item) => isNavItemActive(pathname, item)) &&
     MORE_ITEMS_FLAT.some((item) => pathname.startsWith(item.href));
@@ -360,7 +363,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         gsap.from('[data-arc-topnav]', {
           y: -12,
           opacity: 0,
-          duration: 0.36,
+          duration: 0.18,
           ease: 'power2.out',
           clearProps: 'transform,opacity',
         });
@@ -377,15 +380,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         const mm = gsap.matchMedia();
         mm.add('(prefers-reduced-motion: no-preference)', () => {
           Flip.from(pillFlipRef.current!, {
-            duration: 0.42,
-            ease: 'back.out(1.25)',
+            duration: 0.22,
+            ease: 'power3.out',
             absolute: false,
             scale: true,
           });
           gsap.fromTo(
             '[data-arc-nav-icon-active]',
             { scale: 0.78, rotate: -6 },
-            { scale: 1, rotate: 0, duration: 0.38, ease: 'back.out(2)', clearProps: 'transform' }
+            { scale: 1, rotate: 0, duration: 0.19, ease: 'power3.out', clearProps: 'transform' }
           );
         });
       }
@@ -402,7 +405,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!nav || !lens) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (!target) {
-      gsap.to(lens, { opacity: 0, scale: 0.96, duration: 0.18, ease: 'power2.out' });
+      gsap.to(lens, { opacity: 0, scale: 0.96, duration: 0.10, ease: 'power2.out', overwrite: 'auto' });
       return;
     }
     const navRect = nav.getBoundingClientRect();
@@ -421,19 +424,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       gsap.to(lens, {
         opacity: 1,
         scale: 1,
-        duration: 0.22,
+        duration: 0.14,
         ease: 'power2.out',
         overwrite: 'auto',
       });
     } else {
+      gsap.set(lens, { width: targetRect.width, height: targetRect.height });
       gsap.to(lens, {
         x,
         y,
-        width: targetRect.width,
-        height: targetRect.height,
         opacity: 1,
         scale: 1,
-        duration: 0.28,
+        duration: 0.16,
         ease: 'power3.out',
         overwrite: 'auto',
       });
@@ -450,16 +452,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           y: -8,
           scale: 0.96,
           opacity: 0,
-          duration: 0.22,
+          duration: 0.15,
           ease: 'power2.out',
           clearProps: 'transform,opacity',
         });
         gsap.from('[data-arc-more-item]', {
           y: 6,
           opacity: 0,
-          duration: 0.2,
-          stagger: 0.015,
-          delay: 0.04,
+          duration: 0.12,
+          stagger: 0.005,
+          delay: 0,
           ease: 'power2.out',
           clearProps: 'transform,opacity',
         });
@@ -705,8 +707,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div
       ref={shellRef}
+      data-arc-workspace={pathname.split('/')[1] || 'today'}
       className={cn(
-        'flex flex-col bg-[var(--arc-bg)] text-[var(--arc-text)] relative',
+        'arc-living-shell flex flex-col text-[var(--arc-text)] relative',
         isFullViewportChat ? 'h-dvh overflow-hidden' : 'min-h-dvh'
       )}
     >
@@ -716,14 +719,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="absolute -top-32 left-[18%] h-80 w-96 rounded-full opacity-[0.11]"
           style={{
             background: 'radial-gradient(circle, var(--arc-accent) 0%, transparent 72%)',
-            filter: 'blur(64px)',
           }}
         />
         <div
           className="absolute -top-24 right-[14%] h-72 w-80 rounded-full opacity-[0.09]"
           style={{
             background: 'radial-gradient(circle, var(--arc-sand) 0%, transparent 72%)',
-            filter: 'blur(64px)',
           }}
         />
       </div>
@@ -1077,15 +1078,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Content Area (Full Width!) */}
       <main
         className={cn(
-          'relative z-10 flex-1 w-full',
+          'relative z-10 flex-1 w-full arc-workspace-main',
+          useWorkspaceRail && 'arc-with-workspace-rail',
           isFullViewportChat
             ? 'min-h-0 overflow-hidden px-2.5 sm:px-5 pt-2.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-3'
             : 'mx-auto max-w-[1440px] px-3 sm:px-5 pt-4 pb-28 md:pb-12'
         )}
       >
+        {useWorkspaceRail && (
+          <aside className="arc-workspace-rail" aria-label="Workspace navigation">
+            <div className="arc-rail-brand"><ArcLogo variant="mark" markClassName="h-8 w-8" /><span>ARC</span></div>
+            <nav aria-label={workspaceGroup?.title ?? 'Core workspaces'}>
+              {railItems.map((item) => {
+                const Icon = item.icon;
+                const active = isNavItemActive(pathname, item) && !railItems.some((other) => other.href !== item.href && other.href.startsWith(item.href + '/') && isNavItemActive(pathname, other));
+                return (
+                  <Link key={item.href} href={item.href} aria-current={active ? 'page' : undefined} className={cn('arc-workspace-link', active && 'arc-workspace-link-current')}>
+                    <Icon className="h-4 w-4 shrink-0" /><span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+            {workspaceGroup && <Link className="arc-workspace-link arc-workspace-back" href="/"><Home className="h-4 w-4" /> Today</Link>}
+          </aside>
+        )}
         <PageTransition
           routeKey={pathname}
-          className={isFullViewportChat ? 'h-full min-h-0 flex flex-col overflow-hidden' : undefined}
+          className={isFullViewportChat ? 'h-full min-h-0 flex flex-col overflow-hidden' : 'arc-page-canvas min-w-0'}
         >
           {children}
         </PageTransition>

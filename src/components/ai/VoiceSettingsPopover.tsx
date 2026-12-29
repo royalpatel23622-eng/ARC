@@ -109,7 +109,7 @@ export function VoiceSettingsPopover({
         <div
           role="dialog"
           aria-label="Voice settings"
-          className="absolute bottom-12 right-0 sm:left-auto sm:right-0 z-50 w-[min(23.5rem,calc(100vw-2rem))] max-h-[min(36rem,78dvh)] overflow-y-auto rounded-2xl border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] p-3 text-[var(--arc-text)] shadow-2xl space-y-2"
+          className="arc-voice-settings-dialog absolute bottom-12 right-0 sm:left-auto sm:right-0 z-50 w-[min(23.5rem,calc(100vw-2rem))] max-h-[min(36rem,78dvh)] overflow-y-auto rounded-2xl border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] p-3 text-[var(--arc-text)] shadow-2xl space-y-2"
         >
           <div className="flex items-center justify-between border-b border-[var(--arc-border)] pb-1.5">
             <div>

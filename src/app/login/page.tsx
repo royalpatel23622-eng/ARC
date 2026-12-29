@@ -7,12 +7,10 @@ import {
   ArrowRight,
   Moon,
   ShieldCheck,
-  Sparkles,
+  Eye,
+  EyeOff,
   Sun,
 } from 'lucide-react';
-import {
-  OnboardingCharmIllustration,
-} from '@/components/brand/ArcCharacters';
 import { ArcLogo } from '@/components/brand/ArcLogo';
 import { ArcCompanion } from '@/components/brand/ArcCompanion';
 import { useTheme } from '@/components/theme/ThemeProvider';
@@ -42,8 +40,7 @@ export default function LoginPage() {
   const [statusLoading, setStatusLoading] = useState(true);
   const [sessionInfo, setSessionInfo] = useState<SessionStatusResponse | null>(null);
   const [error, setError] = useState('');
-  const [slide, setSlide] = useState<'keyring' | 'focus'>('keyring');
-  const [mobileAuthVisible, setMobileAuthVisible] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     const check = async () => {
@@ -116,9 +113,9 @@ export default function LoginPage() {
   const needsInit = isLocal && !sessionInfo?.localInitialized;
 
   return (
-    <div className="min-h-dvh flex flex-col bg-[var(--arc-bg)] text-[var(--arc-text)]">
+    <div className="arc-living-shell arc-login-scene min-h-dvh flex flex-col bg-[var(--arc-bg)] text-[var(--arc-text)]">
       {/* Top Minimal Onboarding Header */}
-      <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 sm:px-6 pt-5 pb-2">
+      <header className="arc-entry-top mx-auto flex w-full items-center justify-between px-4 sm:px-6 pt-4 pb-2">
         <div className="arc-liquid-glass-pill inline-flex h-11 items-center gap-2 rounded-full px-3.5">
           <ArcLogo variant="mark" markClassName="h-7 w-7" />
           <span className="font-editorial text-[15px] font-medium tracking-tight text-[var(--arc-text)]">
@@ -145,126 +142,35 @@ export default function LoginPage() {
         </button>
       </header>
 
-      {/* Main Split / Mobile Onboarding -> Auth Experience (Reference 8) */}
-      <main className="mx-auto flex w-full max-w-6xl flex-1 items-center px-4 sm:px-6 py-4 sm:py-8">
-        <div className="grid w-full grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Onboarding Showcase (always visible on Desktop; Slide Hero first on Mobile) */}
-          <section
-            className={`lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left space-y-5 ${
-              mobileAuthVisible ? 'hidden lg:flex' : 'flex'
-            }`}
-          >
-            {/* Interactive 2-Slide Onboarding Visual Canvas */}
-            <div className="relative flex w-full max-w-sm flex-col items-center justify-center overflow-hidden rounded-[28px] border border-[var(--arc-border)] bg-[var(--arc-surface)] px-5 pt-4 pb-6 shadow-[0_24px_60px_-30px_rgba(34,34,34,0.22)]">
-              {slide === 'keyring' ? (
-                <OnboardingCharmIllustration className="h-60 sm:h-64" />
-              ) : (
-                <div className="flex h-60 sm:h-64 w-full flex-col items-center justify-center gap-4">
-                  <div className="relative flex h-40 w-40 items-center justify-center rounded-full bg-[#F5E7C6] shadow-inner">
-                    <ArcCompanion state={loading ? 'thinking' : error ? 'error' : 'wink'} className="h-28 w-28" />
-                    <span className="arc-float-alt -right-2 -top-1 absolute rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#FF6D1F] shadow-sm">
-                      4-SEAT OS
-                    </span>
-                  </div>
-                  <p className="max-w-[240px] text-xs font-medium text-[var(--arc-text-secondary)]">
-                    Calm morning briefings, streak-free habits, and zero noise.
-                  </p>
-                </div>
-              )}
-
-              {/* Slide Pager Dots */}
-              <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-bg)] px-2.5 py-1">
-                <button
-                  type="button"
-                  onClick={() => setSlide('keyring')}
-                  aria-label="Command Keyring slide"
-                  className={`h-2 rounded-full transition-all cursor-pointer ${
-                    slide === 'keyring' ? 'w-6 bg-[#FF6D1F]' : 'w-2 bg-[var(--arc-border-strong)]'
-                  }`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setSlide('focus')}
-                  aria-label="Deep Focus slide"
-                  className={`h-2 rounded-full transition-all cursor-pointer ${
-                    slide === 'focus' ? 'w-6 bg-[#FF6D1F]' : 'w-2 bg-[var(--arc-border-strong)]'
-                  }`}
-                />
+      <main className="arc-entry-main">
+        <div className="arc-entry-frame">
+          <section className="arc-entry-brand" aria-label="About ARC">
+            <div className="arc-entry-art" aria-hidden="true">
+              <div className="arc-entry-mascot">
+                <ArcCompanion state={loading ? 'thinking' : error ? 'error' : 'idle'} className="h-full w-full" />
               </div>
             </div>
-
-            <div className="space-y-2.5 max-w-md">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] px-3 py-1 text-[11px] font-medium text-[var(--arc-text-secondary)]">
-                <Sparkles className="h-3 w-3 text-[#FF6D1F]" />
-                Private Personal Operating System
-              </div>
-              <h1 className="font-editorial text-3xl sm:text-[42px] font-medium leading-[1.12] tracking-tight text-[var(--arc-text)]">
-                {slide === 'keyring'
-                  ? 'All your command in one place.'
-                  : 'Bring your focus to where you want to be.'}
-              </h1>
-              <p className="text-sm text-[var(--arc-text-secondary)] leading-relaxed">
-                Study schedules, venture pipelines, founder relationships, capital ledgers, and grounded ARC intelligence.
-              </p>
-            </div>
-
-            {/* Mobile Reference-8 Rounded Pill CTAs */}
-            <div className="flex w-full max-w-sm flex-col gap-2.5 lg:hidden">
-              <button
-                type="button"
-                onClick={() => setMobileAuthVisible(true)}
-                className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-full bg-[var(--arc-text)] text-sm font-semibold text-[var(--arc-bg)] shadow-sm transition-transform active:scale-[0.98] cursor-pointer"
-              >
-                <span>{needsInit ? 'Get started' : 'Unlock ARC'}</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileAuthVisible(true)}
-                className="flex min-h-[48px] w-full items-center justify-center rounded-full border border-[var(--arc-border-strong)] bg-[var(--arc-surface)] text-sm font-medium text-[var(--arc-text)] cursor-pointer"
-              >
-                Already have an account? Sign in
-              </button>
+            <div className="arc-entry-copy">
+              <h1 className="font-editorial">Your day, in focus.</h1>
+              <p>Study, build and plan with ARC — your private personal operating system.</p>
             </div>
           </section>
 
-          {/* Right Auth Panel (Always visible on Desktop; revealed smoothly on Mobile) */}
-          <section
-            className={`lg:col-span-6 w-full max-w-md mx-auto ${
-              mobileAuthVisible || error ? 'block arc-page-enter' : 'hidden lg:block'
-            }`}
-          >
-            <div className="mb-3 lg:hidden">
-              <button
-                type="button"
-                onClick={() => setMobileAuthVisible(false)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--arc-border)] bg-[var(--arc-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--arc-text-secondary)]"
-              >
-                ← Back to overview
-              </button>
-            </div>
-
-            <Card className="arc-liquid-glass-panel rounded-[26px] p-5 sm:p-7 space-y-5">
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--arc-border)] pb-3.5">
-                <div className="flex items-center gap-2.5 text-sm font-semibold">
-                  <ArcCompanion
-                    state={loading ? 'thinking' : error ? 'error' : 'idle'}
-                    className="h-7 w-7"
-                  />
-                  <span>{needsInit ? 'Initialize Private Access' : 'Authenticate Session'}</span>
+          <section aria-labelledby="arc-signin-title" className="arc-entry-auth">
+            <Card className="arc-entry-card space-y-5">
+              <div className="arc-entry-heading">
+                <div className="flex items-center justify-between gap-2">
+                  <ArcLogo variant="mark" markClassName="h-9 w-9" />
+                  {!statusLoading && sessionInfo && (
+                    <Badge withStatusIcon tone={supabaseError ? 'red' : isLocal ? 'amber' : 'green'}>
+                      {supabaseError ? 'Config Error' : isLocal ? 'Local Private' : 'Private Workspace'}
+                    </Badge>
+                  )}
                 </div>
-                {!statusLoading && (
-                  <Badge
-                    withStatusIcon
-                    tone={supabaseError ? 'red' : isLocal ? 'amber' : 'green'}
-                  >
-                    {supabaseError
-                      ? 'Config Error'
-                      : isLocal
-                      ? 'Local Private'
-                      : 'Supabase RLS'}
-                  </Badge>
-                )}
+                <h2 id="arc-signin-title" className="font-editorial">
+                  {needsInit ? 'Set up private access' : 'Welcome back.'}
+                </h2>
+                <p>{needsInit ? 'Create your private passphrase to get started.' : 'Sign in to your ARC workspace.'}</p>
               </div>
 
               {supabaseError && (
@@ -282,10 +188,11 @@ export default function LoginPage() {
 
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[var(--arc-text-secondary)]">
+                  <label htmlFor="arc-login-email" className="mb-1.5 block text-xs font-medium text-[var(--arc-text-secondary)]">
                     Private Email {isLocal ? '(optional in local mode)' : ''}
                   </label>
                   <Input
+                    id="arc-login-email"
                     type="email"
                     autoComplete="email"
                     value={email}
@@ -297,23 +204,29 @@ export default function LoginPage() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[var(--arc-text-secondary)]">
+                  <label htmlFor="arc-login-password" className="mb-1.5 block text-xs font-medium text-[var(--arc-text-secondary)]">
                     {needsInit ? 'Create Private Passphrase' : 'Password / Passphrase'}
                   </label>
+                  <div className="relative">
                   <Input
-                    type="password"
+                    id="arc-login-password"
+                    type={showPassword ? 'text' : 'password'}
                     autoComplete={needsInit ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
                     required
                     minLength={isLocal ? 12 : 6}
-                    className="rounded-xl"
+                    className="rounded-xl pr-12"
                   />
+                  <button type="button" className="arc-entry-password-toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}>
+                    {showPassword ? <EyeOff className="h-4 w-4"/> : <Eye className="h-4 w-4"/>}
+                  </button>
+                  </div>
                 </div>
 
                 {error && (
-                  <p className="rounded-xl border border-[var(--arc-danger)]/35 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs text-[var(--arc-danger)]">
+                  <p role="alert" className="rounded-xl border border-[var(--arc-danger)]/35 bg-[var(--arc-danger-soft)] px-3 py-2 text-xs text-[var(--arc-danger)]">
                     {error}
                   </p>
                 )}
@@ -327,7 +240,7 @@ export default function LoginPage() {
               <div className="flex items-center gap-2 border-t border-[var(--arc-border)] pt-3.5 text-[11px] text-[var(--arc-text-muted)]">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--arc-success)]" />
                 <span>
-                  Private 4-seat allowlisted workspace. Public sign-ups are permanently disabled.
+                  Private workspace · access is restricted to approved accounts.
                 </span>
               </div>
             </Card>
