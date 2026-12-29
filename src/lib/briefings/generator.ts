@@ -1,5 +1,10 @@
 import { findSchedulingConflicts } from '@/lib/ai/calendar-intelligence';
 import { computeRealisticFocusWindows } from '@/lib/briefings/focus-windows';
+import {
+  fetchExtendedLeadSenseSnapshot,
+  formatLeadSenseBriefingLine,
+} from '@/lib/integrations/leadsense-extended';
+import { buildProductivityCommandSnapshot } from '@/lib/domain/productivity-intelligence';
 import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
 import { buildCreativeBriefingView } from '@/lib/briefings/creative';
 import type { BriefingStoreAdapter } from '@/lib/briefings/cron-store';
@@ -133,6 +138,10 @@ export async function generateAndSaveBriefingReport(
     calendarEvents,
     connections,
     existingBriefings,
+    contentItems,
+    startupIdeas,
+    activityEvents,
+    activitySettingsRows,
   ] = await Promise.all([
     params.store.list('tasks', params.userId),
     params.store.list('study_sessions', params.userId),
@@ -148,6 +157,10 @@ export async function generateAndSaveBriefingReport(
     params.store.list('google_calendar_events', params.userId),
     params.store.list('integration_connections', params.userId),
     params.store.list('briefing_reports', params.userId).catch(() => []),
+    params.store.list('content_items', params.userId).catch(() => []),
+    params.store.list('startup_ideas', params.userId).catch(() => []),
+    params.store.list('activity_events', params.userId).catch(() => []),
+    params.store.list('activity_tracking_settings', params.userId).catch(() => []),
   ]).catch((err) => {
     throw wrapBriefingStageError('load_user_data', err);
   });
@@ -408,6 +421,75 @@ export async function generateAndSaveBriefingReport(
     (i) => i.interaction_date === reportDate
   ).length;
 
+  // Optional live LeadSense summary (strictly read-only; never breaks briefings if offline/unconfigured)
+  const leadSenseNote = await fetchExtendedLeadSenseSnapshot()
+    .then((snap) => formatLeadSenseBriefingLine(snap))
+    .catch(() => null);
+
+  // Upcoming/overdue Idea Incubator validation experiment deadlines
+  const upcomingIdeaValidations = startupIdeas
+    .flatMap((idea) =>
+      (idea.experiments || [])
+        .filter((e) => e.outcome === 'pending' && e.deadline && e.deadline <= addDaysToDateOnly(reportDate, 7))
+        .map((e) => ({
+          ideaId: idea.id,
+          ideaTitle: idea.title,
+          title: e.title,
+          deadline: e.deadline!,
+          overdue: e.deadline! < reportDate,
+        }))
+    )
+    .sort((a, b) => a.deadline.localeCompare(b.deadline));
+  const ideaValidationNote =
+    upcomingIdeaValidations.length > 0
+      ? `Idea validation due: ${upcomingIdeaValidations[0].title} (${upcomingIdeaValidations[0].overdue ? 'overdue' : upcomingIdeaValidations[0].deadline})${upcomingIdeaValidations.length > 1 ? ` +${upcomingIdeaValidations.length - 1} more` : ''}.`
+      : '';
+
+  // Content Studio upcoming/overdue recording & publish dates (only emitted when relevant work exists)
+  const contentHorizonDate = addDaysToDateOnly(reportDate, 7);
+  const unpublishedContent = contentItems.filter((c) => c.stage !== 'published');
+  const upcomingRecordings = unpublishedContent
+    .filter((c) => Boolean(c.recording_date && c.recording_date <= contentHorizonDate))
+    .sort((a, b) => (a.recording_date || '').localeCompare(b.recording_date || ''))
+    .slice(0, 5)
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      date: c.recording_date!,
+      overdue: c.recording_date! < reportDate,
+      guestName: c.guest_name || undefined,
+    }));
+  const upcomingPublishes = unpublishedContent
+    .filter((c) => Boolean(c.publish_date && c.publish_date <= contentHorizonDate))
+    .sort((a, b) => (a.publish_date || '').localeCompare(b.publish_date || ''))
+    .slice(0, 5)
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      date: c.publish_date!,
+      overdue: c.publish_date! < reportDate,
+    }));
+  const pendingScriptsCount = unpublishedContent.filter(
+    (c) => c.stage === 'research' || c.stage === 'outreach' || c.stage === 'confirmed'
+  ).length;
+  const hasRelevantContentWork =
+    upcomingRecordings.length > 0 || upcomingPublishes.length > 0 || pendingScriptsCount > 0;
+  const contentStudioSummary: BriefingReport['sections']['contentStudioSummary'] =
+    hasRelevantContentWork
+      ? {
+          upcomingRecordings,
+          upcomingPublishes,
+          pendingScriptsCount,
+          nextAction: upcomingRecordings[0]
+            ? `Prepare recording "${upcomingRecordings[0].title}" (${upcomingRecordings[0].overdue ? 'overdue' : upcomingRecordings[0].date}).`
+            : upcomingPublishes[0]
+              ? `Finalize publish milestone "${upcomingPublishes[0].title}" (${upcomingPublishes[0].overdue ? 'overdue' : upcomingPublishes[0].date}).`
+              : pendingScriptsCount > 0
+                ? `Progress ${pendingScriptsCount} pending script/prep episode${pendingScriptsCount === 1 ? '' : 's'} in Content Studio.`
+                : null,
+        }
+      : undefined;
+
   // Tomorrow preview (critical for Nightly Review, useful context anytime)
   const tomorrowTasksDue = openTasks
     .filter((t) => t.due_date === tomorrowDate)
@@ -501,9 +583,12 @@ export async function generateAndSaveBriefingReport(
       businessOpenTasks.length > 0 || dueFollowUps.length > 0
         ? `Business desk: ${businessOpenTasks.length} active business task${businessOpenTasks.length === 1 ? '' : 's'} and ${dueFollowUps.length} follow-up${dueFollowUps.length === 1 ? '' : 's'} due.`
         : 'No urgent business follow-ups due today.',
+      leadSenseNote || '',
+      ideaValidationNote,
       gmailHighlights.connected
         ? `Gmail: ${gmailHighlights.messages.length} unread inbox message${gmailHighlights.messages.length === 1 ? '' : 's'} checked.`
         : 'Gmail is not connected yet.',
+      contentStudioSummary?.nextAction ? `Content Studio: ${contentStudioSummary.nextAction}` : '',
       recommendedFirstPriority
     );
   } else {
@@ -515,6 +600,7 @@ export async function generateAndSaveBriefingReport(
         ? `${todayEvents.length} calendar event${todayEvents.length === 1 ? '' : 's'} were scheduled today.`
         : '',
       `Tomorrow (${tomorrowDate}): ${tomorrowEvents.length} calendar event${tomorrowEvents.length === 1 ? '' : 's'}, ${tomorrowTasksDue.length} task${tomorrowTasksDue.length === 1 ? '' : 's'} due, and ${tomorrowRevisionsDue.length} scheduled revision${tomorrowRevisionsDue.length === 1 ? '' : 's'}.`,
+      contentStudioSummary?.nextAction ? `Content Studio: ${contentStudioSummary.nextAction}` : '',
       recommendedFirstPriority
     );
   }
@@ -544,6 +630,7 @@ export async function generateAndSaveBriefingReport(
           gmailHighlights.connected && gmailHighlights.messages.length > 0
             ? `In Gmail, you have ${gmailHighlights.messages.length} unread message${gmailHighlights.messages.length === 1 ? '' : 's'}, including ${gmailHighlights.messages[0].subject}.`
             : '',
+          contentStudioSummary?.nextAction ? `In Content Studio, ${contentStudioSummary.nextAction}` : '',
           recommendedFirstPriority,
         ]
           .filter(Boolean)
@@ -561,6 +648,35 @@ export async function generateAndSaveBriefingReport(
           .join(' ');
 
   const speechText = cleanTextForSpeech(speechDraft, { maxLength: 2400 });
+
+  const prodSnap = buildProductivityCommandSnapshot({
+    activityEvents,
+    studySessions,
+    tasks,
+    projects,
+    goals: [],
+    milestones,
+    calendarEvents,
+    dailyStudyGoalMinutes: targetMinutes,
+    timeZone: tz,
+    todayStr: reportDate,
+    fromDate: reportDate,
+    toDate: reportDate,
+  });
+  const topProdProject = prodSnap.projectAllocation[0] || null;
+  const productivitySummary: BriefingReport['sections']['productivitySummary'] =
+    prodSnap.kpis.activeMinutes > 0 || prodSnap.kpis.idleMinutes > 0
+      ? {
+          activeMinutesToday: prodSnap.kpis.activeMinutes,
+          focusedMinutesToday: prodSnap.kpis.focusedMinutes,
+          idleMinutesToday: prodSnap.kpis.idleMinutes,
+          contextSwitchesToday: prodSnap.kpis.contextSwitches.totalSwitches,
+          topProjectName: topProdProject?.projectId ? topProdProject.projectName : null,
+          topProjectMinutes: topProdProject?.minutes || 0,
+          trackingEnabled: Boolean(activitySettingsRows[0]?.tracking_enabled),
+          dataOrigin: prodSnap.kpis.dataOrigin,
+        }
+      : undefined;
 
   const sections: BriefingReport['sections'] = {
     calendarSummary: {
@@ -640,6 +756,8 @@ export async function generateAndSaveBriefingReport(
       tasksDue: tomorrowTasksDue,
       revisionsDue: tomorrowRevisionsDue,
     },
+    ...(contentStudioSummary ? { contentStudioSummary } : {}),
+    ...(productivitySummary ? { productivitySummary } : {}),
     attentionAreas,
   };
 

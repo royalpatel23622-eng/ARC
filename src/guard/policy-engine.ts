@@ -75,6 +75,13 @@ export function sanitizeUntrustedExternalText(raw: string, maxLen = 2000): {
   return { sanitized: cleaned, injectionDetected };
 }
 
+const WINDOWS_ABS_PATH_RE = /^[a-zA-Z]:[\\/]/;
+const WINDOWS_UNC_PATH_RE = /^\\\\[^\\/]+[\\/][^\\/]+/;
+
+function isWindowsStyleAbsolutePath(p: string): boolean {
+  return WINDOWS_ABS_PATH_RE.test(p) || WINDOWS_UNC_PATH_RE.test(p);
+}
+
 export function isPathWithinAllowedDirectories(
   targetPath: string,
   allowedDirectories: string[]
@@ -82,10 +89,28 @@ export function isPathWithinAllowedDirectories(
   if (!targetPath || !targetPath.trim()) return false;
   if (allowedDirectories.length === 0) return false;
 
-  const resolvedTarget = path.resolve(targetPath);
+  const trimmedTarget = targetPath.trim();
+  const targetIsWinAbs = isWindowsStyleAbsolutePath(trimmedTarget);
+  const runningOnPosix = path.sep === '/';
+
+  // On POSIX (Linux/macOS), a Windows-style absolute path must never be treated
+  // as a relative subpath inside process.cwd().
+  if (runningOnPosix && targetIsWinAbs) {
+    return allowedDirectories.some((base) => {
+      const trimmedBase = base.trim();
+      if (!isWindowsStyleAbsolutePath(trimmedBase)) return false;
+      const normBase = path.win32.resolve(trimmedBase).toLowerCase();
+      const normTarget = path.win32.resolve(trimmedTarget).toLowerCase();
+      const rel = path.win32.relative(normBase, normTarget);
+      return rel === '' || (!rel.startsWith('..') && !path.win32.isAbsolute(rel));
+    });
+  }
+
+  const resolvedTarget = path.resolve(trimmedTarget);
   for (const base of allowedDirectories) {
-    if (!base.trim()) continue;
-    const resolvedBase = path.resolve(base);
+    const trimmedBase = base.trim();
+    if (!trimmedBase) continue;
+    const resolvedBase = path.resolve(trimmedBase);
     const rel = path.relative(resolvedBase, resolvedTarget);
     if (
       rel === '' ||

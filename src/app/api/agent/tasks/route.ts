@@ -95,7 +95,7 @@ export async function POST(request: Request) {
 
   if ('mode' in data && data.mode === 'emergency_stop') {
     try {
-      const bridge = new LocalAgentBridge();
+      const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
       if (!data.active && process.env.ARC_LOCAL_AGENT_TOKEN?.trim()) {
         await bridge.resetEmergencyStop();
       }
@@ -118,7 +118,7 @@ export async function POST(request: Request) {
     } catch (err) {
       if (isMissingMigrationTableError(err)) {
         if (data.active) {
-          await new LocalAgentBridge().triggerEmergencyStopWithDetail().catch(() => null);
+          await new LocalAgentBridge({ ownerUserId: auth.user.id }).triggerEmergencyStopWithDetail().catch(() => null);
         }
         return NextResponse.json(
           { error: MIGRATION_0008_MESSAGE, code: 'MIGRATION_0008_REQUIRED' },
@@ -137,7 +137,7 @@ export async function POST(request: Request) {
   if ('mode' in data && data.mode === 'cancel') {
     try {
       const existingTask = await repo.getById('agent_tasks', auth.user.id, data.taskId);
-      const stopRes = await new LocalAgentBridge().stopDesktopTask(data.reason);
+      const stopRes = await new LocalAgentBridge({ ownerUserId: auth.user.id }).stopDesktopTask(data.reason);
       if (
         !stopRes.ok &&
         (stopRes.stillRunning ||
@@ -172,7 +172,7 @@ export async function POST(request: Request) {
   }
 
   if (!('mode' in data && data.mode !== 'submit') && isStopCommandIntent(data.command)) {
-    const stopRes = await new LocalAgentBridge().stopDesktopTask('User issued stop command.');
+    const stopRes = await new LocalAgentBridge({ ownerUserId: auth.user.id }).stopDesktopTask('User issued stop command.');
     if (!stopRes.ok && stopRes.stillRunning) {
       return NextResponse.json(
         {

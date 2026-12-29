@@ -45,7 +45,7 @@ export async function GET() {
   const prefs = prefState.preferences;
 
   const [localAgent, freefallHealth, leadsenseHealth] = await Promise.all([
-    new LocalAgentBridge().getStatus(),
+    new LocalAgentBridge({ ownerUserId: auth.user.id }).getStatus(),
     new FreefallConnectionManager().getHealth(),
     new LeadSenseAdapter({ baseUrl: prefs.leadsense_base_url || undefined }).checkHealth(),
   ]);

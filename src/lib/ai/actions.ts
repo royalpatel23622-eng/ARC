@@ -625,7 +625,7 @@ export async function executeConfirmedAiAction(
       throw new Error('ARC Guard Emergency Stop is active. Clear Emergency Stop before desktop execution.');
     }
 
-    const bridge = new LocalAgentBridge();
+    const bridge = new LocalAgentBridge({ ownerUserId: userId });
     const agentStatus = await bridge.getChatStatus();
     if (!agentStatus.reachable) {
       throw new Error('Windows Local Agent is offline on 127.0.0.1.');

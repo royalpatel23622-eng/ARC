@@ -1,0 +1,18 @@
+# ARC 2.0 — Security & Privacy Review
+
+## Verified Controls (Migrations `0001`–`0017`)
+- **Authentication & RLS**: All user-owned tables enforce `auth.uid() = user_id` (`profiles`: `id`). Server-only secret/token tables (`integration_connections`, `integration_secrets`, `integration_oauth_nonces`, `push_subscriptions`, `push_rate_limits`, `project_integration_connections`) enforce restrictive deny policies (`using (false) with check (false)`) with `revoke all` from `public`, `anon`, and `authenticated`. Automatically audited by `tests/security/migration-rls.test.ts`.
+- **User / Project / Device Isolation**: Route handlers verify `requireApiAuth()` before scoping every repository query by `auth.user.id`. Integration stores scope by `(userId, projectId)`.
+- **Credential Encryption**: Per-project integration tokens and webhook secrets are encrypted server-side using AES-256-GCM via `token-crypto.ts` and masked on every API read.
+- **SSRF & DNS Rebinding Protection**: `src/lib/integrations/ssrf-guard.ts` blocks cloud metadata IPs (`169.254.169.254`, `metadata.google.internal`), RFC1918 private ranges, CGNAT, link-local/ULA/NAT64/Teredo/multicast IPv6, IPv4-mapped IPv6 bypasses (`::ffff:*` dotted & hex), embedded credentials, and unsafe HTTPS→HTTP redirect downgrades. `resolveValidatedDestination()` validates and returns pinned DNS addresses; `safeIntegrationFetch()` re-validates every manual redirect hop (max 3).
+- **Webhook Integrity**: GitHub webhooks verify HMAC-SHA256 signatures via `crypto.timingSafeEqual` and reject duplicate `x-github-delivery` IDs.
+- **ARC Guard & Emergency Stop**: Risk levels L0–L5 enforced. Autonomous L5 (financial, purchase, credential) and unrestricted shell execution remain prohibited. Workflow engine rejects sensitive external actions (`send_email`, `send_message`, `delete_record`, `deploy_code`, `publish_content`, `financial_transaction`, `shell_exec`) from auto-execution and honors Emergency Stop.
+- **Prompt Injection Defenses**: `sanitizeUntrustedExternalText()` strips instruction-override phrases and redacts raw API keys/secrets from external snippets and memory entries before model insertion. Context distinguishes `observed_fact`, `external_untrusted`, and `ai_inference`.
+- **Local Activity Tracking Privacy**: Disabled by default (`tracking_enabled = false`, `local_only = true`). Forbidden fields (`keystrokes`, `clipboard`, `password`, `screenshot`, `window_content`, `cookie`, `token`) are unconditionally stripped. Excluded apps drop before persistence. Raw desktop labels are withheld from cloud AI when `local_only` is enabled.
+- **Local Data Recovery**: `LocalRepository` maintains rolling `.bak` snapshots via atomic `fs.rename`, quarantines corrupt files, recovers from `.bak` on corruption or `ENOENT`, and throws `LocalStoreCorruptionError` rather than silently wiping user data.
+- **Cross-Platform Path Safety**: `src/guard/policy-engine.ts` and `local-agent/src/policy-enforcer.ts` reject Windows drive/UNC paths against POSIX allowlists.
+
+## Residual Risks & Recommendations
+1. **IP-Pinned HTTP Socket Agent**: `resolveValidatedDestination()` validates and returns resolved IP addresses; in environments behind custom DNS proxies where TOCTOU rebinding between DNS lookup and `fetch()` is a concern, bind a custom `undici` dispatcher or `https.Agent` `lookup` callback to the validated IP array.
+2. **In-Memory AI Usage History**: `usageHistory` in `src/models/router.ts` is bounded in-memory (200 entries) and resets across serverless cold starts; persist to Postgres if long-term billing audits are needed.
+3. **Production Migration Rollout**: Migrations `0013`–`0017` are strictly additive and have NOT been applied to any production database in this session.

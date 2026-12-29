@@ -1,0 +1,242 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { ArrowLeft, Calendar, FolderKanban } from 'lucide-react';
+import { ProjectHealthBadge } from '@/components/founder/ProjectHealthBadge';
+import {
+  ProjectSectionRenderer,
+  type ProjectDetailPayload,
+  type ProjectTabActions,
+} from '@/components/projects/ProjectWorkspaceTabs';
+import { Badge, Button, Card, LoadingCards, cn } from '@/components/ui/Primitives';
+import { useToast } from '@/components/ui/ToastProvider';
+import {
+  ALL_PROJECT_WORKSPACE_SECTIONS,
+  type ProjectWorkspaceSectionId,
+} from '@/lib/domain/project-intelligence';
+import type { Milestone, Task } from '@/lib/types';
+
+export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
+  const router = useRouter();
+  const { showToast } = useToast();
+  const [data, setData] = useState<ProjectDetailPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<ProjectWorkspaceSectionId>('overview');
+
+  const loadWorkspace = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `Failed to load project (HTTP ${res.status}).`);
+      }
+      const json = (await res.json()) as ProjectDetailPayload;
+      setData(json);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load project workspace.');
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadWorkspace(), 0);
+    return () => window.clearTimeout(timer);
+  }, [loadWorkspace]);
+
+  const actions: ProjectTabActions = {
+    async onCreateTask(title, priority, dueDate) {
+      const res = await fetch('/api/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, priority, due_date: dueDate, project_id: projectId }),
+      });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => null)) as { error?: string } | null;
+        showToast({ title: j?.error || 'Could not create task', tone: 'red' });
+        return;
+      }
+      showToast({ title: 'Task added', tone: 'green' });
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      await loadWorkspace();
+    },
+    async onToggleTask(task: Task) {
+      const nextStatus = task.status === 'done' ? 'todo' : 'done';
+      const res = await fetch(`/api/tasks/${encodeURIComponent(task.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok) {
+        showToast({ title: nextStatus === 'done' ? 'Task completed' : 'Task reopened', tone: nextStatus === 'done' ? 'green' : 'neutral' });
+        window.dispatchEvent(new CustomEvent('arc:data-updated'));
+        await loadWorkspace();
+      }
+    },
+    async onCreateMilestone(title, dueDate) {
+      const res = await fetch('/api/milestones', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project_id: projectId, title, due_date: dueDate }),
+      });
+      if (res.ok) {
+        showToast({ title: 'Milestone added', tone: 'green' });
+        await loadWorkspace();
+      } else {
+        showToast({ title: 'Could not add milestone', tone: 'red' });
+      }
+    },
+    async onToggleMilestone(m: Milestone) {
+      const res = await fetch('/api/milestones', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: m.id, completed: !m.completed }),
+      });
+      if (res.ok) {
+        showToast({ title: !m.completed ? 'Milestone completed' : 'Milestone reopened', tone: 'green' });
+        await loadWorkspace();
+      }
+    },
+    async onAddDocument(name, url) {
+      const ok = await actions.onPatchProject({ add_document: { name, url, mime_type: 'link' } });
+      if (ok) showToast({ title: 'Document attached', tone: 'green' });
+    },
+    async onAddTransaction(payload) {
+      const res = await fetch('/api/finance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'transaction',
+          ...payload,
+          currency: data?.currency || 'INR',
+          is_business: true,
+          project_id: projectId,
+        }),
+      });
+      if (res.ok) {
+        showToast({ title: 'Transaction logged', tone: 'green' });
+        await loadWorkspace();
+      } else {
+        const j = (await res.json().catch(() => null)) as { error?: string } | null;
+        showToast({ title: j?.error || 'Could not log transaction', tone: 'red' });
+      }
+    },
+    async onPatchProject(patch) {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => null)) as { error?: string } | null;
+        showToast({ title: j?.error || 'Update failed', tone: 'red' });
+        return false;
+      }
+      showToast({ title: 'Workspace saved', tone: 'green' });
+      window.dispatchEvent(new CustomEvent('arc:data-updated'));
+      await loadWorkspace();
+      return true;
+    },
+    async onDeleteProject() {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        showToast({ title: 'Project deleted', tone: 'neutral' });
+        window.dispatchEvent(new CustomEvent('arc:data-updated'));
+        router.push('/plan?tab=projects');
+      } else {
+        showToast({ title: 'Failed to delete project', tone: 'red' });
+      }
+    },
+  };
+
+  if (loading) return <LoadingCards count={4} />;
+
+  if (error || !data) {
+    return (
+      <Card className="space-y-3 p-6 text-center">
+        <FolderKanban className="mx-auto h-7 w-7 text-[var(--arc-text-muted)]" />
+        <p className="text-sm font-semibold">{error || 'Project workspace not found.'}</p>
+        <div className="flex justify-center gap-2">
+          <Link href="/projects"><Button size="sm" variant="secondary">Back to Projects</Button></Link>
+          <Button size="sm" onClick={() => void loadWorkspace()}>Retry</Button>
+        </div>
+      </Card>
+    );
+  }
+
+  const enabledDefs = ALL_PROJECT_WORKSPACE_SECTIONS.filter((s) =>
+    data.enabledSections.includes(s.id)
+  );
+  const effectiveSection = enabledDefs.some((s) => s.id === activeSection)
+    ? activeSection
+    : 'overview';
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <Card className="p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Link href="/projects" className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--arc-text-muted)] hover:text-[var(--arc-text)]">
+            <ArrowLeft className="h-3.5 w-3.5" /> Projects
+          </Link>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone="neutral">{data.templateLabel}</Badge>
+            <ProjectHealthBadge status={data.health.status} compact />
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <span className="h-3.5 w-3.5 rounded-full shrink-0" style={{ backgroundColor: data.project.color || '#FF6D1F' }} />
+              <h1 className="font-editorial text-2xl sm:text-3xl font-medium truncate">{data.project.name}</h1>
+            </div>
+            {data.project.description && (
+              <p className="mt-1 text-xs sm:text-sm text-[var(--arc-text-secondary)]">{data.project.description}</p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs arc-mono text-[var(--arc-text-muted)] shrink-0">
+            <span>{data.progress.percent}% complete</span>
+            {data.project.deadline && (
+              <span className="inline-flex items-center gap-1">
+                <Calendar className="h-3.5 w-3.5" /> {data.project.deadline}
+              </span>
+            )}
+          </div>
+        </div>
+      </Card>
+
+      {/* Mobile scrollable section pills + Desktop left rail */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <nav aria-label="Project workspace sections" className="lg:col-span-3 flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0 lg:sticky lg:top-20">
+          {enabledDefs.map((sec) => (
+            <button
+              key={sec.id}
+              type="button"
+              onClick={() => setActiveSection(sec.id)}
+              className={cn(
+                'shrink-0 lg:w-full text-left rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer',
+                effectiveSection === sec.id
+                  ? 'border-[var(--arc-accent)] bg-[var(--arc-accent)] text-[var(--arc-accent-ink)] font-semibold'
+                  : 'border-[var(--arc-border)] bg-[var(--arc-surface)] text-[var(--arc-text-secondary)] hover:border-[var(--arc-accent)]/40 hover:text-[var(--arc-text)]'
+              )}
+            >
+              {sec.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="lg:col-span-9 min-w-0">
+          <ProjectSectionRenderer section={effectiveSection} data={data} actions={actions} />
+        </div>
+      </div>
+    </div>
+  );
+}

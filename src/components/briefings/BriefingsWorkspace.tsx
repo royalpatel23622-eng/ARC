@@ -1718,6 +1718,44 @@ export function BriefingsWorkspace() {
               </div>
             </div>
 
+            {selectedReport.sections.contentStudioSummary && (
+              <div className="arc-bento-card p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-[var(--arc-text)]">
+                    Content Studio · Startup Diaries
+                  </div>
+                  <Link
+                    href="/content"
+                    className="arc-mono text-[10.5px] font-semibold text-[var(--arc-accent-text)] hover:underline"
+                  >
+                    Open Studio →
+                  </Link>
+                </div>
+                <ul className="space-y-1 text-[11.5px]">
+                  {selectedReport.sections.contentStudioSummary.upcomingRecordings.map((rec) => (
+                    <li key={`rec-${rec.id}`} className="truncate">
+                      • Recording: {rec.title} ({rec.overdue ? 'overdue · ' : ''}{rec.date})
+                    </li>
+                  ))}
+                  {selectedReport.sections.contentStudioSummary.upcomingPublishes.map((pub) => (
+                    <li key={`pub-${pub.id}`} className="truncate">
+                      • Publish: {pub.title} ({pub.overdue ? 'overdue · ' : ''}{pub.date})
+                    </li>
+                  ))}
+                  {selectedReport.sections.contentStudioSummary.pendingScriptsCount > 0 && (
+                    <li className="text-[var(--arc-text-muted)]">
+                      • {selectedReport.sections.contentStudioSummary.pendingScriptsCount} pending script/prep episode(s)
+                    </li>
+                  )}
+                </ul>
+                {selectedReport.sections.contentStudioSummary.nextAction && (
+                  <p className="text-[11px] font-medium text-[var(--arc-accent-text)]">
+                    Next: {selectedReport.sections.contentStudioSummary.nextAction}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-between text-[10.5px] text-[var(--arc-text-muted)] px-1">
               <span>Saved snapshot ({selectedReport.report_date}) · tick actions update live records.</span>
               <span className="arc-mono">Updated {new Date(selectedReport.updated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>

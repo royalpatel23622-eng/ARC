@@ -1,4 +1,10 @@
 import { getAiEndpointConfig, resolveAiModel } from '@/lib/config';
+import {
+  AiBudgetExceededError,
+  assertUserAiBudget,
+  estimateTokenCount,
+  recordModelUsageMetric,
+} from '@/models/router';
 import { stripReasoningMarkup } from '@/lib/ai/provider';
 import { plannerSpecSchema, type PlannerSpec } from '@/lib/planner/spec';
 import type { Chapter, Exam, Subject } from '@/lib/types';
@@ -124,6 +130,7 @@ export function extractJsonFromModelText(raw: string): string {
 }
 
 export interface CompileSpecParams {
+  userId?: string;
   instruction: string;
   context: PlannerContextSnapshot;
   existingSpec?: PlannerSpec | null;
@@ -187,6 +194,14 @@ export async function compilePlannerSpecWithRetry(
   const messages = [...baseMessages];
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      assertUserAiBudget(params.userId);
+    } catch (budgetErr) {
+      if (budgetErr instanceof AiBudgetExceededError) {
+        throw new PlannerLlmError('provider_error', budgetErr.message);
+      }
+      throw budgetErr;
+    }
     const usesMaxCompletionTokens =
       cfg.baseUrl.includes('groq.com') || model.includes('gpt-oss');
 
@@ -263,6 +278,19 @@ export async function compilePlannerSpecWithRetry(
     const choice = data.choices?.[0];
     const finishReason = choice?.finish_reason || '';
     const rawContent = choice?.message?.content || '';
+    const pTok = estimateTokenCount(messages.map((m) => m.content).join('\n'));
+    const cTok = estimateTokenCount(rawContent);
+    recordModelUsageMetric({
+      userId: params.userId,
+      timestamp: new Date().toISOString(),
+      provider: 'groq',
+      model: data.model || model,
+      promptTokens: pTok,
+      completionTokens: cTok,
+      totalTokens: pTok + cTok,
+      estimatedCostUsd: 0,
+      latencyMs: 0,
+    });
 
     if (finishReason === 'length') {
       lastError = new PlannerLlmError(

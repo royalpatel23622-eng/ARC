@@ -65,7 +65,7 @@ import {
   VOICE_SESSION_ENDED_MESSAGE,
   type SpeechResultItemLike,
 } from '@/lib/ai/voice-workflow';
-import type { AiMessage, Revision, Task } from '@/lib/types';
+import type { AiMessage, ContentItem, Revision, Task } from '@/lib/types';
 
 type CalendarViewMode = 'month' | 'week' | 'day' | 'agenda';
 
@@ -116,7 +116,7 @@ export function CalendarWorkspace() {
   const [includeArcItems, setIncludeArcItems] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [revisions, setRevisions] = useState<Revision[]>([]);
+  const [revisions, setRevisions] = useState<Revision[]>([]); const [contentItems, setContentItems] = useState<ContentItem[]>([]);
   const [arcLoading, setArcLoading] = useState(true);
   const [oauthBusy, setOauthBusy] = useState(false);
 
@@ -188,7 +188,7 @@ export function CalendarWorkspace() {
   const loadArcItems = useCallback(async () => {
     setArcLoading(true);
     try {
-      const [tRes, sRes] = await Promise.all([fetch('/api/tasks'), fetch('/api/study')]);
+      const [tRes, sRes, cRes] = await Promise.all([fetch('/api/tasks'), fetch('/api/study'), fetch('/api/content')]); if (cRes.ok) { const cJson = (await cRes.json().catch(() => ({}))) as { items?: ContentItem[] }; setContentItems(cJson.items || []); }
       if (tRes.ok) {
         const tJson = (await tRes.json().catch(() => ({}))) as { tasks?: Task[] };
         setTasks(tJson.tasks || []);
@@ -397,8 +397,9 @@ export function CalendarWorkspace() {
         });
       }
     }
+    if (includeArcItems && (selectedCalendarId === 'all' || selectedCalendarId === 'arc-local')) { const q2 = searchQuery.trim().toLowerCase(); for (const ep of contentItems) { if (ep.stage === 'published') continue; if (ep.recording_date && (!q2 || `${ep.title} ${ep.series} recording content`.toLowerCase().includes(q2))) { out.push({ id: `content-rec-${ep.id}`, kind: 'task', title: `Shoot: ${ep.title}`, date: ep.recording_date, hour: 14, timeLabel: '2:00 PM · recording', subtitle: `${ep.series} · Content Studio`, tone: 'indigo' }); } if (ep.publish_date && (!q2 || `${ep.title} ${ep.series} publish content`.toLowerCase().includes(q2))) { out.push({ id: `content-pub-${ep.id}`, kind: 'task', title: `Publish: ${ep.title}`, date: ep.publish_date, hour: 17, timeLabel: '5:00 PM · publish', subtitle: `${ep.series} · Content Studio`, tone: 'rose' }); } } }
     return out;
-  }, [filteredGoogleEvents, includeArcItems, revisions, searchQuery, selectedCalendarId, tasks]);
+  }, [contentItems, filteredGoogleEvents, includeArcItems, revisions, searchQuery, selectedCalendarId, tasks]);
 
   const handleFloatingSelect = useCallback(
     (item: FloatingCalendarItem) => {
@@ -418,7 +419,7 @@ export function CalendarWorkspace() {
         gcal.requestGoogleReschedule(item, newDate);
         return;
       }
-      if (item.kind === 'task') {
+      if (item.kind === 'task' && item.id.startsWith('content-rec-')) { const rawId = item.id.replace(/^content-rec-/, ''); const res = await fetch(`/api/content/${encodeURIComponent(rawId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recording_date: newDate }) }); if (res.ok) { showToast({ title: 'Recording moved', description: `${item.title} → ${newDate}`, tone: 'green' }); window.dispatchEvent(new CustomEvent('arc:data-updated')); await loadArcItems(); } return; } if (item.kind === 'task' && item.id.startsWith('content-pub-')) { const rawId = item.id.replace(/^content-pub-/, ''); const res = await fetch(`/api/content/${encodeURIComponent(rawId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ publish_date: newDate }) }); if (res.ok) { showToast({ title: 'Publish date moved', description: `${item.title} → ${newDate}`, tone: 'green' }); window.dispatchEvent(new CustomEvent('arc:data-updated')); await loadArcItems(); } return; } if (item.kind === 'task') {
         const rawId = item.id.replace(/^task-/, '');
         const res = await fetch(`/api/tasks/${rawId}`, {
           method: 'PATCH',

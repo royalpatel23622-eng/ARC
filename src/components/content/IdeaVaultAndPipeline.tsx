@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import Image from 'next/image';
 import {
   ArrowRight,
   Calendar,
@@ -89,10 +90,13 @@ export function IdeaVaultTab({
 
       {filtered.length === 0 ? (
         <div className="arc-bento-card p-10 text-center space-y-2.5">
-          <img
+          <Image
             src="/images/content-studio/icons/idea.webp"
             alt=""
             aria-hidden="true"
+            width={64}
+            height={64}
+            unoptimized
             className="mx-auto h-16 w-16 object-contain"
           />
           <h3 className="font-editorial text-xl font-medium">No matching ideas</h3>
@@ -109,10 +113,13 @@ export function IdeaVaultTab({
             >
               <div className="space-y-2">
                 <div className="flex items-start gap-3">
-                  <img
+                  <Image
                     src={getCreatorStageIcon(item.stage)}
                     alt=""
                     aria-hidden="true"
+                    width={40}
+                    height={40}
+                    unoptimized
                     className="h-10 w-10 object-contain shrink-0"
                   />
                   <div className="min-w-0">
@@ -246,7 +253,7 @@ export function ContentPipelineTab({
               >
                 <div className="flex items-center justify-between gap-1.5 px-1">
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold truncate">
-                    <img src={col.iconPath} alt="" aria-hidden="true" className="h-6 w-6 object-contain shrink-0" />
+                    <Image src={col.iconPath} alt="" aria-hidden="true" width={24} height={24} unoptimized className="h-6 w-6 object-contain shrink-0" />
                     <span className="truncate">{col.label}</span>
                   </span>
                   <span className="arc-mono text-[10px] font-bold text-[var(--arc-text-muted)]">
@@ -329,10 +336,13 @@ export function ContentPipelineTab({
                   className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-3 py-2.5 text-xs hover:bg-[var(--arc-bg)]/60 cursor-pointer rounded-lg"
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <img
+                    <Image
                       src={getCreatorStageIcon(item.stage)}
                       alt=""
                       aria-hidden="true"
+                      width={32}
+                      height={32}
+                      unoptimized
                       className="h-8 w-8 object-contain shrink-0"
                     />
                     <div className="min-w-0">

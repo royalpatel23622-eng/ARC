@@ -1053,7 +1053,7 @@ export default function ArcAssistantPage() {
     let timer: number;
     const request = (action: string) => fetch('/api/wake/speech', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({action, owner: wakeOwner, hindi}), keepalive: action === 'stop',
+      body: JSON.stringify({action, hindi}), keepalive: action === 'stop',
     });
     const stop = () => {
       closed = true;
@@ -1110,12 +1110,11 @@ export default function ArcAssistantPage() {
       pendingReview ? 'awaiting_approval' : consoleState === 'error' ? 'error' : 'sleeping';
     void fetch('/api/wake/speech', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ action: 'state', owner: wakeOwner, state: status, detail: status === 'error' ? micError?.slice(0, 400) : undefined }),
+      body: JSON.stringify({ action: 'state', state: status, detail: status === 'error' ? micError?.slice(0, 400) : undefined }),
     }).catch(() => undefined);
   }, [consoleState, micError, pendingReview, sending, wakeOwner]);
 
   useEffect(() => {
-    const owner = crypto.randomUUID();
     let pending = false;
     let closed = false;
     const timer = window.setInterval(async () => {
@@ -1124,7 +1123,7 @@ export default function ArcAssistantPage() {
       try {
         const response = await fetch('/api/wake/speech', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({action: 'take', owner}),
+          body: JSON.stringify({action: 'take'}),
         });
         if (!response.ok) return;
         const data = await response.json();

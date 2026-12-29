@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/session';
 import { getRepository } from '@/lib/db';
 import { findDuplicateTask, getTodayDateStr } from '@/lib/domain/calculations';
+import { extractIdeaDraftFromText } from '@/lib/domain/idea-incubator';
 import { QUOTE_CATEGORIES } from '@/lib/domain/presets';
 
 const quickCaptureSchema = z.object({
-  kind: z.enum(['task', 'note', 'expense', 'income', 'contact', 'quote']),
+  kind: z.enum(['task', 'note', 'expense', 'income', 'contact', 'quote', 'idea']),
   title: z.string().min(1, 'Title or text is required').max(300),
   details: z.string().max(4000).optional().default(''),
   due_date: z.string().nullable().optional(),
@@ -35,6 +36,42 @@ export async function POST(request: Request) {
   const profile = await repo.getOrCreateProfile(auth.user.id, auth.user.email);
   const todayStr = getTodayDateStr(profile.timezone);
   const d = parsed.data;
+
+  if (d.kind === 'idea') {
+    const raw = d.details ? `${d.title.trim()}. ${d.details.trim()}` : d.title.trim();
+    const draft = extractIdeaDraftFromText(raw);
+    const created = await repo.insert('startup_ideas', auth.user.id, {
+      title: d.title.trim() || draft.title,
+      original_idea: raw,
+      summary: d.details?.trim() || draft.summary,
+      category: d.category?.trim() || draft.category,
+      stage: 'captured',
+      problem_statement: '',
+      proposed_solution: '',
+      target_audience: '',
+      market_research: '',
+      competitor_analysis: '',
+      unique_value_prop: '',
+      business_model: '',
+      technical_requirements: '',
+      estimated_resources: '',
+      estimated_cost: null,
+      estimated_hours: null,
+      risks_assumptions: '',
+      mvp_scope: '',
+      experiments: [],
+      feedback: [],
+      decision_history: [],
+      evaluation_weights: null,
+      score_overrides: null,
+      linked_task_ids: [],
+      linked_document_urls: [],
+      converted_project_id: null,
+      priority_override: null,
+      capture_source: 'quick_capture',
+    });
+    return NextResponse.json({ kind: 'idea', item: created }, { status: 201 });
+  }
 
   if (d.kind === 'task') {
     const existing = await repo.list('tasks', auth.user.id);

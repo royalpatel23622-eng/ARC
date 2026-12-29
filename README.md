@@ -60,7 +60,24 @@ Variables in `.env.example`:
 
 1. Create a new Supabase project.
 2. Disable public sign-ups in **Authentication → Providers → Email** (turn off "Allow new users to sign up") and create your single private user in **Authentication → Users**.
-3. Run the SQL migrations in `supabase/migrations/` in order (`0001_initial_schema.sql` through `0007_push_rate_limits.sql`) in the Supabase SQL Editor (or via Supabase CLI `supabase db push`).
+3. Run the SQL migrations in `supabase/migrations/` in order (`0001_initial_schema.sql` through `0017_chief_of_staff.sql`) in the Supabase SQL Editor (or via Supabase CLI `supabase db push`).
+   - `0001_initial_schema.sql` — core domain, study, finance, CRM, notes, quotes, and AI tables with RLS
+   - `0002_quotes_categories.sql` — quote category refinement
+   - `0003_authenticated_grants.sql` — explicit least-privilege `authenticated` DML grants
+   - `0004_google_integrations.sql` — `integration_connections`, encrypted secrets, and atomic OAuth nonces
+   - `0005_google_calendar_sync.sql` — Google Calendar mirrors and audit logs
+   - `0006_push_and_briefings.sql` — Web Push subscriptions, notification preferences, briefings, and delivery logs
+   - `0007_push_rate_limits.sql` — atomic DB rate limiting RPC
+   - `0008_arc_os_core.sql` — ARC OS agent tasks, events, approvals, devices, preferences, memories, and skill registry
+   - `0009_ai_confirmation_claim.sql` — atomic AI action confirmation claim
+   - `0010_server_only_integration_connections.sql` — server-only restriction for integration connections
+   - `0011_planner_task_times.sql` — task `start_time`, `end_time`, `plan_id`, `plan_item_key`
+   - `0012_fix_integration_grants.sql` — `service_role` grant fix for integration tables
+   - `0013_project_workspace_config.sql` — optional per-project `workspace_template`, `enabled_sections`, `objectives`, and `repo_url`
+   - `0014_project_integrations.sql` — server-only encrypted `project_integration_connections` and `project_integration_events`
+   - `0015_idea_incubator.sql` — owner-RLS `startup_ideas` table with stage/updated indexes
+   - `0016_productivity_activity.sql` — optional owner-RLS `activity_events` and `activity_tracking_settings` (tracking disabled by default, local-only mode on by default)
+   - `0017_chief_of_staff.sql` — owner-RLS `intelligence_insights`, `workflow_runs`, and `chief_of_staff_settings`
 4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`), and `ARC_ALLOWED_EMAIL` in `.env.local`.
 
 ## Phase 3.3 — Web Push & Scheduled Daily Briefings Setup

@@ -17,6 +17,9 @@ import {
   ConnectedAppsBoard,
   type RuntimeConnectionInfo,
 } from '@/components/integrations/ConnectedAppsBoard';
+import { FounderCommandPanel } from '@/components/founder/FounderCommandPanel';
+import { LeadSenseStatusCard } from '@/components/founder/LeadSenseStatusCard';
+import { ProjectHealthBadge } from '@/components/founder/ProjectHealthBadge';
 import { AnimatedNumber } from '@/components/motion/MotionPrimitives';
 import {
   Badge,
@@ -30,9 +33,16 @@ import {
 } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastProvider';
 import { QuickCaptureModal } from '@/components/QuickCaptureModal';
+import type {
+  ProjectHealthReport,
+  ProjectTemplateId,
+} from '@/lib/domain/project-intelligence';
 import type { Contact, ContentItem, Project, Task } from '@/lib/types';
 
 type EnrichedProject = Project & {
+  template?: ProjectTemplateId;
+  templateLabel?: string;
+  health?: ProjectHealthReport;
   progress: {
     percent: number;
     completedMilestones: number;
@@ -40,8 +50,20 @@ type EnrichedProject = Project & {
     completedTasks: number;
     totalTasks: number;
   };
-  totalIncome: number;
-  totalExpense: number;
+  productivity?: {
+    recordedTaskMinutes: number;
+    recordedSessionMinutes: number;
+    totalRecordedMinutes: number;
+    openTasksCount: number;
+    lastActivityAt: string | null;
+  };
+  finance?: {
+    totalIncome: number;
+    totalExpense: number;
+    netCashflow: number;
+  };
+  totalIncome?: number;
+  totalExpense?: number;
 };
 
 type BusinessTab = 'overview' | 'ventures' | 'contacts' | 'diaries';
@@ -246,9 +268,11 @@ export default function BusinessCommandPage() {
         </FloatingCommandBar>
       </div>
 
-      {/* Overview: Interactive Connected Apps Cable Board (Refs 1 & 2) + Active Streams */}
+      {/* Overview: Founder Command Intelligence + LeadSense Live Pipeline + Connected Apps */}
       {tab === 'overview' && (
         <div className="space-y-5">
+          <FounderCommandPanel />
+          <LeadSenseStatusCard />
           <ConnectedAppsBoard
             runtime={runtime}
             hubName="Business Desk"
@@ -415,11 +439,18 @@ export default function BusinessCommandPage() {
                     className="rounded border border-[var(--arc-border)] bg-[var(--arc-surface-elevated)] p-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold">{p.name}</div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="text-sm font-semibold">{p.name}</div>
+                          {p.templateLabel && <Badge tone="neutral">{p.templateLabel}</Badge>}
+                          {p.health && <ProjectHealthBadge status={p.health.status} compact />}
+                        </div>
                         <div className="arc-mono text-[11px] text-[var(--arc-text-muted)]">
                           {p.category} · {p.progress.completedTasks}/{p.progress.totalTasks} tasks ·{' '}
                           {p.progress.completedMilestones}/{p.progress.totalMilestones} milestones
+                          {p.productivity && p.productivity.totalRecordedMinutes > 0
+                            ? ` · ${p.productivity.totalRecordedMinutes}m logged`
+                            : ''}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -455,10 +486,38 @@ export default function BusinessCommandPage() {
                     {open && (
                       <div className="mt-3 border-t border-[var(--arc-border)] pt-3 space-y-2 text-xs text-[var(--arc-text-secondary)]">
                         {p.description && <p>{p.description}</p>}
+                        {p.health && (
+                          <div className="rounded-lg border border-[var(--arc-border)] bg-[var(--arc-bg)]/60 p-2.5 space-y-1">
+                            <div className="text-[11px] font-semibold text-[var(--arc-text)]">
+                              Health evidence: {p.health.label}
+                            </div>
+                            <ul className="space-y-0.5 text-[11px]">
+                              {p.health.evidence.map((ev, i) => (
+                                <li key={`${ev.signal}-${i}`}>
+                                  <span className="font-medium">{ev.signal}:</span> {ev.detail}
+                                </li>
+                              ))}
+                            </ul>
+                            <div className="text-[11px] font-medium text-[var(--arc-accent-text)]">
+                              Next action: {p.health.nextAction}
+                            </div>
+                          </div>
+                        )}
                         <div className="flex flex-wrap gap-3 arc-mono text-[11px]">
-                          <span>Revenue: {p.totalIncome}</span>
-                          <span>Spend: {p.totalExpense}</span>
+                          <span>Revenue: {p.finance?.totalIncome ?? p.totalIncome ?? 0}</span>
+                          <span>Spend: {p.finance?.totalExpense ?? p.totalExpense ?? 0}</span>
+                          {p.productivity && (
+                            <span>Recorded time: {p.productivity.totalRecordedMinutes}m</span>
+                          )}
                           {p.deadline && <span>Deadline: {p.deadline}</span>}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <Link
+                            href={`/projects/${encodeURIComponent(p.id)}`}
+                            className="text-[11px] font-semibold text-[var(--arc-accent-text)] hover:underline"
+                          >
+                            Open full workspace →
+                          </Link>
                         </div>
                         {p.risks_blockers && (
                           <p className="text-[var(--arc-warning)]">Blockers: {p.risks_blockers}</p>

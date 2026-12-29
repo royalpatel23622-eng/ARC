@@ -31,10 +31,21 @@ export async function GET() {
   const repo = getRepository();
   const prefs = await getOrCreateAgentPreferences(repo, auth.user.id);
   const adapter = new LeadSenseAdapter({ baseUrl: prefs.leadsense_base_url || undefined });
-  const health = await adapter.checkHealth();
-  const prospects = health.reachable ? await adapter.listProspects().catch(() => []) : [];
+  const snapshot = await adapter.getPipelineSnapshot();
 
-  return NextResponse.json({ health, prospects });
+  return NextResponse.json({
+    state: snapshot.state,
+    health: snapshot.health,
+    prospects: snapshot.prospects,
+    prospectsCount: snapshot.prospectsCount,
+    prospectsError: snapshot.prospectsError,
+    stageDistribution: snapshot.stageDistribution,
+    clientsCount: snapshot.clientsCount,
+    clientsError: snapshot.clientsError,
+    remindersCount: snapshot.remindersCount,
+    remindersError: snapshot.remindersError,
+    checkedAt: snapshot.checkedAt,
+  });
 }
 
 export async function POST(request: Request) {

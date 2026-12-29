@@ -517,6 +517,7 @@ export async function compileAndSavePlannerDraft(params: {
   const ctx = await loadPlannerContextSnapshot(repo, userId, profile);
 
   const compiled = await compileFn({
+    userId,
     instruction: existingDraft ? existingDraft.source_instruction : message,
     context: ctx,
     existingSpec: existingDraft?.spec ?? null,
@@ -1106,9 +1107,20 @@ export async function undoSavedPlan(
   let removedRevisions = 0;
   let preservedModified = 0;
 
+  // Prefetch tasks and revisions ONCE instead of O(N) sequential getById/remove disk cycles
+  const [existingTasks, existingRevisions] = await Promise.all([
+    repo.list('tasks', userId),
+    repo.list('revisions', userId),
+  ]);
+  const taskById = new Map(existingTasks.map((t) => [t.id, t]));
+  const revById = new Map(existingRevisions.map((r) => [r.id, r]));
+
+  const taskIdsToRemove: string[] = [];
+  const revIdsToRemove: string[] = [];
+
   for (const ref of manifest.created_items) {
     if (ref.table === 'tasks') {
-      const current = await repo.getById('tasks', userId, ref.id);
+      const current = taskById.get(ref.id);
       if (!current) continue;
       const untouched =
         current.status === ref.status_snapshot &&
@@ -1116,24 +1128,37 @@ export async function undoSavedPlan(
         current.completed_at === null &&
         current.actual_minutes === null;
       if (untouched) {
-        const ok = await repo.remove('tasks', userId, current.id);
-        if (ok) removedTasks += 1;
+        taskIdsToRemove.push(current.id);
       } else {
         preservedModified += 1;
       }
     } else {
-      const current = await repo.getById('revisions', userId, ref.id);
+      const current = revById.get(ref.id);
       if (!current) continue;
       const untouched =
         current.status === ref.status_snapshot &&
         current.revision_count === 0 &&
         (!ref.updated_at_snapshot || current.updated_at === ref.updated_at_snapshot);
       if (untouched) {
-        const ok = await repo.remove('revisions', userId, current.id);
-        if (ok) removedRevisions += 1;
+        revIdsToRemove.push(current.id);
       } else {
         preservedModified += 1;
       }
+    }
+  }
+
+  const bulkRepo = repo as ArcRepository & {
+    removeMany?: (table: 'tasks' | 'revisions', uid: string, ids: string[]) => Promise<number>;
+  };
+  if (typeof bulkRepo.removeMany === 'function') {
+    removedTasks = await bulkRepo.removeMany('tasks', userId, taskIdsToRemove);
+    removedRevisions = await bulkRepo.removeMany('revisions', userId, revIdsToRemove);
+  } else {
+    for (const id of taskIdsToRemove) {
+      if (await repo.remove('tasks', userId, id)) removedTasks += 1;
+    }
+    for (const id of revIdsToRemove) {
+      if (await repo.remove('revisions', userId, id)) removedRevisions += 1;
     }
   }
 

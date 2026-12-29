@@ -70,7 +70,13 @@ const ALL_USER_TABLES: UserTableName[] = [
   'messaging_accounts',
   'contact_aliases',
   'messaging_history',
+  'startup_ideas',
   'automation_rules',
+  'activity_events',
+  'activity_tracking_settings',
+  'intelligence_insights',
+  'workflow_runs',
+  'chief_of_staff_settings',
 ];
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
@@ -201,9 +207,39 @@ export class SupabaseRepository implements ArcRepository {
       query = query.order(options.orderBy, { ascending: Boolean(options.ascending) });
     }
 
+    if (options?.limit !== undefined) {
+      const start = Math.max(0, options.offset ?? 0);
+      const end = start + Math.max(1, options.limit) - 1;
+      query = query.range(start, end);
+    } else if (options?.offset !== undefined && options.offset > 0) {
+      const start = Math.max(0, options.offset);
+      query = query.range(start, start + 999);
+    }
+
     const { data, error } = await query;
     if (error) throwSupabaseRepoError(table, error);
     return (data || []) as TableMap[K][];
+  }
+
+  async count<K extends UserTableName>(
+    table: K,
+    userId: string,
+    eq?: ListOptions['eq']
+  ): Promise<number> {
+    const relation = await ownerTable(table, userId);
+    let query = relation.select('id', { count: 'exact', head: true }).eq('user_id', userId);
+    if (eq) {
+      for (const [key, val] of Object.entries(eq)) {
+        if (val === null) {
+          query = query.is(key, null);
+        } else {
+          query = query.eq(key, val);
+        }
+      }
+    }
+    const { count, error } = await query;
+    if (error) throwSupabaseRepoError(table, error);
+    return count ?? 0;
   }
 
   async getById<K extends UserTableName>(

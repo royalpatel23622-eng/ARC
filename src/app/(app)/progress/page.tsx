@@ -8,6 +8,7 @@ import { FocusAnalyticsTab } from '@/components/progress/FocusAnalyticsTab';
 import { GoalsAnalyticsTab } from '@/components/progress/GoalsAnalyticsTab';
 import { HabitsAnalyticsTab } from '@/components/progress/HabitsAnalyticsTab';
 import { OverviewTab } from '@/components/progress/OverviewTab';
+import { ProductivityCommandTab } from '@/components/productivity/ProductivityCommandTab';
 import {
   CreateGoalModal,
   SessionDrillDownModal,
@@ -37,7 +38,7 @@ import type {
   Task,
 } from '@/lib/types';
 
-type ProgressTab = 'overview' | 'focus' | 'habits' | 'goals' | 'reviews';
+type ProgressTab = 'overview' | 'focus' | 'activity' | 'habits' | 'goals' | 'reviews';
 
 export default function ProgressCommandPage() {
   const { showToast } = useToast();
@@ -344,6 +345,7 @@ export default function ProgressCommandPage() {
             [
               { id: 'overview', label: 'Overview' },
               { id: 'focus', label: 'Focus' },
+              { id: 'activity', label: 'Activity & Privacy' },
               { id: 'habits', label: 'Habits' },
               { id: 'goals', label: 'Goals' },
               { id: 'reviews', label: 'Reviews' },
@@ -391,6 +393,10 @@ export default function ProgressCommandPage() {
 
         {tab === 'focus' && (
           <FocusAnalyticsTab focus={focusAnalytics} onDrillDown={setDrillDown} />
+        )}
+
+        {tab === 'activity' && (
+          <ProductivityCommandTab rangePreset={rangePreset} />
         )}
 
         {tab === 'habits' && (

@@ -5,6 +5,8 @@ import path from 'node:path';
 export interface LocalPolicyConfig {
   port: number;
   pairingSecret: string;
+  ownerUserId?: string;
+  deviceId?: string;
   allowedOrigins: string[];
   allowedDirectories: string[];
   emergencyStop: boolean;
@@ -79,6 +81,32 @@ export class LocalPolicyEnforcer {
     return crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'));
   }
 
+  /**
+   * Enforces per-user, per-device isolation when ARC_LOCAL_AGENT_OWNER_ID / ARC_LOCAL_AGENT_DEVICE_ID
+   * are configured. Prevents unrelated users from accessing a shared desktop agent.
+   */
+  verifyDeviceOwnerBinding(req: IncomingMessage): { ok: boolean; reason?: string } {
+    if (this.config.ownerUserId) {
+      const suppliedUser = String(req.headers['x-arc-user-id'] || '').trim();
+      if (!suppliedUser || suppliedUser !== this.config.ownerUserId) {
+        return {
+          ok: false,
+          reason: 'Rejected request: desktop agent is paired exclusively to a different ARC user.',
+        };
+      }
+    }
+    if (this.config.deviceId) {
+      const suppliedDevice = String(req.headers['x-arc-device-id'] || '').trim();
+      if (!suppliedDevice || suppliedDevice !== this.config.deviceId) {
+        return {
+          ok: false,
+          reason: 'Rejected request: unrecognized X-ARC-Device-Id for this desktop agent.',
+        };
+      }
+    }
+    return { ok: true };
+  }
+
   validateLoopbackRequest(req: IncomingMessage): { ok: boolean; reason?: string } {
     // Reject DNS rebinding via Host header check
     const hostHeader = (req.headers.host || '').toLowerCase();
@@ -126,9 +154,22 @@ export class LocalPolicyEnforcer {
     }
 
     if (params.targetPath) {
-      const resolved = path.resolve(params.targetPath);
+      const trimmedTarget = params.targetPath.trim();
+      const targetIsWinAbs = /^[a-zA-Z]:[\\/]/.test(trimmedTarget) || /^\\\\[^\\/]+[\\/][^\\/]+/.test(trimmedTarget);
+      const runningOnPosix = path.sep === '/';
       const inside = this.config.allowedDirectories.some((dir) => {
-        const rel = path.relative(path.resolve(dir), resolved);
+        const trimmedDir = dir.trim();
+        if (!trimmedDir) return false;
+        const dirIsWinAbs = /^[a-zA-Z]:[\\/]/.test(trimmedDir) || /^\\\\[^\\/]+[\\/][^\\/]+/.test(trimmedDir);
+        if (runningOnPosix && targetIsWinAbs) {
+          if (!dirIsWinAbs) return false;
+          const relWin = path.win32.relative(
+            path.win32.resolve(trimmedDir).toLowerCase(),
+            path.win32.resolve(trimmedTarget).toLowerCase()
+          );
+          return relWin === '' || (!relWin.startsWith('..') && !path.win32.isAbsolute(relWin));
+        }
+        const rel = path.relative(path.resolve(trimmedDir), path.resolve(trimmedTarget));
         return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
       });
       if (!inside) {

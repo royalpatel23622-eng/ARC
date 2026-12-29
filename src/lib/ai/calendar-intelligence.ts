@@ -3,6 +3,11 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { isAiConfigured, resolveAiModel } from '@/lib/config';
 import { extractTemporalInfo } from '@/lib/ai/date-parser';
+import {
+  assertUserAiBudget,
+  estimateTokenCount,
+  recordModelUsageMetric,
+} from '@/models/router';
 import { getAiProvider } from '@/lib/ai/provider';
 import {
   structuredPendingActionSchema,
@@ -1163,6 +1168,7 @@ export async function executeCalendarTool(
  * NEVER sends private calendar events, descriptions, or attendees to Groq.
  */
 async function planCalendarToolWithGroq(params: {
+  userId: string;
   rawText: string;
   todayStr: string;
   timeZone: string;
@@ -1171,7 +1177,9 @@ async function planCalendarToolWithGroq(params: {
 }): Promise<CalendarToolCall | null> {
   if (!isAiConfigured()) return null;
   try {
+    assertUserAiBudget(params.userId);
     const provider = getAiProvider();
+    const startedAt = Date.now();
     const completion = await provider.complete({
       model: resolveAiModel(params.model),
       messages: [
@@ -1194,6 +1202,19 @@ Schemas:
         },
         { role: 'user', content: params.rawText },
       ],
+    });
+    const promptTok = estimateTokenCount(params.rawText) + 220;
+    const completionTok = estimateTokenCount(completion.content);
+    recordModelUsageMetric({
+      userId: params.userId,
+      timestamp: new Date().toISOString(),
+      provider: 'groq',
+      model: completion.model || resolveAiModel(params.model),
+      promptTokens: promptTok,
+      completionTokens: completionTok,
+      totalTokens: promptTok + completionTok,
+      estimatedCostUsd: 0,
+      latencyMs: Date.now() - startedAt,
     });
     const raw = completion.content.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
     const parsedJson = JSON.parse(raw) as unknown;
@@ -1279,6 +1300,7 @@ export async function resolveCalendarCommandOrQuery(params: {
       return { handled: false };
     }
     const planned = await planCalendarToolWithGroq({
+      userId: params.userId,
       rawText: text,
       todayStr,
       timeZone,

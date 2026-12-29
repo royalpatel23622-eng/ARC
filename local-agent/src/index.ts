@@ -18,6 +18,7 @@ import { OfflineSpeech } from './offline-speech.js';
 import {execFile as runCatalog} from 'node:child_process';
 import {fileURLToPath as catalogPath} from 'node:url';
 import { NeuralSpeech } from './neural-speech.js';
+import { LocalActivityTracker } from './activity-tracker.js';
 
 loadArcRootEnv();
 
@@ -34,6 +35,8 @@ const PAIRING_FINGERPRINT = crypto
 const policy = new LocalPolicyEnforcer({
   port: PORT,
   pairingSecret: PAIRING_SECRET,
+  ownerUserId: process.env.ARC_LOCAL_AGENT_OWNER_ID?.trim() || undefined,
+  deviceId: process.env.ARC_LOCAL_AGENT_DEVICE_ID?.trim() || undefined,
   allowedOrigins: (process.env.ARC_ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
   allowedDirectories: (process.env.ARC_ALLOWED_DIRECTORIES || process.cwd())
     .split(',')
@@ -67,6 +70,11 @@ const taskRunner = new FreefallTaskRunner(freefall, freefall.getConfig(), {
   stateFilePath: isMain ? path.join(resolveArcDataDir(), 'local-agent-tasks.json') : null,
 });
 const mic = new MicrophoneManager();
+const activityTracker = new LocalActivityTracker({
+  storePath: isMain ? path.join(resolveArcDataDir(), 'local-activity-store.json') : null,
+  isEmergencyStopped: () => policy.isEmergencyStopped(),
+});
+if (isMain) activityTracker.start();
 let recovering = isMain;
 let disconnected = false;
 let observing: AbortController | null = null;
@@ -147,6 +155,11 @@ export function createLocalAgentServer() {
         wakeModelReady: wk.active,
         microphoneEnabled: speech.active || (mc.permissionGranted && (mc.monitoringStandby || mc.recordingCommand)),
         orbState: ov.state,
+        activityTrackingEnabled: activityTracker.getStatus().trackingEnabled,
+        activityTrackingPaused: activityTracker.getStatus().paused,
+        activityCaptureState: activityTracker.getStatus().captureState,
+        activityLastSampleAt: activityTracker.getStatus().lastSampleAt,
+        activityLastError: activityTracker.getStatus().lastError,
         emergencyStop: policy.isEmergencyStopped(),
         pairingConfigured: PAIRING_CONFIGURED,
         pairingFingerprint: PAIRING_FINGERPRINT,
@@ -158,9 +171,29 @@ export function createLocalAgentServer() {
     if (!policy.verifyAuthHeader(req.headers.authorization)) {
       return sendJson(res, 401, { error: 'Unauthorized local-agent request.' });
     }
+    // Enforce per-user, per-device isolation when configured
+    const ownerCheck = policy.verifyDeviceOwnerBinding(req);
+    if (!ownerCheck.ok) {
+      return sendJson(res, 403, { error: ownerCheck.reason });
+    }
 
     if (pathname === '/overlay/state' && req.method === 'GET') {
       return sendJson(res, 200, { ok: true, overlay: overlay.getState() });
+    }
+
+    if (pathname === '/activity/status' && req.method === 'GET') {
+      return sendJson(res, 200, { ok: true, status: activityTracker.getStatus() });
+    }
+
+    if (pathname === '/activity/preview' && req.method === 'GET') {
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 25));
+      const summary = activityTracker.getLocalSummary(limit);
+      return sendJson(res, 200, {
+        ok: true,
+        localOnly: activityTracker.getStatus().localOnly,
+        status: activityTracker.getStatus(),
+        ...summary,
+      });
     }
 
     if (pathname === '/desktop/health' && req.method === 'GET') {
@@ -264,6 +297,7 @@ export function createLocalAgentServer() {
       orbQueue.clear();
       speech.stop();
       synthesis.stop();
+      activityTracker.stop();
       policy.setEmergencyStop(true);
       if (isMain) {
         try {
@@ -297,6 +331,77 @@ export function createLocalAgentServer() {
         ...(stopRes.error ? { error: stopRes.error } : {}),
         overlay: ov,
       });
+    }
+
+    if (pathname === '/activity/configure') {
+      try {
+        const status = activityTracker.configure({
+          trackingEnabled:
+            typeof body.trackingEnabled === 'boolean' ? body.trackingEnabled : undefined,
+          paused: typeof body.paused === 'boolean' ? body.paused : undefined,
+          localOnly: typeof body.localOnly === 'boolean' ? body.localOnly : undefined,
+          idleThresholdSeconds:
+            typeof body.idleThresholdSeconds === 'number' ? body.idleThresholdSeconds : undefined,
+          pollIntervalSeconds:
+            typeof body.pollIntervalSeconds === 'number' ? body.pollIntervalSeconds : undefined,
+          retentionDays: typeof body.retentionDays === 'number' ? body.retentionDays : undefined,
+          excludedApps: Array.isArray(body.excludedApps)
+            ? body.excludedApps.map(String)
+            : undefined,
+          allowedProjectDirs: Array.isArray(body.allowedProjectDirs)
+            ? body.allowedProjectDirs.map(String)
+            : undefined,
+          categoryPermissions:
+            body.categoryPermissions && typeof body.categoryPermissions === 'object'
+              ? (body.categoryPermissions as Record<string, boolean>)
+              : undefined,
+          projectRules: Array.isArray(body.projectRules)
+            ? (body.projectRules as Array<{
+                id: string;
+                project_id: string;
+                label?: string;
+                app_names: string[];
+                path_keywords: string[];
+                window_keywords: string[];
+                category?: string;
+                enabled: boolean;
+              }>)
+            : undefined,
+          knownProjects: Array.isArray(body.knownProjects)
+            ? (body.knownProjects as Array<{ id: string; name: string }>)
+            : undefined,
+        });
+        return sendJson(res, 200, { ok: true, status });
+      } catch (err) {
+        return sendJson(res, 409, {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to configure activity tracking.',
+        });
+      }
+    }
+
+    if (pathname === '/activity/sync') {
+      const status = activityTracker.getStatus();
+      if (status.localOnly && body.explicitExport !== true) {
+        return sendJson(res, 200, {
+          ok: true,
+          localOnly: true,
+          entries: [],
+          aggregates: [],
+          status,
+        });
+      }
+      const data = activityTracker.getEntries({
+        sinceIso: typeof body.sinceIso === 'string' ? body.sinceIso : undefined,
+        aggregatesOnly: body.aggregatesOnly === true,
+        limit: typeof body.limit === 'number' ? body.limit : 200,
+      });
+      return sendJson(res, 200, { ok: true, ...data, status });
+    }
+
+    if (pathname === '/activity/clear') {
+      activityTracker.clearHistory();
+      return sendJson(res, 200, { ok: true, status: activityTracker.getStatus() });
     }
 
     if (pathname === '/desktop/connect') {
@@ -575,6 +680,7 @@ if (isMain) {
     observing?.abort();
     speech.stop();
     synthesis.stop();
+    activityTracker.stop();
     await wake.stop().catch(() => null);
     await taskRunner.stopActiveTask(`Shutdown (${signal})`).catch(() => null);
     await freefall.shutdown().catch(() => null);

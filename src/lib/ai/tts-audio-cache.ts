@@ -133,7 +133,7 @@ export async function getPersistentBriefingAudio(
   }
 
   try {
-    const filePath = path.join(resolveLocalCacheRoot(opts), safeUserPrefix(uid), `${cacheKey}.${ext}`);
+    const filePath = path.join(/*turbopackIgnore: true*/ resolveLocalCacheRoot(opts), safeUserPrefix(uid), `${cacheKey}.${ext}`);
     const buf = await fs.readFile(/*turbopackIgnore: true*/ filePath);
     if (buf.byteLength === 0) return null;
     return {
@@ -186,7 +186,7 @@ export async function savePersistentBriefingAudio(
   try {
     const dir = path.join(resolveLocalCacheRoot(opts), safeUserPrefix(uid));
     await fs.mkdir(/*turbopackIgnore: true*/ dir, { recursive: true });
-    const filePath = path.join(dir, `${cacheKey}.${ext}`);
+    const filePath = path.join(/*turbopackIgnore: true*/ dir, `${cacheKey}.${ext}`);
     const tmpPath = `${filePath}.${crypto.randomUUID()}.tmp`;
     await fs.writeFile(/*turbopackIgnore: true*/ tmpPath, Buffer.from(audioBytes));
     await fs.rename(/*turbopackIgnore: true*/ tmpPath, /*turbopackIgnore: true*/ filePath);

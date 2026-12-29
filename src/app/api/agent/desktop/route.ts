@@ -23,7 +23,7 @@ export async function GET() {
   if (auth.errorResponse) return auth.errorResponse;
 
   const config = resolveFreefallConfig();
-  const bridge = new LocalAgentBridge();
+  const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
   const health = await bridge.getDesktopHealth();
 
   return NextResponse.json({
@@ -56,7 +56,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const bridge = new LocalAgentBridge();
+  const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
   const data = parsed.data;
 
   if (data.action === 'connect') {

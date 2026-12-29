@@ -63,3 +63,8 @@ next-env.d.ts
 
 # Private raw Windows acceptance logs
 /reports/windows/*.jsonl
+
+# Local review archives, generated PDF exports, and CLI temp files
+/arc-v2-clean-review.zip
+/output/
+/supabase/.temp/

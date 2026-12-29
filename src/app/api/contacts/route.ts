@@ -22,9 +22,15 @@ const createContactSchema = z.object({
   project_id: z.string().nullable().optional().default(null),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireApiAuth();
   if (auth.errorResponse) return auth.errorResponse;
+
+  const url = new URL(request.url);
+  const limitRaw = url.searchParams.get('limit');
+  const offsetRaw = url.searchParams.get('offset');
+  const limit = limitRaw ? Math.min(500, Math.max(1, Number.parseInt(limitRaw, 10) || 100)) : null;
+  const offset = offsetRaw ? Math.max(0, Number.parseInt(offsetRaw, 10) || 0) : 0;
 
   const repo = getRepository();
   const [contacts, interactions, contentItems] = await Promise.all([
@@ -33,15 +39,35 @@ export async function GET() {
     repo.list('content_items', auth.user.id),
   ]);
 
+  const interactionsByContact = new Map<string, typeof interactions>();
+  for (const i of interactions) {
+    const arr = interactionsByContact.get(i.contact_id);
+    if (arr) arr.push(i);
+    else interactionsByContact.set(i.contact_id, [i]);
+  }
+  const episodesByContact = new Map<string, Array<{ id: string; title: string; stage: string }>>();
+  for (const e of contentItems) {
+    if (!e.guest_contact_id) continue;
+    const item = { id: e.id, title: e.title, stage: e.stage };
+    const arr = episodesByContact.get(e.guest_contact_id);
+    if (arr) arr.push(item);
+    else episodesByContact.set(e.guest_contact_id, [item]);
+  }
+
   const enriched = contacts.map((contact) => ({
     ...contact,
-    interactions: interactions.filter((i) => i.contact_id === contact.id),
-    linkedEpisodes: contentItems
-      .filter((e) => e.guest_contact_id === contact.id)
-      .map((e) => ({ id: e.id, title: e.title, stage: e.stage })),
+    interactions: interactionsByContact.get(contact.id) || [],
+    linkedEpisodes: episodesByContact.get(contact.id) || [],
   }));
+  const page = limit !== null ? enriched.slice(offset, offset + limit) : enriched;
 
-  return NextResponse.json({ contacts: enriched });
+  return NextResponse.json({
+    contacts: page,
+    total: enriched.length,
+    limit,
+    offset,
+    hasMore: limit !== null ? offset + page.length < enriched.length : false,
+  });
 }
 
 export async function POST(request: Request) {

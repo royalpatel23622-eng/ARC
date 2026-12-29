@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { safeIntegrationFetch } from '@/lib/integrations/ssrf-guard';
 import type {
   LeadSenseHealthStatus,
+  LeadSensePipelineSnapshot,
   LeadSenseProspectSummary,
   LeadSenseWebsiteAuditResult,
 } from '@/integrations/leadsense/types';
@@ -20,10 +22,19 @@ export const LEADSENSE_ENDPOINTS = {
 export class LeadSenseAdapter {
   private readonly baseUrl: string;
   private readonly apiToken: string;
+  private readonly allowLoopback: boolean;
 
-  constructor(options?: { baseUrl?: string; apiToken?: string }) {
+  constructor(options?: { baseUrl?: string; apiToken?: string; allowLoopback?: boolean }) {
     this.baseUrl = (options?.baseUrl || process.env.LEADSENSE_API_URL || '').trim().replace(/\/$/, '');
     this.apiToken = (options?.apiToken || process.env.LEADSENSE_API_TOKEN || '').trim();
+    this.allowLoopback = options?.allowLoopback ?? process.env.LEADSENSE_ALLOW_LOOPBACK === '1';
+  }
+
+  private safeFetch(endpointPath: string, init: RequestInit): Promise<Response> {
+    return safeIntegrationFetch(`${this.baseUrl}${endpointPath}`, init, {
+      allowLoopback: this.allowLoopback,
+      requireHttps: !this.allowLoopback,
+    });
   }
 
   isConfigured(): boolean {
@@ -39,46 +50,170 @@ export class LeadSenseAdapter {
   }
 
   async checkHealth(): Promise<LeadSenseHealthStatus> {
+    const checkedAt = new Date().toISOString();
     if (!this.baseUrl) {
       return {
+        state: 'unconfigured',
         configured: false,
         reachable: false,
         baseUrl: '',
         statusNote: 'Set LEADSENSE_API_URL (or configure in Agent Settings) to connect LeadSense.',
+        checkedAt,
         endpoints: { ...LEADSENSE_ENDPOINTS },
       };
     }
 
     try {
-      const res = await fetch(`${this.baseUrl}${LEADSENSE_ENDPOINTS.health}`, {
+      const res = await this.safeFetch(LEADSENSE_ENDPOINTS.health, {
         headers: this.buildHeaders(),
         signal: AbortSignal.timeout(4000),
       });
       return {
+        state: res.ok ? 'connected' : 'unavailable',
         configured: true,
         reachable: res.ok,
         baseUrl: this.baseUrl,
         statusNote: res.ok
           ? 'Connected to LeadSense API.'
           : `LeadSense responded with HTTP ${res.status}.`,
+        checkedAt,
         endpoints: { ...LEADSENSE_ENDPOINTS },
       };
     } catch (err) {
       return {
+        state: 'unavailable',
         configured: true,
         reachable: false,
         baseUrl: this.baseUrl,
         statusNote: err instanceof Error ? err.message : 'Unable to reach LeadSense server.',
+        checkedAt,
         endpoints: { ...LEADSENSE_ENDPOINTS },
       };
     }
+  }
+
+  /**
+   * Read-only live pipeline snapshot using ONLY verified LeadSense endpoints.
+   * Failed or unconfigured endpoints report null + explicit error strings
+   * so outages are never misrepresented as valid zero-value metrics.
+   */
+  async getPipelineSnapshot(): Promise<LeadSensePipelineSnapshot> {
+    const checkedAt = new Date().toISOString();
+    const health = await this.checkHealth();
+    if (!health.configured) {
+      return {
+        state: 'unconfigured',
+        health,
+        prospects: null,
+        prospectsCount: null,
+        prospectsError: 'LeadSense API URL is not configured.',
+        stageDistribution: null,
+        clientsCount: null,
+        clientsError: null,
+        remindersCount: null,
+        remindersError: null,
+        checkedAt,
+      };
+    }
+
+    if (!health.reachable) {
+      return {
+        state: 'unavailable',
+        health,
+        prospects: null,
+        prospectsCount: null,
+        prospectsError: health.statusNote,
+        stageDistribution: null,
+        clientsCount: null,
+        clientsError: health.statusNote,
+        remindersCount: null,
+        remindersError: health.statusNote,
+        checkedAt,
+      };
+    }
+
+    const [prospectsRes, clientsRes, remindersRes] = await Promise.allSettled([
+      this.listProspects(),
+      this.fetchArrayCount(LEADSENSE_ENDPOINTS.salesClients, ['clients', 'items', 'data']),
+      this.fetchArrayCount(LEADSENSE_ENDPOINTS.salesReminders, ['reminders', 'items', 'data']),
+    ]);
+
+    const prospects = prospectsRes.status === 'fulfilled' ? prospectsRes.value : null;
+    const prospectsError =
+      prospectsRes.status === 'rejected'
+        ? prospectsRes.reason instanceof Error
+          ? prospectsRes.reason.message
+          : 'Failed to load prospects.'
+        : null;
+
+    let stageDistribution: Record<string, number> | null = null;
+    if (prospects) {
+      stageDistribution = {};
+      for (const p of prospects) {
+        const stage = p.stage || 'New Prospect';
+        stageDistribution[stage] = (stageDistribution[stage] || 0) + 1;
+      }
+    }
+
+    const clientsCount = clientsRes.status === 'fulfilled' ? clientsRes.value : null;
+    const clientsError =
+      clientsRes.status === 'rejected'
+        ? clientsRes.reason instanceof Error
+          ? clientsRes.reason.message
+          : 'Failed to load clients.'
+        : null;
+
+    const remindersCount = remindersRes.status === 'fulfilled' ? remindersRes.value : null;
+    const remindersError =
+      remindersRes.status === 'rejected'
+        ? remindersRes.reason instanceof Error
+          ? remindersRes.reason.message
+          : 'Failed to load reminders.'
+        : null;
+
+    const hasPartialError = Boolean(prospectsError || clientsError || remindersError);
+    const state = hasPartialError
+      ? prospects === null && clientsCount === null && remindersCount === null
+        ? 'unavailable'
+        : 'degraded'
+      : 'connected';
+
+    return {
+      state,
+      health: { ...health, state },
+      prospects,
+      prospectsCount: prospects ? prospects.length : null,
+      prospectsError,
+      stageDistribution,
+      clientsCount,
+      clientsError,
+      remindersCount,
+      remindersError,
+      checkedAt,
+    };
+  }
+
+  private async fetchArrayCount(endpoint: string, keys: string[]): Promise<number> {
+    const res = await this.safeFetch(endpoint, {
+      headers: this.buildHeaders(),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) {
+      throw new Error(`LeadSense ${endpoint} failed (HTTP ${res.status}).`);
+    }
+    const json = (await res.json()) as Record<string, unknown> | unknown[];
+    if (Array.isArray(json)) return json.length;
+    for (const k of keys) {
+      if (Array.isArray(json[k])) return (json[k] as unknown[]).length;
+    }
+    throw new Error(`Unexpected response shape from ${endpoint}.`);
   }
 
   async listProspects(): Promise<LeadSenseProspectSummary[]> {
     if (!this.baseUrl) {
       throw new Error('LeadSense API URL is not configured.');
     }
-    const res = await fetch(`${this.baseUrl}${LEADSENSE_ENDPOINTS.prospects}`, {
+    const res = await this.safeFetch(LEADSENSE_ENDPOINTS.prospects, {
       headers: this.buildHeaders(),
       signal: AbortSignal.timeout(8000),
     });
@@ -103,7 +238,7 @@ export class LeadSenseAdapter {
     if (!this.baseUrl) {
       throw new Error('LeadSense API URL is not configured.');
     }
-    const res = await fetch(`${this.baseUrl}${LEADSENSE_ENDPOINTS.websiteIntelligence}`, {
+    const res = await this.safeFetch(LEADSENSE_ENDPOINTS.websiteIntelligence, {
       method: 'POST',
       headers: this.buildHeaders(),
       body: JSON.stringify({ url }),

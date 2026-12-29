@@ -25,22 +25,47 @@ const createTaskSchema = z.object({
   subtasks: z.array(z.string().min(1).max(200)).optional().default([]),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireApiAuth();
   if (auth.errorResponse) return auth.errorResponse;
 
+  const url = new URL(request.url);
+  const limitRaw = url.searchParams.get('limit');
+  const offsetRaw = url.searchParams.get('offset');
+  const limit = limitRaw ? Math.min(500, Math.max(1, Number.parseInt(limitRaw, 10) || 100)) : null;
+  const offset = offsetRaw ? Math.max(0, Number.parseInt(offsetRaw, 10) || 0) : 0;
+
   const repo = getRepository();
-  const [tasks, subtasks] = await Promise.all([
-    repo.list('tasks', auth.user.id, { orderBy: 'created_at', ascending: false }),
+  const [tasks, subtasks, totalCount] = await Promise.all([
+    repo.list('tasks', auth.user.id, {
+      orderBy: 'created_at',
+      ascending: false,
+      ...(limit !== null ? { limit, offset } : {}),
+    }),
     repo.list('task_subtasks', auth.user.id, { orderBy: 'sort_order', ascending: true }),
+    limit !== null && repo.count ? repo.count('tasks', auth.user.id) : Promise.resolve(null),
   ]);
+
+  const subtasksByTask = new Map<string, typeof subtasks>();
+  for (const s of subtasks) {
+    const arr = subtasksByTask.get(s.task_id);
+    if (arr) arr.push(s);
+    else subtasksByTask.set(s.task_id, [s]);
+  }
 
   const enriched = tasks.map((task) => ({
     ...task,
-    subtasks: subtasks.filter((s) => s.task_id === task.id),
+    subtasks: subtasksByTask.get(task.id) || [],
   }));
+  const total = totalCount ?? enriched.length;
 
-  return NextResponse.json({ tasks: enriched });
+  return NextResponse.json({
+    tasks: enriched,
+    total,
+    limit,
+    offset,
+    hasMore: limit !== null ? offset + enriched.length < total : false,
+  });
 }
 
 export async function POST(request: Request) {

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 import {
   arcModelRequestSchema,
@@ -19,11 +21,194 @@ export interface RouteCandidate {
   reason: string;
 }
 
-const usageHistory: UsageMetricRecord[] = [];
-const MAX_USAGE_HISTORY = 200;
+export interface DailyAiBudgetConfig {
+  maxRequests?: number;
+  maxTokens?: number;
+}
 
-export function getRecentModelUsage(limit = 30): UsageMetricRecord[] {
-  return usageHistory.slice(-limit).reverse();
+export class AiBudgetExceededError extends Error {
+  public readonly userId: string;
+  public readonly limitKind: 'requests' | 'tokens';
+  public readonly used: number;
+  public readonly limit: number;
+
+  constructor(userId: string, limitKind: 'requests' | 'tokens', used: number, limit: number) {
+    super(
+      `Daily AI ${limitKind} budget exceeded for user (${used}/${limit}). Adjust ARC_AI_DAILY_${limitKind === 'requests' ? 'REQUEST' : 'TOKEN'}_LIMIT or wait until UTC midnight.`
+    );
+    this.name = 'AiBudgetExceededError';
+    this.userId = userId;
+    this.limitKind = limitKind;
+    this.used = used;
+    this.limit = limit;
+  }
+}
+
+const MAX_USAGE_HISTORY_PER_USER = 200;
+const MAX_TOTAL_USAGE_HISTORY = 2000;
+const usageCacheByFile = new Map<string, UsageMetricRecord[]>();
+
+function getUsageStoreFile(): string {
+  const dir = process.env.ARC_DATA_DIR || path.join(/*turbopackIgnore: true*/ process.cwd(), '.arc-data');
+  return path.join(/*turbopackIgnore: true*/ dir, 'ai-usage.json');
+}
+
+function loadUsageHistory(): UsageMetricRecord[] {
+  const file = getUsageStoreFile();
+  const cached = usageCacheByFile.get(file);
+  if (cached) return cached;
+  try {
+    const raw = fs.readFileSync(/*turbopackIgnore: true*/ file, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    const rows = Array.isArray(parsed) ? (parsed as UsageMetricRecord[]) : [];
+    usageCacheByFile.set(file, rows);
+    return rows;
+  } catch {
+    const empty: UsageMetricRecord[] = [];
+    usageCacheByFile.set(file, empty);
+    return empty;
+  }
+}
+
+function persistUsageHistory(rows: UsageMetricRecord[]): void {
+  const file = getUsageStoreFile();
+  usageCacheByFile.set(file, rows);
+  try {
+    fs.mkdirSync(/*turbopackIgnore: true*/ path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(/*turbopackIgnore: true*/ tmp, JSON.stringify(rows, null, 2), 'utf8');
+    fs.renameSync(/*turbopackIgnore: true*/ tmp, /*turbopackIgnore: true*/ file);
+  } catch {
+    // Non-fatal in read-only serverless filesystems; in-memory cache still tracks usage.
+  }
+}
+
+export function recordModelUsageMetric(entry: UsageMetricRecord): void {
+  const rows = loadUsageHistory();
+  rows.push(entry);
+
+  // Enforce per-user and global bounds so storage cannot grow unboundedly
+  if (entry.userId) {
+    let userCount = 0;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].userId === entry.userId) {
+        userCount += 1;
+        if (userCount > MAX_USAGE_HISTORY_PER_USER) {
+          rows.splice(i, 1);
+        }
+      }
+    }
+  }
+  if (rows.length > MAX_TOTAL_USAGE_HISTORY) {
+    rows.splice(0, rows.length - MAX_TOTAL_USAGE_HISTORY);
+  }
+  persistUsageHistory(rows);
+}
+
+export function estimateTokenCount(text: string): number {
+  if (!text) return 0;
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+export function assertUserAiBudget(userId?: string, override?: DailyAiBudgetConfig): void {
+  if (!userId) return;
+  const budget = resolveDailyBudget(override);
+  const todayTotals = getUserDailyUsageTotals(userId);
+  if (budget.maxRequests > 0 && todayTotals.requests >= budget.maxRequests) {
+    throw new AiBudgetExceededError(userId, 'requests', todayTotals.requests, budget.maxRequests);
+  }
+  if (budget.maxTokens > 0 && todayTotals.tokens >= budget.maxTokens) {
+    throw new AiBudgetExceededError(userId, 'tokens', todayTotals.tokens, budget.maxTokens);
+  }
+}
+
+function resolveDailyBudget(override?: DailyAiBudgetConfig): {
+  maxRequests: number;
+  maxTokens: number;
+} {
+  const envReq = Number(process.env.ARC_AI_DAILY_REQUEST_LIMIT);
+  const envTok = Number(process.env.ARC_AI_DAILY_TOKEN_LIMIT);
+  return {
+    maxRequests:
+      override?.maxRequests !== undefined
+        ? override.maxRequests
+        : Number.isFinite(envReq) && envReq >= 0
+          ? envReq
+          : 500,
+    maxTokens:
+      override?.maxTokens !== undefined
+        ? override.maxTokens
+        : Number.isFinite(envTok) && envTok >= 0
+          ? envTok
+          : 250_000,
+  };
+}
+
+function getUserDailyUsageTotals(userId: string, nowIso = new Date().toISOString()) {
+  const dayPrefix = nowIso.slice(0, 10);
+  const rows = loadUsageHistory();
+  let requests = 0;
+  let tokens = 0;
+  for (const u of rows) {
+    if (u.userId === userId && u.timestamp.startsWith(dayPrefix)) {
+      requests += 1;
+      tokens += u.totalTokens;
+    }
+  }
+  return { requests, tokens, day: dayPrefix };
+}
+
+export function getRecentModelUsage(limit = 30, userId?: string): UsageMetricRecord[] {
+  const rows = loadUsageHistory();
+  const scoped = userId ? rows.filter((u) => u.userId === userId) : rows;
+  return scoped.slice(-limit).reverse();
+}
+
+export function getUsageDashboardSummary(userId?: string) {
+  const rows = loadUsageHistory();
+  const scoped = userId ? rows.filter((u) => u.userId === userId) : rows;
+  const byModel = new Map<
+    string,
+    { provider: string; model: string; requests: number; totalTokens: number; estimatedCostUsd: number }
+  >();
+  let totalTokens = 0;
+  let totalCostUsd = 0;
+  for (const u of scoped) {
+    totalTokens += u.totalTokens;
+    totalCostUsd += u.estimatedCostUsd;
+    const key = `${u.provider}/${u.model}`;
+    const existing = byModel.get(key) || {
+      provider: u.provider,
+      model: u.model,
+      requests: 0,
+      totalTokens: 0,
+      estimatedCostUsd: 0,
+    };
+    existing.requests += 1;
+    existing.totalTokens += u.totalTokens;
+    existing.estimatedCostUsd += u.estimatedCostUsd;
+    byModel.set(key, existing);
+  }
+  const budget = resolveDailyBudget();
+  const todayTotals = userId ? getUserDailyUsageTotals(userId) : null;
+  return {
+    scope: userId ? 'user' : 'process',
+    totalRequests: scoped.length,
+    totalTokens,
+    estimatedCostUsd: Number(totalCostUsd.toFixed(6)),
+    historyLimit: MAX_USAGE_HISTORY_PER_USER,
+    dailyBudget: {
+      maxRequests: budget.maxRequests,
+      maxTokens: budget.maxTokens,
+      usedRequestsToday: todayTotals?.requests ?? 0,
+      usedTokensToday: todayTotals?.tokens ?? 0,
+    },
+    byModel: Array.from(byModel.values()).sort((a, b) => b.requests - a.requests),
+    configuredProviders: Object.entries(PROVIDER_ADAPTERS)
+      .filter(([, adapter]) => adapter.isConfigured())
+      .map(([id]) => id),
+    recent: getRecentModelUsage(15, userId),
+  };
 }
 
 export function selectModelRoute(
@@ -113,11 +298,17 @@ export async function routeAndCompleteModel(
   options?: {
     adapters?: Record<ModelProviderId, ModelProviderAdapter>;
     maxRetriesPerProvider?: number;
+    userId?: string;
+    dailyBudget?: DailyAiBudgetConfig;
   }
 ): Promise<ArcModelResponse> {
   const req = arcModelRequestSchema.parse(rawReq);
   const adapters = options?.adapters || PROVIDER_ADAPTERS;
   const maxRetries = options?.maxRetriesPerProvider ?? 1;
+  const userId = options?.userId;
+
+  assertUserAiBudget(userId, options?.dailyBudget);
+
   const route = selectModelRoute(req, adapters);
 
   if (route.length === 0) {
@@ -150,7 +341,8 @@ export async function routeAndCompleteModel(
           ...res,
           fallbackUsed: i > 0,
         };
-        usageHistory.push({
+        recordModelUsageMetric({
+          userId,
           timestamp: new Date().toISOString(),
           provider: candidate.provider,
           model: result.model,
@@ -160,9 +352,6 @@ export async function routeAndCompleteModel(
           estimatedCostUsd: result.usage?.estimatedCostUsd ?? 0,
           latencyMs: result.latencyMs,
         });
-        if (usageHistory.length > MAX_USAGE_HISTORY) {
-          usageHistory.splice(0, usageHistory.length - MAX_USAGE_HISTORY);
-        }
         return result;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Provider call failed';
@@ -177,7 +366,11 @@ export async function routeAndCompleteModel(
 export async function routeAndCompleteStructuredJson<T>(
   rawReq: ArcModelRequest,
   schema: z.ZodType<T>,
-  options?: { adapters?: Record<ModelProviderId, ModelProviderAdapter> }
+  options?: {
+    adapters?: Record<ModelProviderId, ModelProviderAdapter>;
+    userId?: string;
+    dailyBudget?: DailyAiBudgetConfig;
+  }
 ): Promise<{ data: T; response: ArcModelResponse }> {
   const response = await routeAndCompleteModel({ ...rawReq, requireJson: true }, options);
   const trimmed = response.content.trim();

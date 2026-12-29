@@ -217,10 +217,10 @@ export default function VaultPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filtered.map((n, idx) => (
-            <StaggerItem key={n.id} index={idx}>
+            <StaggerItem key={n.id} index={idx} className="min-w-0">
               <Card
                 interactive
-                className={`space-y-3 h-full ${
+                className={`space-y-3 h-full min-w-0 overflow-hidden ${
                   n.is_pinned ? 'border-[var(--arc-accent)]/60' : ''
                 }`}
               >
@@ -267,9 +267,11 @@ export default function VaultPage() {
                   href={n.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-[var(--arc-accent-text)] hover:underline"
+                  className="flex max-w-full min-w-0 items-center gap-1 text-xs text-[var(--arc-accent-text)] hover:underline"
+                  title={n.url}
                 >
-                  <ExternalLink className="h-3.5 w-3.5" /> {n.url}
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{n.url}</span>
                 </a>
               )}
 

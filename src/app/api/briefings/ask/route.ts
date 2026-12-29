@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/session';
+import {
+  AiBudgetExceededError,
+  assertUserAiBudget,
+  estimateTokenCount,
+  recordModelUsageMetric,
+} from '@/models/router';
 import { getAiProvider } from '@/lib/ai/provider';
 import { cleanTextForSpeech } from '@/lib/ai/speech-cleaner';
 import { isAiConfigured } from '@/lib/config';
@@ -154,32 +160,45 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    assertUserAiBudget(auth.user.id);
     const provider = getAiProvider();
-    const completion = await provider.complete({
-      temperature: 0.2,
-      messages: [
-        {
-          role: 'system',
-          content: [
-            'You are ARC, the user’s private executive assistant.',
-            'Answer the user’s question strictly using the saved ARC briefing report below.',
-            'Rules:',
-            '- NEVER invent events, tasks, completions, emails, or study minutes not present in the report.',
-            '- Never claim a scheduled calendar event was attended or completed unless explicitly recorded.',
-            '- Be direct, clear, concise, and avoid Markdown formatting.',
-            '',
-            `Report Title: ${report.title}`,
-            `Report Date: ${report.report_date} (${report.timezone})`,
-            `Recommended First Priority: ${report.recommended_first_priority}`,
-            `Summary: ${report.summary_text}`,
-            `Structured Data: ${JSON.stringify(report.sections)}`,
-          ].join('\n'),
-        },
-        {
-          role: 'user',
-          content: parsed.data.question,
-        },
-      ],
+    const startedAt = Date.now();
+    const messages = [
+      {
+        role: 'system' as const,
+        content: [
+          'You are ARC, the user’s private executive assistant.',
+          'Answer the user’s question strictly using the saved ARC briefing report below.',
+          'Rules:',
+          '- NEVER invent events, tasks, completions, emails, or study minutes not present in the report.',
+          '- Never claim a scheduled calendar event was attended or completed unless explicitly recorded.',
+          '- Be direct, clear, concise, and avoid Markdown formatting.',
+          '',
+          `Report Title: ${report.title}`,
+          `Report Date: ${report.report_date} (${report.timezone})`,
+          `Recommended First Priority: ${report.recommended_first_priority}`,
+          `Summary: ${report.summary_text}`,
+          `Structured Data: ${JSON.stringify(report.sections)}`,
+        ].join('\n'),
+      },
+      {
+        role: 'user' as const,
+        content: parsed.data.question,
+      },
+    ];
+    const completion = await provider.complete({ temperature: 0.2, messages });
+    const promptTok = estimateTokenCount(messages.map((m) => m.content).join('\n'));
+    const completionTok = estimateTokenCount(completion.content);
+    recordModelUsageMetric({
+      userId: auth.user.id,
+      timestamp: new Date().toISOString(),
+      provider: 'groq',
+      model: completion.model || 'groq',
+      promptTokens: promptTok,
+      completionTokens: completionTok,
+      totalTokens: promptTok + completionTok,
+      estimatedCostUsd: 0,
+      latencyMs: Date.now() - startedAt,
     });
 
     const answer = completion.content.trim();
@@ -193,7 +212,7 @@ export async function POST(req: NextRequest) {
       usedAi: true,
       warning: null,
     });
-  } catch {
+  } catch (err) {
     const fallback = answerBriefingQuestionDeterministic(
       report,
       parsed.data.question
@@ -202,7 +221,10 @@ export async function POST(req: NextRequest) {
       answer: fallback,
       speechText: cleanTextForSpeech(fallback, { maxLength: 1000 }),
       usedAi: false,
-      warning: 'AI provider unavailable; answered directly from saved briefing records.',
+      warning:
+        err instanceof AiBudgetExceededError
+          ? `${err.message} Answered directly from saved briefing records.`
+          : 'AI provider unavailable; answered directly from saved briefing records.',
     });
   }
 }

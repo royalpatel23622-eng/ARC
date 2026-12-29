@@ -1,8 +1,16 @@
+export type LeadSenseConnectionState =
+  | 'connected'
+  | 'unconfigured'
+  | 'unavailable'
+  | 'degraded';
+
 export interface LeadSenseHealthStatus {
+  state: LeadSenseConnectionState;
   configured: boolean;
   reachable: boolean;
   baseUrl: string;
   statusNote: string;
+  checkedAt: string;
   endpoints: {
     health: string;
     opportunities: string;
@@ -24,6 +32,20 @@ export interface LeadSenseProspectSummary {
   stage: string;
   email?: string;
   phone?: string;
+}
+
+export interface LeadSensePipelineSnapshot {
+  state: LeadSenseConnectionState;
+  health: LeadSenseHealthStatus;
+  prospects: LeadSenseProspectSummary[] | null;
+  prospectsCount: number | null;
+  prospectsError: string | null;
+  stageDistribution: Record<string, number> | null;
+  clientsCount: number | null;
+  clientsError: string | null;
+  remindersCount: number | null;
+  remindersError: string | null;
+  checkedAt: string;
 }
 
 export interface LeadSenseWebsiteAuditResult {

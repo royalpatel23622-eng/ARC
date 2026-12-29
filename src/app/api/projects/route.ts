@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/session';
 import { getRepository } from '@/lib/db';
-import { calculateProjectProgress } from '@/lib/domain/calculations';
+import { getTodayDateStr } from '@/lib/domain/calculations';
 import { PROJECT_WORKSPACE_STARTERS } from '@/lib/domain/presets';
+import { buildFounderCommandSummary } from '@/lib/domain/project-intelligence';
 
 const createProjectSchema = z.object({
   action: z.enum(['create', 'load_starters']).optional().default('create'),
@@ -17,37 +18,100 @@ const createProjectSchema = z.object({
   decisions_log: z.string().max(4000).optional().default(''),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireApiAuth();
   if (auth.errorResponse) return auth.errorResponse;
 
+  const url = new URL(request.url);
+  const limitRaw = url.searchParams.get('limit');
+  const offsetRaw = url.searchParams.get('offset');
+  const overrideTaskId = url.searchParams.get('overrideTaskId') || null;
+  const limit = limitRaw ? Math.min(200, Math.max(1, Number.parseInt(limitRaw, 10) || 50)) : null;
+  const offset = offsetRaw ? Math.max(0, Number.parseInt(offsetRaw, 10) || 0) : 0;
+
   const repo = getRepository();
-  const [projects, milestones, tasks, documents, transactions] = await Promise.all([
+  const profile = await repo.getOrCreateProfile(auth.user.id, auth.user.email);
+  const todayStr = getTodayDateStr(profile.timezone || 'Asia/Kolkata');
+
+  const [projects, milestones, tasks, documents, transactions, studySessions] = await Promise.all([
     repo.list('projects', auth.user.id, { orderBy: 'created_at', ascending: false }),
     repo.list('milestones', auth.user.id, { orderBy: 'sort_order', ascending: true }),
     repo.list('tasks', auth.user.id),
     repo.list('project_documents', auth.user.id),
     repo.list('transactions', auth.user.id),
+    repo.list('study_sessions', auth.user.id),
   ]);
 
-  const enriched = projects.map((project) => {
-    const projectTx = transactions.filter((t) => t.project_id === project.id);
-    const totalIncome = projectTx
-      .filter((t) => t.type === 'income')
-      .reduce((s, t) => s + Number(t.amount), 0);
-    const totalExpense = projectTx
-      .filter((t) => t.type === 'expense')
-      .reduce((s, t) => s + Number(t.amount), 0);
-    return {
-      ...project,
-      progress: calculateProjectProgress(project, milestones, tasks),
-      milestones: milestones.filter((m) => m.project_id === project.id),
-      documents: documents.filter((d) => d.project_id === project.id),
-      finance: { totalIncome, totalExpense },
-    };
+  const { enrichedProjects, summary } = buildFounderCommandSummary({
+    projects,
+    milestones,
+    tasks,
+    transactions,
+    studySessions,
+    todayStr,
+    overrideTaskId,
   });
 
-  return NextResponse.json({ projects: enriched });
+  // Index milestones & documents once in O(N)
+  const milestonesByProject = new Map<string, typeof milestones>();
+  for (const m of milestones) {
+    if (!m.project_id) continue;
+    const list = milestonesByProject.get(m.project_id);
+    if (list) list.push(m);
+    else milestonesByProject.set(m.project_id, [m]);
+  }
+  const docsByProject = new Map<string, typeof documents>();
+  for (const d of documents) {
+    const list = docsByProject.get(d.project_id);
+    if (list) list.push(d);
+    else docsByProject.set(d.project_id, [d]);
+  }
+
+  const allEnriched = enrichedProjects.map((ep) => ({
+    ...ep.project,
+    template: ep.template,
+    templateLabel: ep.templateLabel,
+    enabledSections: ep.enabledSections,
+    health: ep.health,
+    progress: ep.metrics.progress,
+    productivity: {
+      recordedTaskMinutes: ep.metrics.recordedTaskMinutes,
+      recordedSessionMinutes: ep.metrics.recordedSessionMinutes,
+      totalRecordedMinutes: ep.metrics.totalRecordedMinutes,
+      openTasksCount: ep.metrics.openTasksCount,
+      lastActivityAt: ep.metrics.lastActivityAt,
+    },
+    milestones: milestonesByProject.get(ep.project.id) || [],
+    documents: docsByProject.get(ep.project.id) || [],
+    finance: {
+      totalIncome: ep.metrics.totalIncome,
+      totalExpense: ep.metrics.totalExpense,
+      netCashflow: ep.metrics.netCashflow,
+    },
+  }));
+
+  const paginated = limit !== null ? allEnriched.slice(offset, offset + limit) : allEnriched;
+
+  return NextResponse.json({
+    projects: paginated,
+    total: allEnriched.length,
+    limit,
+    offset,
+    hasMore: limit !== null ? offset + paginated.length < allEnriched.length : false,
+    founderSummary: {
+      totalActiveProjects: summary.totalActiveProjects,
+      healthCounts: summary.healthCounts,
+      attentionProjectIds: summary.attentionProjects.map((p) => p.project.id),
+      upcomingMilestones: summary.upcomingMilestones,
+      overdueDeliverables: summary.overdueDeliverables,
+      pendingBlockers: summary.pendingBlockers,
+      totalRecordedProjectMinutes: summary.totalRecordedProjectMinutes,
+      totalProjectIncome: summary.totalProjectIncome,
+      totalProjectExpense: summary.totalProjectExpense,
+    },
+    topNextTasks: summary.topRecommendations,
+    todayStr,
+  });
 }
 
 export async function POST(request: Request) {

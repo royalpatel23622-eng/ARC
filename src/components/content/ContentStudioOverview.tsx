@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -81,9 +82,12 @@ export function ContentStudioOverview({
         <section className="lg:col-span-8 relative overflow-hidden rounded-[24px] border border-[var(--arc-border)] bg-gradient-to-br from-[#fdf3df] via-[#fbf5e8] to-[#f4e4c4] dark:from-[#2b241c] dark:via-[#23201c] dark:to-[#1d1a17] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-4 shadow-[var(--arc-shadow)]">
           {/* Decorative Director ARC WebP Illustration */}
           <div className="shrink-0 self-center sm:self-end -mb-2 sm:-mb-6 sm:-ml-2 w-40 sm:w-56 md:w-64">
-            <img
+            <Image
               src="/images/content-studio/director-arc.webp"
               alt="Director ARC in studio chair with megaphone and clapperboard"
+              width={256}
+              height={256}
+              unoptimized
               className="h-auto w-full object-contain select-none drop-shadow-[0_12px_20px_rgba(92,54,22,0.22)]"
             />
           </div>
@@ -139,10 +143,13 @@ export function ContentStudioOverview({
         {/* Right: Next Up Card */}
         <section className="arc-bento-card lg:col-span-4 p-5 flex flex-col justify-between gap-3">
           <div className="flex items-center gap-4 my-auto">
-            <img
+            <Image
               src="/images/content-studio/icons/scheduled.webp"
               alt=""
               aria-hidden="true"
+              width={96}
+              height={96}
+              unoptimized
               className="h-20 w-20 sm:h-24 sm:w-24 object-contain shrink-0 select-none"
             />
             <div className="min-w-0 space-y-1">
@@ -207,10 +214,13 @@ export function ContentStudioOverview({
                   )}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <img
+                    <Image
                       src={st.iconPath}
                       alt=""
                       aria-hidden="true"
+                      width={44}
+                      height={44}
+                      unoptimized
                       className={cn('h-10 w-10 sm:h-11 sm:w-11 object-contain shrink-0', animClass)}
                     />
                     <span className="text-xs font-bold text-[var(--arc-text)] truncate">
@@ -364,10 +374,13 @@ export function ContentStudioOverview({
                   className="arc-spring-btn flex items-center justify-between gap-2 rounded-2xl border border-[var(--arc-border)] bg-[var(--arc-bg)]/65 p-3 text-left hover:border-[var(--arc-accent)] cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <img
+                    <Image
                       src={tool.icon}
                       alt=""
                       aria-hidden="true"
+                      width={44}
+                      height={44}
+                      unoptimized
                       className="h-11 w-11 object-contain shrink-0"
                     />
                     <span className="text-xs font-bold leading-snug text-[var(--arc-text)]">

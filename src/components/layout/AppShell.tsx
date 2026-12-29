@@ -21,10 +21,13 @@ import {
   Download,
   FileText,
   Film,
+  FolderKanban,
   Grid2x2,
   History,
   Home,
   Library,
+  Lightbulb,
+  Loader2,
   LogOut,
   MessageSquare,
   Moon,
@@ -41,6 +44,7 @@ import {
   X,
 } from 'lucide-react';
 import { QuickCaptureModal } from '@/components/QuickCaptureModal';
+import { performSignOutRequest } from '@/lib/auth/logout-client';
 import { StudyMiniTimer } from '@/components/study/StudyMiniTimer';
 import { ArcLogo } from '@/components/brand/ArcLogo';
 import { PageTransition } from '@/components/motion/MotionPrimitives';
@@ -78,6 +82,7 @@ const MORE_GROUPS: Array<{ title: string; items: NavItem[] }> = [
   {
     title: 'Command & OS',
     items: [
+      { href: '/chief-of-staff', label: 'Chief of Staff', shortcut: 'Ctrl+Alt+J', icon: Brain },
       { href: '/agent', label: 'Live Agent OS', icon: Bot },
       { href: '/briefings', label: 'Daily Briefings', icon: FileText },
       { href: '/tasks', label: 'Task History', icon: History },
@@ -89,7 +94,9 @@ const MORE_GROUPS: Array<{ title: string; items: NavItem[] }> = [
   {
     title: 'Workspaces',
     items: [
+      { href: '/projects', label: 'Projects', shortcut: 'Ctrl+Alt+P', icon: FolderKanban },
       { href: '/business', label: 'Business · Desk', icon: Briefcase },
+      { href: '/ideas', label: 'Idea Incubator', shortcut: 'Ctrl+Alt+I', icon: Lightbulb },
       { href: '/progress', label: 'Progress · Ledger', icon: TrendingUp },
       { href: '/finance', label: 'Finance · Capital', icon: Wallet },
       { href: '/network', label: 'Network CRM', icon: Users },
@@ -151,6 +158,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const signOutInFlightRef = useRef(false);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const navPillRef = useRef<HTMLDivElement | null>(null);
@@ -249,6 +259,63 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (pathname !== '/content') {
           router.push('/content');
         }
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'i'
+      ) {
+        if (isEditingText || e.repeat) return;
+        e.preventDefault();
+        router.push('/ideas');
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'f'
+      ) {
+        if (isEditingText || e.repeat) return;
+        e.preventDefault();
+        setSearchOpen(false);
+        setMoreOpen(false);
+        setNotifOpen(false);
+        if (pathname === '/') {
+          window.dispatchEvent(new CustomEvent('arc:start-focus'));
+        } else {
+          router.push('/?focus=1');
+        }
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'p'
+      ) {
+        if (isEditingText || e.repeat) return;
+        e.preventDefault();
+        setSearchOpen(false);
+        setMoreOpen(false);
+        setNotifOpen(false);
+        if (pathname !== '/projects') {
+          router.push('/projects');
+        }
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'j'
+      ) {
+        if (isEditingText || e.repeat) return;
+        e.preventDefault();
+        router.push('/chief-of-staff');
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'b'
+      ) {
+        if (isEditingText || e.repeat) return;
+        e.preventDefault();
+        router.push('/briefings');
       } else if (e.altKey && e.key.toLowerCase() === 'n') {
         if (isEditingText || e.repeat) return;
         e.preventDefault();
@@ -413,10 +480,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const handleSignOut = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    showToast({ title: 'Session locked', tone: 'neutral' });
-    router.push('/login');
-    router.refresh();
+    if (signOutInFlightRef.current) return;
+    signOutInFlightRef.current = true;
+    setSigningOut(true);
+    setSignOutError(null);
+
+    try {
+      const result = await performSignOutRequest();
+      if (!result.ok) {
+        const msg =
+          result.error || 'Could not terminate your session right now. Please retry.';
+        setSignOutError(msg);
+        showToast({
+          title: 'Could not lock session',
+          description: msg,
+          tone: 'red',
+          durationMs: 6000,
+        });
+        return;
+      }
+
+      setMoreOpen(false);
+      showToast({ title: 'Session locked', tone: 'neutral' });
+      router.push('/login');
+      router.refresh();
+    } finally {
+      signOutInFlightRef.current = false;
+      setSigningOut(false);
+    }
   };
 
   const navigateFromMenu = (href: string) => {
@@ -443,7 +534,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     {
       id: 'cmd-focus',
       label: 'Start Focus Mode',
-      hint: 'Distraction-free timer',
+      hint: 'Ctrl+Alt+F',
       icon: BookOpen,
       run: () => {
         setSearchOpen(false);
@@ -515,6 +606,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       },
     },
     {
+      id: 'cmd-projects',
+      label: 'Open Projects',
+      hint: 'Ctrl+Alt+P',
+      icon: FolderKanban,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/projects');
+      },
+    },
+    {
       id: 'cmd-content-studio',
       label: 'Open Content Studio',
       hint: 'Ctrl+Alt+Y',
@@ -522,6 +623,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       run: () => {
         setSearchOpen(false);
         router.push('/content');
+      },
+    },
+    {
+      id: 'cmd-chief-of-staff',
+      label: 'Open Chief of Staff',
+      hint: 'Ctrl+Alt+J',
+      icon: Brain,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/chief-of-staff');
+      },
+    },
+    {
+      id: 'cmd-daily-briefing',
+      label: 'Open Daily Briefing',
+      hint: 'Ctrl+Alt+B',
+      icon: FileText,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/briefings');
+      },
+    },
+    {
+      id: 'cmd-idea-incubator',
+      label: 'Open Idea Incubator',
+      hint: 'Ctrl+Alt+I',
+      icon: Lightbulb,
+      run: () => {
+        setSearchOpen(false);
+        router.push('/ideas');
       },
     },
     {
@@ -914,12 +1045,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <button
               type="button"
-              onClick={handleSignOut}
-              aria-label="Lock ARC"
-              title="Lock session"
-              className="arc-liquid-glass-pill hidden sm:flex h-10 w-10 items-center justify-center rounded-full text-[var(--arc-danger)] hover:bg-[var(--arc-danger-soft)] transition-all active:scale-[0.95] cursor-pointer"
+              onClick={() => void handleSignOut()}
+              disabled={signingOut}
+              aria-label={signingOut ? 'Locking ARC session' : 'Lock ARC'}
+              aria-busy={signingOut}
+              title={signingOut ? 'Locking session…' : 'Lock session'}
+              className="arc-liquid-glass-pill hidden sm:flex h-10 w-10 items-center justify-center rounded-full text-[var(--arc-danger)] hover:bg-[var(--arc-danger-soft)] transition-all active:scale-[0.95] disabled:opacity-60 disabled:cursor-wait cursor-pointer"
             >
-              <LogOut className="h-4 w-4" />
+              {signingOut ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4" />
+              )}
             </button>
 
             {/* Mobile More Button */}
@@ -1252,13 +1389,52 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
               <button
                 type="button"
-                onClick={handleSignOut}
-                className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-full border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] text-sm font-semibold text-[var(--arc-danger)] cursor-pointer"
+                onClick={() => void handleSignOut()}
+                disabled={signingOut}
+                aria-busy={signingOut}
+                className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-full border border-[var(--arc-danger)]/40 bg-[var(--arc-danger-soft)] text-sm font-semibold text-[var(--arc-danger)] disabled:opacity-60 disabled:cursor-wait cursor-pointer"
               >
-                <LogOut className="h-4 w-4" />
-                Lock Session
+                {signingOut ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Locking Session…
+                  </>
+                ) : (
+                  <>
+                    <LogOut className="h-4 w-4" />
+                    Lock Session
+                  </>
+                )}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Non-blocking Retry Banner when logout fails (keeps user on current page until session actually ends) */}
+      {signOutError && (
+        <div
+          role="alert"
+          className="fixed inset-x-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] sm:inset-x-auto sm:bottom-5 sm:right-5 z-[65] sm:max-w-sm rounded-2xl border border-[var(--arc-danger)]/40 bg-[var(--arc-surface-elevated)] p-3.5 shadow-xl"
+        >
+          <p className="text-xs font-semibold text-[var(--arc-danger)]">Logout did not complete</p>
+          <p className="mt-0.5 text-[11px] text-[var(--arc-text-secondary)]">{signOutError}</p>
+          <div className="mt-2.5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setSignOutError(null)}
+              className="rounded-full px-3 py-1 text-[11px] font-medium text-[var(--arc-text-muted)] hover:text-[var(--arc-text)] cursor-pointer"
+            >
+              Dismiss
+            </button>
+            <button
+              type="button"
+              disabled={signingOut}
+              onClick={() => void handleSignOut()}
+              className="rounded-full bg-[var(--arc-danger)] px-3.5 py-1 text-[11px] font-semibold text-white disabled:opacity-60 cursor-pointer"
+            >
+              {signingOut ? 'Retrying…' : 'Retry Logout'}
+            </button>
           </div>
         </div>
       )}

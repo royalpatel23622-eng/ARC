@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { ExternalLink, Users } from 'lucide-react';
 import {
@@ -169,10 +170,13 @@ export function PublishedTab({
   if (published.length === 0) {
     return (
       <div className="arc-bento-card p-10 text-center space-y-2.5">
-        <img
+        <Image
           src="/images/content-studio/icons/published.webp"
           alt=""
           aria-hidden="true"
+          width={64}
+          height={64}
+          unoptimized
           className="mx-auto h-16 w-16 object-contain"
         />
         <h3 className="font-editorial text-xl font-medium">No published episodes yet</h3>

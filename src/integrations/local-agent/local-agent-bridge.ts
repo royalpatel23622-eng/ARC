@@ -43,20 +43,54 @@ export class LocalAgentBridge {
   private readonly baseUrl: string;
   private readonly pairingToken: string;
   private readonly expectedFingerprint: string | null;
+  private readonly ownerUserId?: string;
+  private readonly configuredOwnerId?: string;
+  private readonly deviceId?: string;
 
-  constructor(options?: { port?: number; token?: string }) {
+  constructor(options?: { port?: number; token?: string; ownerUserId?: string; deviceId?: string }) {
     const port = options?.port ?? (Number(process.env.ARC_LOCAL_AGENT_PORT) || 47821);
     this.baseUrl = `http://127.0.0.1:${port}`;
     this.pairingToken = (options?.token || process.env.ARC_LOCAL_AGENT_TOKEN || '').trim();
+    // Strictly preserve the caller's authenticated userId — NEVER substitute ARC_LOCAL_AGENT_OWNER_ID
+    this.ownerUserId = options?.ownerUserId?.trim() || undefined;
+    this.configuredOwnerId = process.env.ARC_LOCAL_AGENT_OWNER_ID?.trim() || undefined;
+    this.deviceId = options?.deviceId?.trim() || process.env.ARC_LOCAL_AGENT_DEVICE_ID?.trim() || undefined;
     this.expectedFingerprint = this.pairingToken
       ? crypto.createHash('sha256').update(this.pairingToken).digest('hex').slice(0, 12)
       : null;
   }
 
+  private checkOwnership(): { ok: true } | { ok: false; error: string } {
+    if (!this.configuredOwnerId) return { ok: true };
+    if (!this.ownerUserId) {
+      return {
+        ok: false,
+        error: 'Authenticated ARC user identity is required to access the paired desktop agent.',
+      };
+    }
+    if (this.ownerUserId !== this.configuredOwnerId) {
+      return {
+        ok: false,
+        error: 'Forbidden: desktop agent is paired exclusively to a different ARC user.',
+      };
+    }
+    return { ok: true };
+  }
+
   private headers(): Record<string, string> {
+    const check = this.checkOwnership();
+    if (!check.ok) {
+      throw new Error(check.error);
+    }
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.pairingToken) {
       headers.Authorization = `Bearer ${this.pairingToken}`;
+    }
+    if (this.ownerUserId) {
+      headers['X-ARC-User-Id'] = this.ownerUserId;
+    }
+    if (this.deviceId) {
+      headers['X-ARC-Device-Id'] = this.deviceId;
     }
     return headers;
   }
@@ -81,7 +115,7 @@ export class LocalAgentBridge {
   }
 
   getChatStatus(): Promise<LocalAgentStatusDto> {
-    const key = this.baseUrl + ':' + this.expectedFingerprint;
+    const key = `${this.baseUrl}:${this.expectedFingerprint}:${this.ownerUserId || 'none'}`;
     if (cachedStatus?.key === key && cachedStatus.expires > Date.now()) return cachedStatus.value;
     const finished = stageTimer('agent status');
     const value = this.getStatus().finally(finished);
@@ -90,6 +124,23 @@ export class LocalAgentBridge {
   }
 
   async getStatus(): Promise<LocalAgentStatusDto> {
+    const ownership = this.checkOwnership();
+    if (!ownership.ok) {
+      return {
+        reachable: false,
+        paired: false,
+        pairingConfigured: Boolean(this.pairingToken),
+        baseUrl: this.baseUrl,
+        freefallInstalled: false,
+        freefallConnected: false,
+        wakeEngine: 'offline',
+        wakeActive: false,
+        microphoneEnabled: false,
+        orbState: 'sleeping',
+        emergencyStop: false,
+        lastError: ownership.error,
+      };
+    }
     try {
       const res = await fetch(`${this.baseUrl}/health`, {
         headers: this.headers(),
@@ -224,6 +275,19 @@ export class LocalAgentBridge {
   }
 
   async getDesktopHealth(): Promise<DesktopHealthSnapshot> {
+    const ownership = this.checkOwnership();
+    if (!ownership.ok) {
+      return {
+        ok: false,
+        reachable: false,
+        paired: false,
+        emergencyStop: false,
+        taskRunning: false,
+        desktop: null,
+        recentTasks: [],
+        error: ownership.error,
+      };
+    }
     try {
       const res = await fetch(`${this.baseUrl}/desktop/health`, {
         headers: this.headers(),
@@ -463,6 +527,175 @@ export class LocalAgentBridge {
         ok: false,
         error: err instanceof Error ? err.message : 'Unable to reach Windows Local Agent.',
       };
+    }
+  }
+
+  async getActivityStatus(): Promise<{ ok: boolean; status?: Record<string, unknown>; error?: string }> {
+    const ownership = this.checkOwnership();
+    if (!ownership.ok) return { ok: false, error: ownership.error };
+    try {
+      const res = await fetch(`${this.baseUrl}/activity/status`, {
+        headers: this.headers(),
+        signal: AbortSignal.timeout(2500),
+      });
+      const json = (await res.json()) as { ok?: boolean; status?: Record<string, unknown>; error?: string };
+      return res.ok ? { ok: true, status: json.status } : { ok: false, error: json.error };
+    } catch {
+      return { ok: false, error: 'Windows Local Agent unreachable.' };
+    }
+  }
+
+  async configureActivity(patch: Record<string, unknown>): Promise<{ ok: boolean; status?: Record<string, unknown>; error?: string }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/activity/configure`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(patch),
+        signal: AbortSignal.timeout(4000),
+      });
+      const json = (await res.json()) as { ok?: boolean; status?: Record<string, unknown>; error?: string };
+      return res.ok ? { ok: true, status: json.status } : { ok: false, error: json.error };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Unable to configure local activity tracker.' };
+    }
+  }
+
+  async getLocalActivityPreview(limit = 20): Promise<{
+    ok: boolean;
+    localOnly?: boolean;
+    status?: Record<string, unknown>;
+    aggregates?: Array<{
+      appName: string;
+      totalSeconds: number;
+      isIdle: boolean;
+      startedAt: string;
+      endedAt: string;
+      entryCount: number;
+      projectId?: string | null;
+      projectName?: string | null;
+      category?: string;
+      confidence?: string;
+      matchReason?: string;
+    }>;
+    recentBlocks?: Array<{
+      id: string;
+      appName: string;
+      category: string;
+      projectId: string | null;
+      projectName: string | null;
+      confidence: string;
+      matchReason: string;
+      startedAt: string;
+      endedAt: string;
+      durationSeconds: number;
+      isIdle: boolean;
+      isLocked: boolean;
+      sessionBoundary: string;
+    }>;
+    error?: string;
+  }> {
+    const ownership = this.checkOwnership();
+    if (!ownership.ok) return { ok: false, error: ownership.error };
+    try {
+      const res = await fetch(`${this.baseUrl}/activity/preview?limit=${Math.min(100, Math.max(1, limit))}`, {
+        headers: this.headers(),
+        signal: AbortSignal.timeout(3000),
+      });
+      const json = (await res.json()) as Record<string, unknown>;
+      return res.ok ? { ok: true, ...json } : { ok: false, error: String(json.error || 'Preview unavailable.') };
+    } catch {
+      return { ok: false, error: 'Windows Local Agent unreachable.' };
+    }
+  }
+
+  async clearLocalActivity(): Promise<{ ok: boolean; error?: string }> {
+    const ownership = this.checkOwnership();
+    if (!ownership.ok) return { ok: false, error: ownership.error };
+    try {
+      const res = await fetch(`${this.baseUrl}/activity/clear`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: '{}',
+        signal: AbortSignal.timeout(4000),
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false, error: 'Windows Local Agent unreachable.' };
+    }
+  }
+
+  async syncActivity(params?: {
+    sinceIso?: string;
+    aggregatesOnly?: boolean;
+    limit?: number;
+  }): Promise<{
+    ok: boolean;
+    localOnly?: boolean;
+    entries?: Array<{
+      id: string;
+      appName: string;
+      sanitizedLabel: string;
+      repoPathHint: string | null;
+      startedAt: string;
+      endedAt: string;
+      durationSeconds: number;
+      isIdle: boolean;
+    }>;
+    aggregates?: Array<{
+      appName: string;
+      totalSeconds: number;
+      isIdle: boolean;
+      startedAt?: string;
+      endedAt?: string;
+      entryCount?: number;
+      projectId?: string | null;
+      projectName?: string | null;
+      category?: string;
+      confidence?: 'high' | 'medium' | 'none';
+      matchReason?: string;
+    }>;
+    error?: string;
+  }> {
+    const ownership = this.checkOwnership();
+    if (!ownership.ok) return { ok: false, error: ownership.error };
+    try {
+      const res = await fetch(`${this.baseUrl}/activity/sync`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(params || {}),
+        signal: AbortSignal.timeout(6000),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        localOnly?: boolean;
+        entries?: Array<{
+          id: string;
+          appName: string;
+          sanitizedLabel: string;
+          repoPathHint: string | null;
+          startedAt: string;
+          endedAt: string;
+          durationSeconds: number;
+          isIdle: boolean;
+        }>;
+        aggregates?: Array<{
+          appName: string;
+          totalSeconds: number;
+          isIdle: boolean;
+          startedAt?: string;
+          endedAt?: string;
+          entryCount?: number;
+          projectId?: string | null;
+          projectName?: string | null;
+          category?: string;
+          confidence?: 'high' | 'medium' | 'none';
+          matchReason?: string;
+        }>;
+        error?: string;
+      };
+      return res.ok ? { ok: true, ...json } : { ok: false, error: json.error };
+    } catch {
+      return { ok: false, error: 'Windows Local Agent unreachable.' };
     }
   }
 }

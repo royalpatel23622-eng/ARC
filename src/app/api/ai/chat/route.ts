@@ -41,7 +41,14 @@ import {
 } from '@/lib/planner/service';
 import type { AiPendingAction } from '@/lib/types';
 import { isProviderConfigured } from '@/models/registry';
-import { listProviderHealthStatuses, routeAndCompleteModel } from '@/models/router';
+import {
+  AiBudgetExceededError,
+  assertUserAiBudget,
+  estimateTokenCount,
+  listProviderHealthStatuses,
+  recordModelUsageMetric,
+  routeAndCompleteModel,
+} from '@/models/router';
 import type { ModelProviderId } from '@/models/types';
 import { createBuiltInSkillRegistry } from '@/skills/core-skills';
 
@@ -278,7 +285,7 @@ export async function POST(request: Request) {
   if (isCapabilityQuery(parsed.data.message)) {
     const registry = createBuiltInSkillRegistry(repo);
     const [localAgent, providers] = await Promise.all([
-      new LocalAgentBridge().getStatus(),
+      new LocalAgentBridge({ ownerUserId: auth.user.id }).getStatus(),
       listProviderHealthStatuses(),
     ]);
     const content = buildCapabilitiesSummary({
@@ -304,7 +311,7 @@ export async function POST(request: Request) {
 
   const stop = isStopCommandIntent(parsed.data.message);
   if (stop || isDesktopObservationIntent(parsed.data.message)) {
-    const bridge = new LocalAgentBridge();
+    const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
     let content: string;
     if (stop) {
       const result = await bridge.stopDesktopTask('Stopped from ARC chat.');
@@ -326,7 +333,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ conversationId, userMessage: userMsg, assistantMessage: { ...assistantMessage, content } });
   }
   if (isComputerCommandIntent(parsed.data.message)) {
-    const agentStatus = await new LocalAgentBridge().getChatStatus();
+    const agentStatus = await new LocalAgentBridge({ ownerUserId: auth.user.id }).getChatStatus();
     if (!agentStatus.reachable || !agentStatus.paired || (!agentStatus.freefallInstalled && plan.kind!=='launch' && !(plan.kind==='search' && plan.chrome))) {
       const reason = !agentStatus.reachable
         ? 'Windows Local Agent is offline on 127.0.0.1. Start `local-agent` first before running desktop actions.'
@@ -463,13 +470,29 @@ ${recordHandlingRule}`;
     const complete = async (onDelta?: (raw: string) => void, signal = request.signal) => {
       let rawContent = '';
       if (preferredProvider === 'groq' && privacyMode !== 'local_only') {
+        assertUserAiBudget(auth.user.id);
         const provider = getAiProvider();
         const finished = stageTimer('groq');
+        const startedAt = Date.now();
+        const selectedModel = resolveAiModel(parsed.data.message.length < 160 && process.env.ARC_AI_SIMPLE_MODEL || profile.ai_model);
         const completion = await provider.complete({
-          model: resolveAiModel(parsed.data.message.length < 160 && process.env.ARC_AI_SIMPLE_MODEL || profile.ai_model),
+          model: selectedModel,
           messages, onDelta, signal,
         });
         finished();
+        const promptTok = estimateTokenCount(messages.map((m) => m.content).join('\n'));
+        const completionTok = estimateTokenCount(completion.content);
+        recordModelUsageMetric({
+          userId: auth.user.id,
+          timestamp: new Date().toISOString(),
+          provider: 'groq',
+          model: completion.model || selectedModel,
+          promptTokens: promptTok,
+          completionTokens: completionTok,
+          totalTokens: promptTok + completionTok,
+          estimatedCostUsd: 0,
+          latencyMs: Date.now() - startedAt,
+        });
         rawContent = completion.content;
       } else {
         const routed = await routeAndCompleteModel({
@@ -483,7 +506,7 @@ ${recordHandlingRule}`;
           temperature: 0.25,
           maxTokens: 2048,
           timeoutMs: 25000,
-        });
+        }, { userId: auth.user.id });
         rawContent = routed.content;
       }
 
@@ -507,6 +530,7 @@ ${recordHandlingRule}`;
     };
 
     if (request.headers.get('accept')?.includes('application/x-ndjson') && preferredProvider === 'groq' && privacyMode !== 'local_only') {
+      assertUserAiBudget(auth.user.id);
       const encoder = new TextEncoder();
       const disconnected = new AbortController();
       const signal = AbortSignal.any([request.signal, disconnected.signal]);
@@ -522,8 +546,15 @@ ${recordHandlingRule}`;
               sent = visible.length;
             }, signal);
             send({ result });
-          } catch {
-            if (!disconnected.signal.aborted) send({ error: 'Chat interrupted. Please retry.' });
+          } catch (streamErr) {
+            if (!disconnected.signal.aborted) {
+              send({
+                error:
+                  streamErr instanceof AiBudgetExceededError
+                    ? streamErr.message
+                    : 'Chat interrupted. Please retry.',
+              });
+            }
           } finally {
             if (!disconnected.signal.aborted) controller.close();
           }
@@ -534,6 +565,9 @@ ${recordHandlingRule}`;
     }
     return NextResponse.json(await complete());
   } catch (error) {
+    if (error instanceof AiBudgetExceededError) {
+      return NextResponse.json({ error: error.message }, { status: 429 });
+    }
     const message = error instanceof Error ? error.message : 'AI provider request failed.';
     return NextResponse.json({ error: message }, { status: 502 });
   }

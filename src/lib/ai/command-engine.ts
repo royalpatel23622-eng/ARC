@@ -1,6 +1,11 @@
 import { recordHandlingRule, untrustedRecords } from '@/lib/ai/untrusted-records';
 import { isAiConfigured } from '@/lib/config';
 import { resolveCalendarCommandOrQuery } from '@/lib/ai/calendar-intelligence';
+import {
+  assertUserAiBudget,
+  estimateTokenCount,
+  recordModelUsageMetric,
+} from '@/models/router';
 import { getAiProvider } from '@/lib/ai/provider';
 import { extractTemporalInfo } from '@/lib/ai/date-parser';
 import {
@@ -347,6 +352,7 @@ function detectAmbiguity(params: {
 }
 
 async function tryGroqStructuredInterpretation(params: {
+  userId: string;
   command: string;
   todayStr: string;
   domainHint: CommandDomain;
@@ -361,7 +367,9 @@ async function tryGroqStructuredInterpretation(params: {
   }
 
   try {
+    assertUserAiBudget(params.userId);
     const provider = getAiProvider();
+    const startedAt = Date.now();
     const res = await provider.complete({
       temperature: 0.1,
       messages: [
@@ -387,6 +395,19 @@ Return ONLY valid JSON matching:
         },
         { role: 'user', content: params.command },
       ],
+    });
+    const promptTok = estimateTokenCount(params.command) + 180;
+    const completionTok = estimateTokenCount(res.content);
+    recordModelUsageMetric({
+      userId: params.userId,
+      timestamp: new Date().toISOString(),
+      provider: 'groq',
+      model: res.model || 'groq',
+      promptTokens: promptTok,
+      completionTokens: completionTok,
+      totalTokens: promptTok + completionTok,
+      estimatedCostUsd: 0,
+      latencyMs: Date.now() - startedAt,
     });
 
     const jsonMatch = res.content.match(/\{[\s\S]*\}/);
@@ -684,6 +705,7 @@ export async function interpretNaturalCommand(params: {
 
   if (params.useAiEnhancement !== false && isAiConfigured()) {
     const aiResp = await tryGroqStructuredInterpretation({
+      userId: params.userId,
       command: rawCommand,
       todayStr,
       domainHint: domain,

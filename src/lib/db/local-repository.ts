@@ -65,7 +65,13 @@ const ALL_USER_TABLES: UserTableName[] = [
   'messaging_accounts',
   'contact_aliases',
   'messaging_history',
+  'startup_ideas',
   'automation_rules',
+  'activity_events',
+  'activity_tracking_settings',
+  'intelligence_insights',
+  'workflow_runs',
+  'chief_of_staff_settings',
 ];
 
 interface LocalStoreData {
@@ -83,19 +89,95 @@ function createEmptyStore(): LocalStoreData {
   return { profiles: [], tables };
 }
 
+export class LocalStoreCorruptionError extends Error {
+  public readonly storeFile: string;
+  public readonly quarantinePath: string | null;
+
+  constructor(storeFile: string, message: string, quarantinePath: string | null = null) {
+    super(message);
+    this.name = 'LocalStoreCorruptionError';
+    this.storeFile = storeFile;
+    this.quarantinePath = quarantinePath;
+  }
+}
+
+function parseStoreJson(raw: string): LocalStoreData {
+  const parsed = JSON.parse(raw) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new SyntaxError('Root JSON value must be an object.');
+  }
+  const obj = parsed as Partial<LocalStoreData>;
+  const empty = createEmptyStore();
+  return {
+    profiles: Array.isArray(obj.profiles) ? obj.profiles : [],
+    tables: { ...empty.tables, ...(obj.tables && typeof obj.tables === 'object' ? obj.tables : {}) },
+  };
+}
+
 let writeQueue: Promise<void> = Promise.resolve();
 
 async function readStore(storeFile = STORE_FILE): Promise<LocalStoreData> {
+  let raw: string;
   try {
-    const raw = await fs.readFile(/*turbopackIgnore: true*/ storeFile, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<LocalStoreData>;
-    const empty = createEmptyStore();
-    return {
-      profiles: Array.isArray(parsed.profiles) ? parsed.profiles : [],
-      tables: { ...empty.tables, ...(parsed.tables || {}) },
-    };
-  } catch {
-    return createEmptyStore();
+    raw = await fs.readFile(/*turbopackIgnore: true*/ storeFile, 'utf8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') {
+      // Interrupted atomic rotation check: recover from .bak if main file is missing
+      const backupFile = `${storeFile}.bak`;
+      try {
+        const backupRaw = await fs.readFile(/*turbopackIgnore: true*/ backupFile, 'utf8');
+        const recovered = parseStoreJson(backupRaw);
+        console.warn(
+          `[ARC LocalRepository] Main store missing; recovered from backup ${backupFile}.`
+        );
+        return recovered;
+      } catch (bakErr) {
+        const bakCode = (bakErr as NodeJS.ErrnoException)?.code;
+        if (bakCode === 'ENOENT') {
+          return createEmptyStore();
+        }
+        throw new LocalStoreCorruptionError(
+          storeFile,
+          `Main store missing and backup ${backupFile} is corrupted: ${bakErr instanceof Error ? bakErr.message : String(bakErr)}`
+        );
+      }
+    }
+    throw new LocalStoreCorruptionError(
+      storeFile,
+      `Failed to read local store (${code || 'unknown error'}): ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+
+  try {
+    return parseStoreJson(raw);
+  } catch (parseErr) {
+    // Preserve the corrupted file before attempting recovery from the rolling backup
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const quarantinePath = `${storeFile}.corrupt-${stamp}.bak`;
+    let savedQuarantine: string | null = null;
+    try {
+      await fs.copyFile(/*turbopackIgnore: true*/ storeFile, /*turbopackIgnore: true*/ quarantinePath);
+      savedQuarantine = quarantinePath;
+    } catch {
+      savedQuarantine = null;
+    }
+
+    const backupFile = `${storeFile}.bak`;
+    try {
+      const backupRaw = await fs.readFile(/*turbopackIgnore: true*/ backupFile, 'utf8');
+      const recovered = parseStoreJson(backupRaw);
+      console.warn(
+        `[ARC LocalRepository] Recovered store from backup after JSON corruption. Corrupt snapshot preserved at: ${savedQuarantine || 'unavailable'}`
+      );
+      return recovered;
+    } catch {
+      throw new LocalStoreCorruptionError(
+        storeFile,
+        `Local store JSON is corrupted (${parseErr instanceof Error ? parseErr.message : 'parse error'}) and no valid backup was found. Refusing to overwrite existing data.${savedQuarantine ? ` Corrupt copy saved at ${savedQuarantine}.` : ''}`,
+        savedQuarantine
+      );
+    }
   }
 }
 
@@ -103,11 +185,24 @@ async function writeStore(store: LocalStoreData, storeFile = STORE_FILE): Promis
   await fs.mkdir(/*turbopackIgnore: true*/ path.dirname(storeFile), { recursive: true });
   const payload = JSON.stringify(store, null, 2);
   const tmpFile = `${storeFile}.tmp`;
+  const backupFile = `${storeFile}.bak`;
+
   try {
     await fs.writeFile(/*turbopackIgnore: true*/ tmpFile, payload, 'utf8');
-    await fs.rename(/*turbopackIgnore: true*/ tmpFile, /*turbopackIgnore: true*/ storeFile);
+    // Atomically rotate the previous valid store into .bak (metadata rename, zero byte copy)
+    try {
+      await fs.rename(/*turbopackIgnore: true*/ storeFile, /*turbopackIgnore: true*/ backupFile);
+    } catch {
+      // Previous file may not exist yet on first write or may be transiently locked
+    }
+    try {
+      await fs.rename(/*turbopackIgnore: true*/ tmpFile, /*turbopackIgnore: true*/ storeFile);
+    } catch {
+      // Fallback for Windows/OneDrive transient file lock on atomic rename
+      await fs.writeFile(/*turbopackIgnore: true*/ storeFile, payload, 'utf8');
+      await fs.unlink(/*turbopackIgnore: true*/ tmpFile).catch(() => {});
+    }
   } catch {
-    // Fallback for Windows/OneDrive transient file lock on atomic rename
     await fs.writeFile(/*turbopackIgnore: true*/ storeFile, payload, 'utf8');
     await fs.unlink(/*turbopackIgnore: true*/ tmpFile).catch(() => {});
   }
@@ -244,7 +339,34 @@ export class LocalRepository implements ArcRepository {
       });
     }
 
+    if (options?.offset !== undefined || options?.limit !== undefined) {
+      const start = Math.max(0, options.offset ?? 0);
+      if (options.limit !== undefined) {
+        const len = Math.max(0, options.limit);
+        rows = rows.slice(start, start + len);
+      } else {
+        rows = rows.slice(start);
+      }
+    }
+
     return rows;
+  }
+
+  async count<K extends UserTableName>(
+    table: K,
+    userId: string,
+    eq?: ListOptions['eq']
+  ): Promise<number> {
+    const store = await readStore(this.storeFile);
+    let rows = (store.tables[table] as Array<TableMap[K] & { user_id: string }>).filter(
+      (row) => row.user_id === userId
+    );
+    if (eq) {
+      for (const [key, val] of Object.entries(eq)) {
+        rows = rows.filter((row) => (row as unknown as Record<string, unknown>)[key] === val);
+      }
+    }
+    return rows.length;
   }
 
   async getById<K extends UserTableName>(
@@ -411,6 +533,39 @@ export class LocalRepository implements ArcRepository {
 
       await writeStore(store, this.storeFile);
       return true;
+    });
+  }
+
+  async removeMany<K extends UserTableName>(
+    table: K,
+    userId: string,
+    ids: string[]
+  ): Promise<number> {
+    if (ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    return withWriteLock(async () => {
+      const store = await readStore(this.storeFile);
+      const rows = store.tables[table] as Array<TableMap[K] & { id: string; user_id: string }>;
+      const before = rows.length;
+      const filtered = rows.filter((r) => !(r.user_id === userId && idSet.has(r.id)));
+      const removedCount = before - filtered.length;
+      if (removedCount === 0) return 0;
+      (store.tables[table] as unknown[]) = filtered;
+
+      if (table === 'tasks') {
+        store.tables.task_subtasks = store.tables.task_subtasks.filter(
+          (s) => !(s.user_id === userId && idSet.has(s.task_id))
+        );
+      } else if (table === 'projects') {
+        store.tables.milestones = store.tables.milestones.filter(
+          (m) => !(m.user_id === userId && m.project_id && idSet.has(m.project_id))
+        );
+        store.tables.project_documents = store.tables.project_documents.filter(
+          (d) => !(d.user_id === userId && idSet.has(d.project_id))
+        );
+      }
+      await writeStore(store, this.storeFile);
+      return removedCount;
     });
   }
 

@@ -146,19 +146,24 @@ export function createBuiltInSkillRegistry(repo: ArcRepository): ArcSkillRegistr
           temperature: 0.2,
           maxTokens: 1500,
           timeoutMs: 25000,
-        });
+        }, { userId: ctx.userId });
         return {
           ok: true,
           summary: ai.content,
-          data: { provider: ai.provider, model: ai.model, usage: ai.usage },
+          data: {
+            provider: ai.provider,
+            model: ai.model,
+            usage: ai.usage,
+            independentlyVerified: false,
+          },
           evidence: [
             {
               type: 'model_synthesis',
-              label: `${ai.provider}/${ai.model}`,
-              detail: `Completed in ${ai.latencyMs}ms`,
+              label: `${ai.provider}/${ai.model} (unverified synthesis)`,
+              detail: `Completed in ${ai.latencyMs}ms. Model-generated information is not independently verified against external sources.`,
             },
           ],
-          verified: true,
+          verified: false,
         };
       } catch (err) {
         return {
@@ -228,32 +233,45 @@ export function createBuiltInSkillRegistry(repo: ArcRepository): ArcSkillRegistr
         }
       }
 
-      const health = await adapter.checkHealth();
-      if (health.configured && health.reachable) {
-        const prospects = await adapter.listProspects().catch(() => []);
+      const snapshot = await adapter.getPipelineSnapshot();
+      if (snapshot.health.configured && snapshot.health.reachable) {
+        const hasProspects = snapshot.prospects !== null;
         evidence.push({
           type: 'leadsense_api',
           label: 'LeadSense API',
-          detail: `${prospects.length} prospects retrieved`,
-          source: health.baseUrl,
+          detail: hasProspects
+            ? `${snapshot.prospectsCount} prospects retrieved (state: ${snapshot.state})`
+            : `Prospects unavailable: ${snapshot.prospectsError || 'unknown error'}`,
+          source: snapshot.health.baseUrl,
         });
         return {
-          ok: true,
-          summary: `Connected to LeadSense API (${health.baseUrl}). Found ${prospects.length} saved prospects. Automated outreach remains disabled until explicit human approval.`,
-          data: { health, prospects: prospects.slice(0, 10) },
+          ok: hasProspects,
+          summary: hasProspects
+            ? `Connected to LeadSense API (${snapshot.health.baseUrl}). Found ${snapshot.prospectsCount} saved prospects${snapshot.state === 'degraded' ? ' (some secondary endpoints returned errors)' : ''}. Automated outreach remains disabled until explicit human approval.`
+            : `LeadSense API reachable at ${snapshot.health.baseUrl}, but prospects could not be read: ${snapshot.prospectsError || 'unknown error'}.`,
+          data: {
+            state: snapshot.state,
+            health: snapshot.health,
+            prospects: snapshot.prospects ? snapshot.prospects.slice(0, 10) : null,
+            prospectsError: snapshot.prospectsError,
+            clientsCount: snapshot.clientsCount,
+            remindersCount: snapshot.remindersCount,
+          },
           evidence,
-          verified: true,
+          verified: hasProspects && snapshot.state === 'connected',
+          error: hasProspects ? undefined : snapshot.prospectsError || 'LEADSENSE_PROSPECTS_UNAVAILABLE',
         };
       }
 
+      const health = snapshot.health;
       const projects = await repo.list('projects', ctx.userId);
       const leadSenseProj = projects.find((p) => p.name.toLowerCase().includes('leadsense'));
       return {
         ok: true,
         summary: leadSenseProj
-          ? `LeadSense project "${leadSenseProj.name}" (${leadSenseProj.status}) loaded from ARC workspace. Live LeadSense API is not currently configured (${health.statusNote}).`
-          : `LeadSense integration is not configured (${health.statusNote}). Add LEADSENSE_API_URL or authorize your LeadSense folder in allowedDirectories.`,
-        data: { health, project: leadSenseProj || null },
+          ? `LeadSense project "${leadSenseProj.name}" (${leadSenseProj.status}) loaded from ARC workspace. Live LeadSense API is ${health.state} (${health.statusNote}).`
+          : `LeadSense integration is ${health.state} (${health.statusNote}). Add LEADSENSE_API_URL or authorize your LeadSense folder in allowedDirectories.`,
+        data: { state: health.state, health, project: leadSenseProj || null },
         evidence: [
           {
             type: 'leadsense_status',
@@ -261,7 +279,7 @@ export function createBuiltInSkillRegistry(repo: ArcRepository): ArcSkillRegistr
             detail: health.statusNote,
           },
         ],
-        verified: true,
+        verified: false,
       };
     },
   };
@@ -364,7 +382,7 @@ export function createBuiltInSkillRegistry(repo: ArcRepository): ArcSkillRegistr
 
       if (isCapabilityQuery(input.command)) {
         const [localAgent, providers] = await Promise.all([
-          new LocalAgentBridge().getStatus(),
+          new LocalAgentBridge({ ownerUserId: ctx.userId }).getStatus(),
           listProviderHealthStatuses(),
         ]);
         const summary = buildCapabilitiesSummary({
@@ -415,7 +433,7 @@ export function createBuiltInSkillRegistry(repo: ArcRepository): ArcSkillRegistr
             temperature: 0.3,
             maxTokens: 1500,
             timeoutMs: 25000,
-          });
+          }, { userId: ctx.userId });
           return {
             ok: true,
             summary: ai.content,
@@ -510,7 +528,7 @@ export function createBuiltInSkillRegistry(repo: ArcRepository): ArcSkillRegistr
     outputSchema: arcSkillOutputSchema,
     tools: [],
     async execute(input, ctx): Promise<ArcSkillResult> {
-      const bridge = new LocalAgentBridge();
+      const bridge = new LocalAgentBridge({ ownerUserId: ctx.userId });
       const status = await bridge.getStatus();
 
       if (!status.reachable) {

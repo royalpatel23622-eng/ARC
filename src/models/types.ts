@@ -33,6 +33,7 @@ export interface ProviderHealthStatus {
 }
 
 export interface UsageMetricRecord {
+  userId?: string;
   timestamp: string;
   provider: ModelProviderId;
   model: string;

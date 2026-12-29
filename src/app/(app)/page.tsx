@@ -23,6 +23,7 @@ import {
 import { QuickCaptureModal } from '@/components/QuickCaptureModal';
 import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
 import { FocusModeOverlay } from '@/components/dashboard/FocusModeOverlay';
+import { FounderCommandPanel } from '@/components/founder/FounderCommandPanel';
 import {
   CommandTickGauge,
   formatMinutesCompact,
@@ -1687,6 +1688,9 @@ export default function HomeCommandCenterPage() {
           </div>
         </section>
       )}
+
+      {/* Compact Founder Pulse (Project Health + Next Best Task) */}
+      <FounderCommandPanel compact currency={data.profile.currency || 'INR'} />
 
       {/* Compact Utility Footer Row */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[var(--arc-text-muted)]">

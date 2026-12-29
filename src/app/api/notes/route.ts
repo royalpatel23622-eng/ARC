@@ -41,6 +41,10 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const q = searchParams.get('q')?.trim().toLowerCase() || '';
   const type = searchParams.get('type') || '';
+  const limitRaw = searchParams.get('limit');
+  const offsetRaw = searchParams.get('offset');
+  const limit = limitRaw ? Math.min(500, Math.max(1, Number.parseInt(limitRaw, 10) || 100)) : null;
+  const offset = offsetRaw ? Math.max(0, Number.parseInt(offsetRaw, 10) || 0) : 0;
 
   const repo = getRepository();
   let notes = await repo.list('notes', auth.user.id, {
@@ -61,7 +65,14 @@ export async function GET(request: Request) {
     );
   }
 
-  return NextResponse.json({ notes });
+  const page = limit !== null ? notes.slice(offset, offset + limit) : notes;
+  return NextResponse.json({
+    notes: page,
+    total: notes.length,
+    limit,
+    offset,
+    hasMore: limit !== null ? offset + page.length < notes.length : false,
+  });
 }
 
 export async function POST(request: Request) {

@@ -1,4 +1,9 @@
 import type {
+  ActivityEventRecord,
+  ActivityTrackingSettingsRecord,
+  ChiefOfStaffSettingsRecord,
+  IntelligenceInsightRecord,
+  WorkflowRunRecord,
   AgentApprovalRecord,
   AgentDeviceRecord,
   AgentEventRecord,
@@ -45,6 +50,7 @@ import type {
   Quote,
   Revision,
   SavingsGoal,
+  StartupIdea,
   StudySession,
   Subject,
   Task,
@@ -104,7 +110,13 @@ export type TableMap = {
   messaging_accounts: MessagingAccountRecord;
   contact_aliases: ContactAliasRecord;
   messaging_history: MessagingHistoryRecord;
+  startup_ideas: StartupIdea;
   automation_rules: AutomationRuleRecord;
+  activity_events: ActivityEventRecord;
+  activity_tracking_settings: ActivityTrackingSettingsRecord;
+  intelligence_insights: IntelligenceInsightRecord;
+  workflow_runs: WorkflowRunRecord;
+  chief_of_staff_settings: ChiefOfStaffSettingsRecord;
 };
 
 export type UserTableName = Exclude<keyof TableMap, 'profiles'>;
@@ -125,6 +137,8 @@ export interface ListOptions {
   orderBy?: string;
   ascending?: boolean;
   eq?: Record<string, string | number | boolean | null>;
+  limit?: number;
+  offset?: number;
 }
 
 export interface ArcExportSnapshot {
@@ -144,6 +158,11 @@ export interface ArcRepository {
     userId: string,
     options?: ListOptions
   ): Promise<TableMap[K][]>;
+  count?<K extends UserTableName>(
+    table: K,
+    userId: string,
+    eq?: ListOptions['eq']
+  ): Promise<number>;
   getById<K extends UserTableName>(
     table: K,
     userId: string,

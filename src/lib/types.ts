@@ -78,6 +78,10 @@ export interface Project {
   color: string;
   risks_blockers: string;
   decisions_log: string;
+  workspace_template?: string | null;
+  enabled_sections?: string[] | null;
+  objectives?: string;
+  repo_url?: string;
   created_at: string;
   updated_at: string;
 }
@@ -864,6 +868,22 @@ export interface BriefingReport {
       tasksDue: Array<{ id: string; title: string; priority: string }>;
       revisionsDue: Array<{ id: string; title: string }>;
     };
+    contentStudioSummary?: {
+      upcomingRecordings: Array<{ id: string; title: string; date: string; overdue: boolean; guestName?: string }>;
+      upcomingPublishes: Array<{ id: string; title: string; date: string; overdue: boolean }>;
+      pendingScriptsCount: number;
+      nextAction: string | null;
+    };
+    productivitySummary?: {
+      activeMinutesToday: number;
+      focusedMinutesToday: number;
+      idleMinutesToday: number;
+      contextSwitchesToday: number;
+      topProjectName: string | null;
+      topProjectMinutes: number;
+      trackingEnabled: boolean;
+      dataOrigin: 'measured_and_logged' | 'logged_sessions_only';
+    };
     attentionAreas: string[];
   };
   speech_text: string;
@@ -1150,6 +1170,102 @@ export interface MessagingHistoryRecord {
   updated_at: string;
 }
 
+export type IdeaStage =
+  | 'captured'
+  | 'research'
+  | 'validation'
+  | 'evaluation'
+  | 'ready_to_build'
+  | 'converted'
+  | 'parked'
+  | 'rejected'
+  | 'archived';
+
+export type IdeaExperimentType =
+  | 'interview'
+  | 'survey'
+  | 'landing_page'
+  | 'prototype'
+  | 'demand_test'
+  | 'pricing'
+  | 'competitor_comparison';
+
+export interface IdeaExperiment {
+  id: string;
+  type: IdeaExperimentType;
+  title: string;
+  hypothesis: string;
+  success_criteria: string;
+  deadline: string | null;
+  findings: string;
+  outcome: 'pending' | 'validated' | 'invalidated' | 'inconclusive';
+  linked_task_id: string | null;
+  created_at: string;
+}
+
+export interface IdeaFeedbackItem {
+  id: string;
+  source: string;
+  quote: string;
+  sentiment: 'positive' | 'neutral' | 'negative';
+  created_at: string;
+}
+
+export interface IdeaDecisionEntry {
+  id: string;
+  date: string;
+  decision: string;
+  rationale: string;
+}
+
+export interface IdeaEvaluationWeights {
+  problemSeverity: number;
+  marketDemand: number;
+  technicalFeasibility: number;
+  competitiveAdvantage: number;
+  monetizationPotential: number;
+  resourceRequirements: number;
+  founderExperience: number;
+  timeCommitment: number;
+  validationResults: number;
+  projectAlignment: number;
+}
+
+export interface StartupIdea {
+  id: string;
+  user_id: string;
+  title: string;
+  original_idea: string;
+  summary: string;
+  category: string;
+  stage: IdeaStage;
+  problem_statement: string;
+  proposed_solution: string;
+  target_audience: string;
+  market_research: string;
+  competitor_analysis: string;
+  unique_value_prop: string;
+  business_model: string;
+  technical_requirements: string;
+  estimated_resources: string;
+  estimated_cost: number | null;
+  estimated_hours: number | null;
+  risks_assumptions: string;
+  mvp_scope: string;
+  experiments: IdeaExperiment[];
+  feedback: IdeaFeedbackItem[];
+  decision_history: IdeaDecisionEntry[];
+  evaluation_weights: Partial<IdeaEvaluationWeights> | null;
+  score_overrides: Partial<Record<keyof IdeaEvaluationWeights, number | null>> | null;
+  linked_task_ids: string[];
+  linked_document_urls: Array<{ name: string; url: string }>;
+  converted_project_id: string | null;
+  priority_override: 'high' | 'medium' | 'low' | null;
+  capture_source: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AutomationRuleRecord {
   id: string;
   user_id: string;
@@ -1165,6 +1281,192 @@ export interface AutomationRuleRecord {
   expires_at: string | null;
   last_run_at: string | null;
   last_status: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ActivityCategory =
+  | 'coding'
+  | 'study'
+  | 'meeting'
+  | 'content'
+  | 'focus'
+  | 'browsing'
+  | 'communication'
+  | 'break'
+  | 'idle'
+  | 'other';
+
+export type ActivitySource =
+  | 'local_agent'
+  | 'focus_session'
+  | 'study_session'
+  | 'task_completion'
+  | 'calendar_event'
+  | 'github_event'
+  | 'manual';
+
+export type ActivityConfidence = 'high' | 'medium' | 'low' | 'none';
+
+export interface ProjectMatchRule {
+  id: string;
+  project_id: string;
+  label?: string;
+  app_names: string[];
+  path_keywords: string[];
+  window_keywords: string[];
+  category?: ActivityCategory;
+  enabled: boolean;
+}
+
+export interface ActivityCategoryPermissions {
+  coding: boolean;
+  study: boolean;
+  meeting: boolean;
+  content: boolean;
+  browsing: boolean;
+  communication: boolean;
+  other: boolean;
+}
+
+export interface ActivityEventRecord {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  app_name: string;
+  sanitized_label: string;
+  repo_path_hint: string | null;
+  category: ActivityCategory;
+  source: ActivitySource;
+  started_at: string;
+  ended_at: string;
+  duration_seconds: number;
+  confidence: ActivityConfidence;
+  match_reason: string;
+  manual_override: boolean;
+  is_idle: boolean;
+  is_calendar_scheduled: boolean;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ActivityTrackingSettingsRecord {
+  id: string;
+  user_id: string;
+  tracking_enabled: boolean;
+  paused: boolean;
+  local_only: boolean;
+  sync_aggregates_only: boolean;
+  idle_threshold_seconds: number;
+  poll_interval_seconds: number;
+  retention_days: number;
+  excluded_apps: string[];
+  allowed_project_dirs: string[];
+  category_permissions: ActivityCategoryPermissions;
+  project_rules: ProjectMatchRule[];
+  focus_mode_shortcut: string;
+  last_synced_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ProactiveEventType =
+  | 'failed_deployment'
+  | 'failed_ci'
+  | 'new_github_issue'
+  | 'new_release'
+  | 'overdue_task'
+  | 'upcoming_milestone'
+  | 'project_inactivity'
+  | 'upcoming_meeting'
+  | 'content_recording_deadline'
+  | 'upcoming_publication'
+  | 'overdue_followup'
+  | 'new_idea'
+  | 'idea_validation_deadline'
+  | 'study_target_deviation'
+  | 'excessive_workload'
+  | 'focus_session_complete'
+  | 'daily_review'
+  | 'weekly_review';
+
+export type InsightUrgency = 'critical' | 'high' | 'medium' | 'low';
+export type InsightStatus = 'open' | 'accepted' | 'snoozed' | 'dismissed' | 'resolved';
+
+export interface IntelligenceInsightRecord {
+  id: string;
+  user_id: string;
+  fingerprint: string;
+  event_type: ProactiveEventType;
+  project_id: string | null;
+  affected_area: string;
+  title: string;
+  what_happened: string;
+  why_it_matters: string;
+  evidence: string[];
+  recommended_action: string;
+  action_payload: Record<string, unknown>;
+  urgency: InsightUrgency;
+  confidence: 'high' | 'medium' | 'low';
+  source_freshness: string;
+  status: InsightStatus;
+  snoozed_until: string | null;
+  cooldown_until: string | null;
+  expires_at: string | null;
+  linked_task_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type WorkflowRunStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'awaiting_approval'
+  | 'skipped';
+
+export interface WorkflowRunRecord {
+  id: string;
+  user_id: string;
+  rule_id: string | null;
+  rule_name: string;
+  trigger_type: string;
+  idempotency_key: string;
+  status: WorkflowRunStatus;
+  attempts: number;
+  max_retries: number;
+  summary: string;
+  error_message: string | null;
+  output: Record<string, unknown>;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomRoutineDef {
+  id: string;
+  name: string;
+  description: string;
+  kind: 'project' | 'study' | 'content' | 'custom';
+  project_id: string | null;
+  href: string;
+  focus_minutes: number;
+  steps: string[];
+}
+
+export interface ChiefOfStaffSettingsRecord {
+  id: string;
+  user_id: string;
+  disabled_insight_types: ProactiveEventType[];
+  allow_reversible_internal_actions: boolean;
+  daily_briefing_shortcut: string;
+  intelligence_inbox_shortcut: string;
+  context_token_budget: number;
+  custom_routines: CustomRoutineDef[];
   created_at: string;
   updated_at: string;
 }

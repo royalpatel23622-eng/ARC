@@ -1,12 +1,11 @@
 export async function playNeural(text:string, speed:number, signal:AbortSignal, started:()=>void) {
   const chunks = (text.match(/.{1,68}(?:[.!?।](?=\s|$)|\s+|$)|.{1,68}/gu) ?? []).map(s=>s.trim()).filter(Boolean);
-  const owner = crypto.randomUUID();
   const session = new AbortController();
   const active = AbortSignal.any([session.signal,signal]);
   async function synthesize(chunk:string) {
     const response = await fetch('/api/wake/speech',{
       method:'POST',headers:{'Content-Type':'application/json'},signal:active,
-      body:JSON.stringify({action:'synthesize',owner,text:chunk,speed}),
+      body:JSON.stringify({action:'synthesize',text:chunk,speed}),
     });
     if (!response.ok) throw Error('Voice unavailable');
     const {audio} = await response.json();

@@ -12,7 +12,7 @@ import {
 import { usePwa } from '@/components/pwa/PwaProvider';
 import { Badge, Button, Input, Modal, Select, Textarea } from '@/components/ui/Primitives';
 
-type CaptureKind = 'command' | 'task' | 'note' | 'expense' | 'income' | 'contact' | 'quote';
+type CaptureKind = 'command' | 'idea' | 'task' | 'note' | 'expense' | 'income' | 'contact' | 'quote';
 
 interface CommandApiResult {
   outcome: 'auto_created' | 'needs_approval' | 'clarify' | 'duplicate' | 'approved' | 'undone';
@@ -250,6 +250,7 @@ export function QuickCaptureModal({
 
   const kindOptions: Array<{ id: CaptureKind; label: string }> = [
     { id: 'command', label: 'Smart Command' },
+    { id: 'idea', label: 'Idea' },
     { id: 'task', label: 'Task' },
     { id: 'note', label: 'Note' },
     { id: 'expense', label: 'Expense' },

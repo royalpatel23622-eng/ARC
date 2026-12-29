@@ -18,7 +18,7 @@ export async function GET() {
   const repo = getRepository();
   const [prefState, localAgent] = await Promise.all([
     getAgentPreferencesSafe(repo, auth.user.id),
-    new LocalAgentBridge().getStatus(),
+    new LocalAgentBridge({ ownerUserId: auth.user.id }).getStatus(),
   ]);
   const prefs = prefState.preferences;
 
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
   const repo = getRepository();
   const prefState = await getAgentPreferencesSafe(repo, auth.user.id);
   const prefs = prefState.preferences;
-  const bridge = new LocalAgentBridge();
+  const bridge = new LocalAgentBridge({ ownerUserId: auth.user.id });
 
   if (parsed.data.action === 'test_phrase') {
     const transcript = parsed.data.transcript || '';

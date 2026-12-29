@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Calendar,
@@ -16,11 +17,19 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
+import { ProjectHealthBadge } from '@/components/founder/ProjectHealthBadge';
 import { Badge, Button, HatchedBar, Input, cn } from '@/components/ui/Primitives';
 import { formatCurrency } from '@/lib/domain/calculations';
+import type {
+  ProjectHealthReport,
+  ProjectTemplateId,
+} from '@/lib/domain/project-intelligence';
 import type { Goal, Milestone, Project, ProjectDocument, Task } from '@/lib/types';
 
 export interface EnrichedProject extends Project {
+  template?: ProjectTemplateId;
+  templateLabel?: string;
+  health?: ProjectHealthReport;
   progress: {
     percent: number;
     completedMilestones: number;
@@ -28,9 +37,16 @@ export interface EnrichedProject extends Project {
     completedTasks: number;
     totalTasks: number;
   };
+  productivity?: {
+    recordedTaskMinutes: number;
+    recordedSessionMinutes: number;
+    totalRecordedMinutes: number;
+    openTasksCount: number;
+    lastActivityAt: string | null;
+  };
   milestones: Milestone[];
   documents: ProjectDocument[];
-  finance: { totalIncome: number; totalExpense: number };
+  finance: { totalIncome: number; totalExpense: number; netCashflow?: number };
 }
 
 export interface EnrichedGoal extends Goal {
@@ -172,8 +188,12 @@ export function ProjectsView({
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold truncate">{p.name}</h3>
                       <div className="mt-1 flex flex-wrap gap-1.5">
-                        <Badge tone="neutral">{p.category}</Badge>
-                        <Badge tone={p.status === 'completed' ? 'green' : 'accent'}>{p.status}</Badge>
+                        <Badge tone="neutral">{p.templateLabel || p.category}</Badge>
+                        {p.health ? (
+                          <ProjectHealthBadge status={p.health.status} compact />
+                        ) : (
+                          <Badge tone={p.status === 'completed' ? 'green' : 'accent'}>{p.status}</Badge>
+                        )}
                       </div>
                     </div>
                     <span className="arc-mono text-sm font-bold text-[var(--arc-accent-text)]">
@@ -213,7 +233,7 @@ export function ProjectsView({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="grid grid-cols-3 gap-2 text-xs">
               <div className="rounded-xl bg-[var(--arc-bg)]/65 p-2.5">
                 <div className="text-[10px] uppercase tracking-wider text-[var(--arc-text-muted)]">Income</div>
                 <div className="arc-mono font-bold text-[var(--arc-success)]">
@@ -226,7 +246,35 @@ export function ProjectsView({
                   {formatCurrency(selected.finance.totalExpense)}
                 </div>
               </div>
+              <div className="rounded-xl bg-[var(--arc-bg)]/65 p-2.5">
+                <div className="text-[10px] uppercase tracking-wider text-[var(--arc-text-muted)]">Logged</div>
+                <div className="arc-mono font-bold text-[var(--arc-text)]">
+                  {selected.productivity?.totalRecordedMinutes ?? 0}m
+                </div>
+              </div>
             </div>
+
+            {selected.health && (
+              <div className="rounded-xl border border-[var(--arc-border)] bg-[var(--arc-bg)]/55 p-3 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[var(--arc-text)]">
+                    Explainable Health
+                  </span>
+                  <ProjectHealthBadge status={selected.health.status} compact />
+                </div>
+                <ul className="space-y-0.5 text-[11px] text-[var(--arc-text-secondary)]">
+                  {selected.health.evidence.map((ev, idx) => (
+                    <li key={`${ev.signal}-${idx}`}>
+                      <span className="font-medium text-[var(--arc-text)]">{ev.signal}:</span>{' '}
+                      {ev.detail}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-[11px] font-medium text-[var(--arc-accent-text)]">
+                  Next: {selected.health.nextAction}
+                </p>
+              </div>
+            )}
 
             {/* Milestones */}
             <div className="space-y-2 border-t border-[var(--arc-border)]/70 pt-3">
@@ -302,7 +350,13 @@ export function ProjectsView({
               </form>
             </div>
 
-            <div className="border-t border-[var(--arc-border)]/70 pt-3 flex justify-end">
+            <div className="border-t border-[var(--arc-border)]/70 pt-3 flex flex-wrap items-center justify-between gap-2">
+              <Link
+                href={`/projects/${encodeURIComponent(selected.id)}`}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--arc-accent)]/40 bg-[var(--arc-accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--arc-accent-text)] hover:border-[var(--arc-accent)]"
+              >
+                Open 14-section workspace →
+              </Link>
               {confirmDeleteId === selected.id ? (
                 <div className="flex items-center gap-2">
                   <Button size="sm" variant="secondary" onClick={() => setConfirmDeleteId(null)}>Cancel</Button>
