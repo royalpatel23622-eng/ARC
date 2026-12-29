@@ -19,6 +19,8 @@ function isPublicPath(pathname: string): boolean {
   if (normalized.startsWith('/api/health')) return true;
   if (normalized.startsWith('/api/auth/')) return true;
   if (normalized === '/api/cron/briefings' || normalized.startsWith('/api/cron/')) return true;
+  // Device-token endpoints perform strict SHA-256 Bearer token auth inside their route handlers
+  if (normalized === '/api/agent/cloud/heartbeat' || normalized === '/api/agent/cloud/activity-sync') return true;
   return false;
 }
 
@@ -115,6 +117,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!api/cron(?:/|$)|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!api/cron(?:/|$)|api/agent/cloud(?:/|$)|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 };

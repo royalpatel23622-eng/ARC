@@ -85,7 +85,6 @@ const cloudSyncWorker = new CloudSyncWorker({
 });
 if (isMain) {
   activityTracker.start();
-  cloudSyncWorker.start();
 }
 let recovering = isMain;
 let disconnected = false;
@@ -118,6 +117,9 @@ const speech = new OfflineSpeech(event => {
 const wake = new WakeWordManager((phrase, source) => {
   overlay.setAmbientState('waking', `Wake detected (${source}): ${phrase}`);
 });
+if (isMain) {
+  cloudSyncWorker.start();
+}
 
 function sendJson(res: ServerResponse, status: number, payload: unknown) {
   res.writeHead(status, {
