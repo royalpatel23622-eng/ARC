@@ -17,7 +17,12 @@ import {
   hhmmToMinutes,
   timeRangesOverlap,
 } from '@/lib/planner/expander';
-import { compilePlannerSpecWithRetry, PlannerLlmError } from '@/lib/planner/llm';
+import {
+  compilePlannerSpecWithRetry,
+  computePlannerMaxTokens,
+  parseRetryAfterSeconds,
+  PlannerLlmError,
+} from '@/lib/planner/llm';
 import {
   approveAndSavePlan,
   compileAndSavePlannerDraft,
@@ -572,6 +577,63 @@ describe('Planner LLM compiler retry handling', () => {
             ),
         })
       ).rejects.toThrow(PlannerLlmError);
+    } finally {
+      if (prevKey === undefined) delete process.env.GROQ_API_KEY;
+      else process.env.GROQ_API_KEY = prevKey;
+    }
+  });
+
+  it('caps Groq max_completion_tokens inside 8000 TPM and rotates to fallback models on HTTP 429', async () => {
+    const prevKey = process.env.GROQ_API_KEY;
+    process.env.GROQ_API_KEY = 'test-key-' + crypto.randomBytes(6).toString('hex');
+    try {
+      expect(computePlannerMaxTokens({ isGroq: true, promptTokensEstimate: 2000 })).toBe(4096);
+      expect(computePlannerMaxTokens({ isGroq: true, promptTokensEstimate: 5000 })).toBe(2400);
+      expect(computePlannerMaxTokens({ isGroq: true, promptTokensEstimate: 7000 })).toBe(1536);
+      expect(parseRetryAfterSeconds(null, 'Please try again in 4.2s.', 2)).toBe(5);
+      expect(parseRetryAfterSeconds(null, 'Please try again in 650ms.', 2)).toBe(1);
+
+      const seenModels: string[] = [];
+      const seenMaxTokens: number[] = [];
+      const validSpec = buildJee28DaySpec();
+      const result = await compilePlannerSpecWithRetry({
+        instruction: 'Plan my JEE revision week',
+        context: {
+          todayDate: '2026-12-30',
+          timezone: 'Asia/Kolkata',
+          dailyStudyGoalMinutes: 360,
+          exams: [],
+          subjects: [],
+          chapters: [],
+        },
+        sleepMs: async () => undefined,
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(String(init?.body || '{}')) as {
+            model: string;
+            max_completion_tokens?: number;
+          };
+          seenModels.push(body.model);
+          if (body.max_completion_tokens) seenMaxTokens.push(body.max_completion_tokens);
+          if (seenModels.length === 1) {
+            return new Response(
+              JSON.stringify({ error: { message: 'Rate limit reached. Please try again in 15.2s.' } }),
+              { status: 429 }
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(validSpec) } }],
+              model: body.model,
+            }),
+            { status: 200 }
+          );
+        },
+      });
+
+      expect(result.attempts).toBe(2);
+      expect(seenModels[0]).not.toBe(seenModels[1]);
+      expect(seenMaxTokens.every((n) => n <= 4096)).toBe(true);
+      expect(result.model).toBe(seenModels[1]);
     } finally {
       if (prevKey === undefined) delete process.env.GROQ_API_KEY;
       else process.env.GROQ_API_KEY = prevKey;

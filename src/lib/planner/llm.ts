@@ -147,6 +147,50 @@ export interface CompileSpecResult {
   attempts: number;
 }
 
+const GROQ_PLANNER_FALLBACK_MODELS = [
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
+] as const;
+
+export function parseRetryAfterSeconds(
+  retryAfterHeader: string | null,
+  errorBody: string,
+  fallbackSeconds: number
+): number {
+  const parsedHeader = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+  if (Number.isFinite(parsedHeader) && parsedHeader > 0) {
+    return Math.min(Math.ceil(parsedHeader), 20);
+  }
+  const secMatch = errorBody.match(/try again in\s+(\d+(?:\.\d+)?)\s*s\b/i);
+  if (secMatch?.[1]) {
+    const val = Number(secMatch[1]);
+    if (Number.isFinite(val) && val > 0) return Math.min(Math.ceil(val), 20);
+  }
+  const msMatch = errorBody.match(/try again in\s+(\d+(?:\.\d+)?)\s*ms\b/i);
+  if (msMatch?.[1]) {
+    const val = Number(msMatch[1]) / 1000;
+    if (Number.isFinite(val) && val > 0) return Math.min(Math.max(1, Math.ceil(val)), 20);
+  }
+  return fallbackSeconds;
+}
+
+export function computePlannerMaxTokens(params: {
+  isGroq: boolean;
+  promptTokensEstimate: number;
+}): number {
+  if (!params.isGroq) return 8192;
+  // Groq free-tier models have an 8,000 TPM ceiling; keep prompt + completion reserve comfortably below it.
+  const GROQ_SAFE_TPM_BUDGET = 7400;
+  return Math.max(1536, Math.min(4096, GROQ_SAFE_TPM_BUDGET - Math.max(0, params.promptTokensEstimate)));
+}
+
+export function buildPlannerModelCandidates(primaryModel: string, isGroq: boolean): string[] {
+  if (!isGroq) return [primaryModel];
+  const ordered = [primaryModel, ...GROQ_PLANNER_FALLBACK_MODELS];
+  return [...new Set(ordered.filter(Boolean))];
+}
+
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -162,7 +206,9 @@ export async function compilePlannerSpecWithRetry(
     );
   }
 
-  const model = resolveAiModel(process.env.ARC_AI_MODEL);
+  const primaryModel = resolveAiModel(process.env.ARC_AI_MODEL);
+  const isGroq = cfg.baseUrl.includes('groq.com');
+  const modelCandidates = buildPlannerModelCandidates(primaryModel, isGroq);
   const fetchFn = params.fetchImpl || fetch;
   const sleep = params.sleepMs || defaultSleep;
   const maxAttempts = Math.max(1, Math.min(4, params.maxAttempts ?? 3));
@@ -192,8 +238,10 @@ export async function compilePlannerSpecWithRetry(
 
   let lastError: PlannerLlmError | null = null;
   const messages = [...baseMessages];
+  let modelIdx = 0;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const model = modelCandidates[modelIdx] || primaryModel;
     try {
       assertUserAiBudget(params.userId);
     } catch (budgetErr) {
@@ -202,8 +250,12 @@ export async function compilePlannerSpecWithRetry(
       }
       throw budgetErr;
     }
-    const usesMaxCompletionTokens =
-      cfg.baseUrl.includes('groq.com') || model.includes('gpt-oss');
+    const usesMaxCompletionTokens = isGroq || model.includes('gpt-oss');
+    const promptTokensEstimate = estimateTokenCount(messages.map((m) => m.content).join('\n'));
+    const maxOutputTokens = computePlannerMaxTokens({
+      isGroq,
+      promptTokensEstimate,
+    });
 
     const payload: Record<string, unknown> = {
       model,
@@ -211,8 +263,8 @@ export async function compilePlannerSpecWithRetry(
       temperature: 0.1,
       response_format: { type: 'json_object' },
       ...(usesMaxCompletionTokens
-        ? { max_completion_tokens: 8192 }
-        : { max_tokens: 8192 }),
+        ? { max_completion_tokens: maxOutputTokens }
+        : { max_tokens: maxOutputTokens }),
     };
 
     let res: Response;
@@ -239,16 +291,25 @@ export async function compilePlannerSpecWithRetry(
     }
 
     if (res.status === 429) {
-      const retryAfterHeader = res.headers.get('retry-after');
-      const parsedRetry = retryAfterHeader ? Number(retryAfterHeader) : NaN;
-      const waitSec = Number.isFinite(parsedRetry) && parsedRetry > 0 ? Math.min(parsedRetry, 15) : attempt * 2;
+      const errBody = await res.text().catch(() => '');
+      const waitSec = parseRetryAfterSeconds(
+        res.headers.get('retry-after'),
+        errBody,
+        attempt * 2
+      );
       lastError = new PlannerLlmError(
         'rate_limited',
         `Groq rate limit reached (HTTP 429). Please wait about ${waitSec}s and retry — your draft was not overwritten.`,
         waitSec
       );
       if (attempt < maxAttempts) {
-        await sleep(waitSec * 1000);
+        // Rotate to the next Groq model's independent TPM bucket immediately when available
+        if (modelIdx < modelCandidates.length - 1) {
+          modelIdx += 1;
+          await sleep(200);
+        } else {
+          await sleep(waitSec * 1000);
+        }
         continue;
       }
       throw lastError;
