@@ -702,7 +702,7 @@ export async function ingestCloudActivityAggregates(params: {
       const [settingsRes, projRes, evRes] = await Promise.all([
         admin.from('activity_tracking_settings').select('*').eq('user_id', params.userId).maybeSingle(),
         admin.from('projects').select('*').eq('user_id', params.userId),
-        admin.from('activity_events').select('id, source, app_name, started_at, ended_at, is_idle, project_id, metadata, sync_idempotency_key').eq('user_id', params.userId),
+        admin.from('activity_events').select('id, source, app_name, started_at, ended_at, duration_seconds, category, is_idle, project_id, device_id, metadata, sync_idempotency_key').eq('user_id', params.userId),
       ]);
       settingsRow = (settingsRes.data as ActivityTrackingSettingsRecord | null) || null;
       projects = (projRes.data as Project[] | null) || [];
@@ -735,11 +735,20 @@ export async function ingestCloudActivityAggregates(params: {
     const retentionCutoffMs = Date.now() - Math.max(1, settings.retention_days) * 86_400_000;
 
     const existingKeys = new Set<string>();
+    const existingByStart = new Map<string, ActivityEventRecord>();
     for (const e of existingEvents) {
       if (e.sync_idempotency_key) existingKeys.add(e.sync_idempotency_key);
       const dk = (e.metadata as Record<string, unknown> | undefined)?.dedupeKey;
       if (typeof dk === 'string' && dk) existingKeys.add(dk);
       existingKeys.add(`${e.source}|${normalizeAppName(e.app_name)}|${e.started_at}|${e.ended_at}`);
+      const sMs = Date.parse(e.started_at);
+      if (Number.isFinite(sMs) && e.source === 'local_agent') {
+        const startBucket = `${e.device_id || ''}|${normalizeAppName(e.app_name)}|${e.is_idle ? '1' : '0'}|${e.project_id || ''}|${e.category}|${Math.floor(sMs / 1000)}`;
+        const prev = existingByStart.get(startBucket);
+        if (!prev || (e.duration_seconds || 0) > (prev.duration_seconds || 0)) {
+          existingByStart.set(startBucket, e);
+        }
+      }
     }
 
     let acceptedCount = 0;
@@ -800,6 +809,58 @@ export async function ingestCloudActivityAggregates(params: {
         continue;
       }
 
+      // Collapse cumulative running aggregates for the same start bucket by updating in-place
+      const clampedDuration = Math.min(measuredSec, 86_400);
+      const startBucket = `${params.device.id}|${normalizeAppName(cleanApp)}|${agg.isIdle ? '1' : '0'}|${verifiedProjectId || ''}|${category}|${Math.floor(startMs / 1000)}`;
+      const existingSameStart = existingByStart.get(startBucket);
+      if (existingSameStart) {
+        if (clampedDuration <= (existingSameStart.duration_seconds || 0)) {
+          dedupedCount += 1;
+          existingKeys.add(idempotencyKey);
+          if (endMs > maxWatermarkMs) maxWatermarkMs = endMs;
+          continue;
+        }
+        const updatePayload = {
+          ended_at: endedAt,
+          duration_seconds: clampedDuration,
+          sync_idempotency_key: idempotencyKey,
+          metadata: {
+            ...(existingSameStart.metadata || {}),
+            aggregateOnly: true,
+            cloudSync: true,
+            deviceId: params.device.id,
+            deviceName: params.device.device_name,
+            dedupeKey: idempotencyKey,
+            entryCount: Math.max(1, Math.round(agg.entryCount ?? 1)),
+          },
+        };
+        if (admin) {
+          const { error: updErr } = await admin
+            .from('activity_events')
+            .update(updatePayload)
+            .eq('id', existingSameStart.id)
+            .eq('user_id', params.userId);
+          if (updErr && updErr.code === '23505') {
+            dedupedCount += 1;
+          } else if (updErr) {
+            rejectedCount += 1;
+            continue;
+          } else {
+            acceptedCount += 1;
+          }
+        } else {
+          const repo = getRepository();
+          await repo.update('activity_events', params.userId, existingSameStart.id, updatePayload);
+          acceptedCount += 1;
+        }
+        existingSameStart.ended_at = endedAt;
+        existingSameStart.duration_seconds = clampedDuration;
+        existingSameStart.sync_idempotency_key = idempotencyKey;
+        existingKeys.add(idempotencyKey);
+        if (endMs > maxWatermarkMs) maxWatermarkMs = endMs;
+        continue;
+      }
+
       const matchedProjName = verifiedProjectId ? projectNameMap.get(verifiedProjectId) : null;
       const eventRecord = {
         user_id: params.userId,
@@ -854,6 +915,12 @@ export async function ingestCloudActivityAggregates(params: {
       }
 
       existingKeys.add(idempotencyKey);
+      existingByStart.set(startBucket, {
+        ...eventRecord,
+        id: idempotencyKey,
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
       if (endMs > maxWatermarkMs) maxWatermarkMs = endMs;
       acceptedCount += 1;
     }

@@ -164,6 +164,22 @@ export function describeConnectionBadge(params: {
   }
 }
 
+export function resolveEffectiveAgentStatus(params: {
+  agentOnline: boolean;
+  connectionState?: AgentConnectionState;
+  cloudDevice?: CloudAgentDeviceDto | null;
+  status?: LocalAgentActivityStatusPayload;
+}): { effectiveOnline: boolean; effectiveStatus?: LocalAgentActivityStatusPayload } {
+  const { agentOnline, connectionState, cloudDevice, status } = params;
+  const effectiveStatus =
+    !agentOnline && connectionState === 'cloud_mode' && cloudDevice
+      ? { captureState: cloudDevice.capture_state, ...status }
+      : status;
+  const effectiveOnline =
+    agentOnline || Boolean(connectionState === 'cloud_mode' && cloudDevice?.is_live);
+  return { effectiveOnline, effectiveStatus };
+}
+
 export function describeCaptureBadge(params: {
   agentOnline: boolean;
   trackingEnabled: boolean;
@@ -237,11 +253,12 @@ export function ActivityDiagnosticsPanel({
   onRefresh?: () => void;
 }) {
   const connBadge = describeConnectionBadge({ agentOnline, connectionState, latencyMs, cloudDevice });
-  const effectiveCaptureStatus =
-    !agentOnline && connectionState === 'cloud_mode' && cloudDevice
-      ? { captureState: cloudDevice.capture_state, ...status }
-      : status;
-  const effectiveOnline = agentOnline || Boolean(connectionState === 'cloud_mode' && cloudDevice?.is_live);
+  const { effectiveOnline, effectiveStatus: effectiveCaptureStatus } = resolveEffectiveAgentStatus({
+    agentOnline,
+    connectionState,
+    cloudDevice,
+    status,
+  });
   const badge = describeCaptureBadge({
     agentOnline: effectiveOnline,
     trackingEnabled,

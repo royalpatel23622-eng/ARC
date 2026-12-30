@@ -418,6 +418,8 @@ export interface TimelineEntry {
   isIdle: boolean;
   isCalendarScheduled: boolean;
   isCompletedOutcome: boolean;
+  isAggregate?: boolean;
+  deviceId?: string | null;
   dateKey: string;
 }
 
@@ -456,21 +458,67 @@ export function deduplicateActivityIntervals(
   let idleSeconds = 0;
   let calendarScheduledSeconds = 0;
 
+  // Step 1: Collapse cumulative running-aggregate snapshots that share the same
+  // (source='local_agent', normApp, projectId, category, isIdle, startedAt truncated to second).
+  // Example: ChatGPT 04:12->04:13 (1m), 04:12->04:14 (2m), ..., 04:12->04:18 (6m) => single 6m record.
+  const collapsedEntries: TimelineEntry[] = [];
+  const aggSnapshotBest = new Map<string, TimelineEntry>();
+  for (const e of entries) {
+    const startMs = Date.parse(e.startedAt);
+    if (!Number.isFinite(startMs)) continue;
+    const isLocalAgg = e.source === 'local_agent';
+    if (!isLocalAgg) {
+      collapsedEntries.push(e);
+      continue;
+    }
+    const startSecKey = Math.floor(startMs / 1000);
+    // Keep separate paired devices distinct — never merge different device_id streams
+    const devicePart = e.deviceId || 'legacy';
+    const key = `${devicePart}|${normalizeAppName(e.appName)}|${e.projectId || ''}|${e.category}|${e.isIdle ? '1' : '0'}|${startSecKey}`;
+    const prev = aggSnapshotBest.get(key);
+    if (!prev) {
+      aggSnapshotBest.set(key, e);
+      continue;
+    }
+    const prevDur = Math.max(0, prev.durationSeconds);
+    const nextDur = Math.max(0, e.durationSeconds);
+    const prevEnd = Date.parse(prev.endedAt) || 0;
+    const nextEnd = Date.parse(e.endedAt) || 0;
+    if (nextDur > prevDur || (nextDur === prevDur && nextEnd > prevEnd)) {
+      aggSnapshotBest.set(key, e);
+    }
+  }
+  collapsedEntries.push(...aggSnapshotBest.values());
+
   const activeItems: Array<{
     startMs: number;
     endMs: number;
     priority: number;
+    measuredSec: number;
+    isWideAggregate: boolean;
     entry: TimelineEntry;
   }> = [];
 
-  for (const e of entries) {
+  for (const e of collapsedEntries) {
     const startMs = Date.parse(e.startedAt);
     let endMs = Date.parse(e.endedAt);
     if (!Number.isFinite(startMs)) continue;
     if (!Number.isFinite(endMs) || endMs <= startMs) {
       endMs = startMs + Math.max(0, e.durationSeconds) * 1000;
     }
-    const durSec = Math.max(0, Math.round((endMs - startMs) / 1000));
+    const spanSec = Math.max(0, Math.round((endMs - startMs) / 1000));
+    const reportedSec = Math.max(0, Math.round(e.durationSeconds || 0));
+    // Never inflate an aggregate block to its bounding span (e.g. 3m spread across 7h21m)
+    const isWideAggregate =
+      e.source === 'local_agent' &&
+      reportedSec > 0 &&
+      (Boolean(e.isAggregate) || spanSec > reportedSec + 5);
+    const durSec =
+      e.isIdle || e.category === 'idle' || e.category === 'break' || isWideAggregate
+        ? reportedSec > 0
+          ? Math.min(spanSec > 0 ? spanSec : reportedSec, reportedSec)
+          : spanSec
+        : spanSec;
     if (durSec === 0) continue;
 
     if (e.isCalendarScheduled || e.source === 'calendar_event') {
@@ -491,6 +539,8 @@ export function deduplicateActivityIntervals(
       startMs,
       endMs,
       priority: SOURCE_PRIORITY[e.source] ?? 1,
+      measuredSec: durSec,
+      isWideAggregate,
       entry: e,
     });
   }
@@ -542,13 +592,20 @@ export function deduplicateActivityIntervals(
   };
 
   for (const item of activeItems) {
-    const uncovered = subtractClaimed(item.startMs, item.endMs);
-    let keptMs = 0;
-    for (const [s, e] of uncovered) {
-      keptMs += e - s;
-      addClaimed(s, e);
+    let keptSec: number;
+    if (item.isWideAggregate) {
+      // Wide-span aggregate block (e.g. 5.5m spread over 6h15m): record its exact measured duration
+      // without claiming the full 6h15m bounding span and masking unrelated apps in the gaps.
+      keptSec = item.measuredSec;
+    } else {
+      const uncovered = subtractClaimed(item.startMs, item.endMs);
+      let keptMs = 0;
+      for (const [s, e] of uncovered) {
+        keptMs += e - s;
+        addClaimed(s, e);
+      }
+      keptSec = Math.round(keptMs / 1000);
     }
-    const keptSec = Math.round(keptMs / 1000);
     if (keptSec <= 0) continue;
 
     totalActiveSeconds += keptSec;
@@ -786,6 +843,8 @@ export function buildUnifiedTimeline(params: {
       isIdle: ev.is_idle,
       isCalendarScheduled: ev.is_calendar_scheduled,
       isCompletedOutcome: false,
+      isAggregate: Boolean((ev.metadata as Record<string, unknown> | undefined)?.aggregateOnly),
+      deviceId: ev.device_id || null,
       dateKey,
     });
   }

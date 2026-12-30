@@ -26,6 +26,7 @@ import {
 import {
   ActivityDiagnosticsPanel,
   describeCaptureBadge,
+  resolveEffectiveAgentStatus,
   type AgentConnectionState,
   type LocalActivityPreviewPayload,
   type LocalAgentActivityStatusPayload,
@@ -362,11 +363,17 @@ export function ProductivityCommandTab({ rangePreset }: { rangePreset: '7d' | '3
             {isMeasured ? 'Measured + Logged' : 'Logged Sessions Only'}
           </Badge>
           {(() => {
-            const cap = describeCaptureBadge({
+            const { effectiveOnline, effectiveStatus } = resolveEffectiveAgentStatus({
               agentOnline: data.localAgent.ok,
+              connectionState: data.localAgent.connectionState,
+              cloudDevice: data.activeCloudDevice,
+              status: data.localAgent.status,
+            });
+            const cap = describeCaptureBadge({
+              agentOnline: effectiveOnline,
               trackingEnabled: data.settings.tracking_enabled,
               paused: data.settings.paused,
-              status: data.localAgent.status,
+              status: effectiveStatus,
             });
             return (
               <Badge tone={cap.tone}>

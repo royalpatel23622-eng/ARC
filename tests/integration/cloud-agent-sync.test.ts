@@ -295,6 +295,30 @@ describe('Cloud-compatible Windows Local Agent architecture', () => {
     expect(events).toHaveLength(2);
     expect(new Set(events.map((e) => e.device_id))).toEqual(new Set([dev1.device.id, dev2.device.id]));
 
+    // 5. Cumulative aggregate updates on dev1: newer larger snapshot updates in-place; older smaller snapshot NEVER overwrites!
+    const grownEndIso = new Date(Date.parse(endIso) + 5 * 60_000).toISOString();
+    const growRes = await ingestCloudActivityAggregates({
+      device: dev1.device,
+      userId,
+      aggregates: [{ appName: 'Code', totalSeconds: 1200, isIdle: false, startedAt: startIso, endedAt: grownEndIso, category: 'coding' }],
+    });
+    expect(growRes.acceptedCount).toBe(1);
+
+    const staleRes = await ingestCloudActivityAggregates({
+      device: dev1.device,
+      userId,
+      aggregates: [{ appName: 'Code', totalSeconds: 300, isIdle: false, startedAt: startIso, endedAt: endIso, category: 'coding' }],
+    });
+    expect(staleRes.acceptedCount).toBe(0);
+    expect(staleRes.dedupedCount).toBe(1);
+
+    const afterCum = await repo.list('activity_events', userId);
+    expect(afterCum).toHaveLength(2); // still 1 row for dev1 + 1 row for dev2!
+    const dev1Row = afterCum.find((e) => e.device_id === dev1.device.id)!;
+    const dev2Row = afterCum.find((e) => e.device_id === dev2.device.id)!;
+    expect(dev1Row.duration_seconds).toBe(1200);
+    expect(dev2Row.duration_seconds).toBe(900);
+
     await deleteCloudAgentDevice(userId, dev1.device.id);
     await deleteCloudAgentDevice(userId, dev2.device.id);
   });

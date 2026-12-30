@@ -8,6 +8,7 @@ import { Flip } from 'gsap/Flip';
 import { useGSAP } from '@gsap/react';
 import {
   Bell,
+  ChartNoAxesCombined,
   BookOpen,
   Bot,
   Brain,
@@ -65,13 +66,14 @@ interface NavItem {
 }
 
 /**
- * Only the 5 highest-frequency destinations stay in the primary floating glass menu.
+ * High-frequency destinations stay in the primary floating glass menu.
  */
 const PRIMARY_NAV: NavItem[] = [
   { href: '/', label: 'Today', icon: Home },
   { href: '/study', label: 'Study', icon: BookOpen },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
   { href: '/plan', label: 'Tasks', icon: CheckSquare },
+  { href: '/insights', label: 'Insights', icon: ChartNoAxesCombined },
   { href: '/arc', label: 'ARC AI', shortLabel: 'ARC', icon: Command },
 ];
 
@@ -172,7 +174,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const prevPathRef = useRef<string>(pathname);
 
   const isFullViewportChat = pathname === '/arc' || pathname.startsWith('/arc/');
-  const useWorkspaceRail = !isFullViewportChat && pathname !== '/study' && !pathname.startsWith('/projects/');
+  const useWorkspaceRail = !isFullViewportChat && pathname !== '/study' && pathname !== '/insights' && !pathname.startsWith('/projects/');
   const workspaceGroup = MORE_GROUPS.find((group) => group.items.some((item) => isNavItemActive(pathname, item)));
   const railItems = workspaceGroup?.items ?? PRIMARY_NAV;
   const isMoreRouteActive =
@@ -792,12 +794,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-label={item.label}
+                  title={item.label}
                   onClick={captureNavPillFlip}
                   onMouseEnter={(e) => moveHoverLens(active ? null : e.currentTarget)}
                   onFocus={(e) => moveHoverLens(active ? null : e.currentTarget)}
                   onBlur={() => moveHoverLens(null)}
                   className={cn(
-                    'group relative isolate flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-medium transition-all duration-200 whitespace-nowrap active:scale-[0.95]',
+                    'group relative isolate flex h-9 items-center gap-1.5 rounded-full px-2.5 xl:px-3 text-[13px] font-medium transition-all duration-200 whitespace-nowrap active:scale-[0.95]',
                     active
                       ? 'text-[var(--arc-accent-ink)] font-semibold'
                       : 'text-[var(--arc-text-secondary)] hover:text-[var(--arc-text)]'
@@ -817,7 +821,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       active ? 'stroke-[2.2]' : 'group-hover:scale-110 group-hover:-translate-y-[0.5px]'
                     )}
                   />
-                  <span className="relative z-10">{item.label}</span>
+                  <span className="relative z-10 hidden xl:inline">{item.label}</span>
                 </Link>
               );
             })}
@@ -1129,11 +1133,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className="md:hidden fixed bottom-0 inset-x-0 z-30 px-4 pb-[max(0.65rem,env(safe-area-inset-bottom))] pointer-events-none"
       >
         <div className="arc-liquid-glass pointer-events-auto relative mx-auto max-w-sm rounded-full p-1.5">
-          <div className="relative grid grid-cols-5 h-12 items-center">
+          <div className="relative grid grid-cols-6 h-12 items-center">
             {activeMobileIndex >= 0 && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 w-1/5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                className="pointer-events-none absolute inset-y-0 left-0 w-1/6 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{ transform: `translateX(${activeMobileIndex * 100}%)` }}
               >
                 <div className="arc-liquid-glass-active h-full w-full rounded-full" />

@@ -1651,6 +1651,14 @@ export default function HomeCommandCenterPage() {
         </section>
       )}
 
+      <Link href="/insights" className="arc-card arc-card-interactive flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
+        <span className="flex items-center gap-3">
+          <span className="grid h-10 w-10 place-items-center rounded-xl border border-[var(--arc-border)] text-[var(--arc-accent-text)]"><BarChart2 className="h-5 w-5" /></span>
+          <span><span className="block font-editorial text-xl">Productivity insights</span><span className="block text-xs text-[var(--arc-text-secondary)]">App usage, time allocation and next project actions.</span></span>
+        </span>
+        <span className="text-sm font-semibold text-[var(--arc-accent-text)]">Open insights →</span>
+      </Link>
+
       {/* Compact Founder Pulse (Project Health + Next Best Task) */}
       <FounderCommandPanel compact currency={data.profile.currency || 'INR'} />
 
