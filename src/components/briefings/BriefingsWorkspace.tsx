@@ -32,6 +32,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { ArcCompanion, type ArcCompanionState } from '@/components/brand/ArcCompanion';
+import { ManagerDesk } from './ManagerDesk';
 import { BriefingHeroScene } from '@/components/briefings/BriefingHeroScene';
 import { BriefingPodcastPlayer } from '@/components/briefings/BriefingPodcastPlayer';
 import { sanitizeDisplayedFreeSlots } from '@/lib/briefings/focus-windows';
@@ -986,6 +987,8 @@ export function BriefingsWorkspace() {
         ...prev,
       ]);
       if (!presetQuestion) setQuestionInput('');
+    } catch {
+      showToast({title:'Could not reach ARC. Try your question again.', tone:'red'});
     } finally {
       setAsking(false);
     }
@@ -1011,7 +1014,7 @@ export function BriefingsWorkspace() {
   const latestNightly = reports.find((r) => r.report_type === 'nightly') || null;
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-4 pb-28 md:pb-8">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--arc-border)] pb-5">
         <div className="min-w-0">
@@ -1298,6 +1301,11 @@ export function BriefingsWorkspace() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* LEFT COLUMN: LIVING EDITORIAL REPORT */}
           <div className="lg:col-span-8 space-y-4 min-w-0">
+            <ManagerDesk key={selectedReport.id+selectedReport.updated_at}
+              report={selectedReport} playing={isSpeaking} busy={asking}
+              toggle={()=>isSpeaking?stopSpeech(false):playFromChapter(0)}
+              ask={q=>void handleAskSubmit(undefined,q)} answer={qaHistory[0]} />
+            <details><summary className="cursor-pointer text-sm">Theme, quote and morning check-in</summary>
             <BriefingHeroScene
               reportType={selectedReport.report_type}
               personaLabel={creative.personaLabel}
@@ -1317,6 +1325,7 @@ export function BriefingsWorkspace() {
               focusHref="/study"
             />
 
+            </details>
             {/* Compact Expandable Attention Strip */}
             {selectedReport.sections.attentionAreas.length > 0 && (
               <div className="arc-bento-card px-4 py-3 space-y-2 border-[var(--arc-warning)]/35">

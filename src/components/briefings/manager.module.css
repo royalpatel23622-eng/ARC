@@ -1,0 +1,25 @@
+.desk{border:1px solid var(--arc-border);border-radius:28px;background:color-mix(in srgb,var(--arc-surface-solid) 84%,transparent);box-shadow:0 12px 34px #52270c0c;overflow:hidden}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) 22%;align-items:center;padding:clamp(18px,3vw,36px);background:radial-gradient(ellipse at 90% 50%,#f8895a42,transparent 65%),linear-gradient(125deg,#ffbb6010,#ce95ee26);gap:16px}
+.label{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--arc-accent-text)}
+.hero h2{font-size:clamp(28px,3.6vw,48px);line-height:1.06;margin:14px 0;letter-spacing:-.03em}
+.desk p{line-height:1.6;margin:7px 0;overflow-wrap:anywhere}
+.hero p{font-size:clamp(15px,1.2vw,18px);max-width:68ch}
+.desk .note{color:var(--arc-text-secondary);font-size:13px}
+.desk .mascot{width:100%;height:auto;filter:drop-shadow(0 16px 14px #983c2430)}
+.inner{padding:0 clamp(16px,2vw,28px) 20px;font-size:14px}
+.desk summary{font-size:16px;font-weight:600;cursor:pointer;padding:16px 0}
+.desk details{border-bottom:1px solid var(--arc-border);padding-bottom:4px}
+.desk article{padding:12px 15px;background:color-mix(in srgb,var(--arc-surface) 70%,transparent);border-radius:16px;margin-bottom:10px;overflow-wrap:anywhere}
+.desk a{font-weight:600;color:var(--arc-accent-text)}
+.actions,.ask form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.desk button,.actions a{border:1px solid var(--arc-border);border-radius:24px;display:inline-flex;align-items:center;gap:7px;padding:9px 14px;font-weight:600;font-size:13px;cursor:pointer;transition:transform .14s}
+.desk button:hover{transform:translateY(-1px);background:var(--arc-surface-elevated)}
+.desk button:disabled{opacity:.6;cursor:wait}
+.hero button,.modal button:first-child,.ask form button{background:var(--arc-accent);color:var(--arc-accent-ink)}
+.ask{margin-top:20px}
+.desk input,.desk textarea{min-width:0;padding:12px;background:var(--arc-surface-elevated);border-radius:14px;border:1px solid var(--arc-border);color:inherit;flex:1}
+.modal{background:var(--arc-surface-solid);color:inherit;border:1px solid var(--arc-border);border-radius:22px;padding:20px;width:min(440px,90vw);margin:auto;max-height:85dvh;overflow:auto}
+.modal::backdrop{background:#21151477}
+.modal textarea,.modal input{width:100%;display:block;margin:12px 0}
+@media(max-width:560px){.hero{display:block;position:relative}.desk .mascot{position:absolute;right:12px;top:12px;width:52px}.hero h2,.hero .label{padding-right:46px}.ask form input{flex-basis:60%}}
+@media(prefers-reduced-motion:reduce){.desk *{animation:none!important;transition:none!important}}

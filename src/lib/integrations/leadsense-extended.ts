@@ -17,6 +17,7 @@ export async function fetchExtendedLeadSenseSnapshot(options?: {
   baseUrl?: string;
   apiToken?: string;
   allowLoopback?: boolean;
+  cacheScope?: string;
 }): Promise<LeadSenseExtendedSnapshot> {
   const baseUrl = (options?.baseUrl || process.env.LEADSENSE_API_URL || '').trim().replace(/\/$/, '');
   const allowLoopback = options?.allowLoopback ?? process.env.LEADSENSE_ALLOW_LOOPBACK === '1';
@@ -57,6 +58,7 @@ export async function fetchExtendedLeadSenseSnapshot(options?: {
     baseUrl: baseUrl || undefined,
     apiToken: options?.apiToken,
     allowLoopback,
+    cacheScope: options?.cacheScope,
   });
   const base = await adapter.getPipelineSnapshot();
 
@@ -151,6 +153,13 @@ export function formatLeadSenseBriefingLine(snap: LeadSenseExtendedSnapshot): st
   if (snap.clientsCount !== null) parts.push(`${snap.clientsCount} clients`);
   if (snap.remindersCount !== null) parts.push(`${snap.remindersCount} reminders`);
   if (snap.conversionRatePercent !== null) parts.push(`${snap.conversionRatePercent}% conv.`);
+  if (snap.cached && snap.stale) {
+    const freshLabel = snap.cachedAt ? `cached ${snap.cachedAt.slice(0, 16).replace('T', ' ')} UTC` : 'cached summary';
+    const reason = snap.lastError ? ` · ${snap.lastError}` : '';
+    return parts.length > 0
+      ? `LeadSense (${freshLabel}${reason}): ${parts.join(' · ')}.`
+      : `LeadSense (${freshLabel}${reason}) — no counts returned.`;
+  }
   if (parts.length === 0) return `LeadSense connected (${snap.state}) — no counts returned.`;
   return `LeadSense (${snap.state}): ${parts.join(' · ')}.`;
 }

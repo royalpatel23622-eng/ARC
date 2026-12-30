@@ -1,3 +1,7 @@
+import type { Review } from './manager';
+import { ProjectIntegrationStore } from '@/lib/integrations/project-integration-store';
+import { prioritizeNextTasks, calculateProjectHealth } from '@/lib/domain/project-intelligence';
+import { formatInsightMinutes as duration } from '@/lib/domain/insights-view';
 import { findSchedulingConflicts } from '@/lib/ai/calendar-intelligence';
 import { computeRealisticFocusWindows } from '@/lib/briefings/focus-windows';
 import {
@@ -421,8 +425,10 @@ export async function generateAndSaveBriefingReport(
     (i) => i.interaction_date === reportDate
   ).length;
 
-  // Optional live LeadSense summary (strictly read-only; never breaks briefings if offline/unconfigured)
-  const leadSenseNote = await fetchExtendedLeadSenseSnapshot()
+  // Optional live LeadSense summary (strictly read-only & owner-scoped cache; never breaks briefings if offline/unconfigured)
+  const leadSenseNote = await fetchExtendedLeadSenseSnapshot({
+    cacheScope: `${params.userId}:briefing`,
+  })
     .then((snap) => formatLeadSenseBriefingLine(snap))
     .catch(() => null);
 
@@ -649,8 +655,9 @@ export async function generateAndSaveBriefingReport(
 
   const speechText = cleanTextForSpeech(speechDraft, { maxLength: 2400 });
 
+  const localOnlyTracking = Boolean(activitySettingsRows[0]?.local_only);
   const prodSnap = buildProductivityCommandSnapshot({
-    activityEvents,
+    activityEvents: localOnlyTracking ? [] : activityEvents,
     studySessions,
     tasks,
     projects,
@@ -665,7 +672,7 @@ export async function generateAndSaveBriefingReport(
   });
   const topProdProject = prodSnap.projectAllocation[0] || null;
   const productivitySummary: BriefingReport['sections']['productivitySummary'] =
-    prodSnap.kpis.activeMinutes > 0 || prodSnap.kpis.idleMinutes > 0
+    !localOnlyTracking && (prodSnap.kpis.activeMinutes > 0 || prodSnap.kpis.idleMinutes > 0)
       ? {
           activeMinutesToday: prodSnap.kpis.activeMinutes,
           focusedMinutesToday: prodSnap.kpis.focusedMinutes,
@@ -761,6 +768,128 @@ export async function generateAndSaveBriefingReport(
     attentionAreas,
   };
 
+  const yesterday = addDaysToDateOnly(reportDate,-1);
+  const startWeek = addDaysToDateOnly(reportDate,-6);
+  const priorWeek = addDaysToDateOnly(reportDate,-13);
+  const weekEnd = addDaysToDateOnly(reportDate,-7);
+  const studyBetween = (fromDate:string,toDate:string) =>
+    calculateCompletedStudyMinutes(studySessions,{fromDate,toDate,timeZone:tz});
+  const closedBetween = (start:string,end:string) => tasks.filter(t=>{
+    const day = formatIsoLocalDate(t.completed_at,tz);
+    return t.status==='done' && day>=start && day<=end;
+  }).length;
+  const [habits, ledger, notes, mocks, mistakes, goals, devices] = await Promise.all([
+    params.store.list('habit_logs',params.userId).catch(()=>null),
+    params.store.list('transactions',params.userId).catch(()=>null),
+    params.store.list('notes',params.userId).catch(()=>null),
+    params.store.list('mock_tests',params.userId).catch(()=>null),
+    params.store.list('mistakes',params.userId).catch(()=>null),
+    params.store.list('goals',params.userId).catch(()=>null),
+    params.store.list('agent_devices',params.userId).catch(()=>null),
+  ]);
+  const weekStudy = studyBetween(startWeek,reportDate);
+  const lastStudy = studyBetween(priorWeek,weekEnd);
+  const closed = closedBetween(startWeek,reportDate);
+  const lastClosed = closedBetween(priorWeek,weekEnd);
+  const latestMock = mocks?.filter(m=>m.test_date<=reportDate).sort((a,b)=>b.test_date.localeCompare(a.test_date))[0];
+  const money = ledger?.filter(t=>t.transaction_date===reportDate);
+  const formats = [...new Set(money?.map(t=>t.currency))].map(currency=>{
+    const totals = ['income','expense','savings'].map(kind=>`${kind} ${money?.filter(t=>t.type===kind&&t.currency===currency).reduce((sum,t)=>sum+Number(t.amount),0).toFixed(2)}`);
+    return currency+' '+totals.join(', ');
+  });
+  const last = existingBriefings.filter(b=>b.report_date<reportDate).sort((a,b)=>b.report_date.localeCompare(a.report_date))[0];
+  const earlier = last?.sections?.prioritiesAndTasks?.topThree?.[0];
+  const tracked = earlier && tasks.find(t=>t.id===earlier.id);
+  const integrationStore = new ProjectIntegrationStore();
+  const projectReviews = await Promise.all(projects.filter(p=>p.status==='active'||p.status==='planning').map(async p=>{
+    const events = await integrationStore.listEvents(params.userId,p.id).catch(()=>null);
+    const recent = events?.filter(e=>{const d=formatIsoLocalDate(e.createdAt,tz);return d>=startWeek&&d<=reportDate;});
+    const failure = recent?.find(e=>e.kind==='failed_build'||e.kind==='failed_deployment');
+    const open = tasks.filter(t=>t.project_id===p.id && t.status!=='done');
+    const pick = prioritizeNextTasks({projects:[p],tasks:open,milestones,todayStr:reportDate,limit:1})[0];
+    const time = prodSnap.projectAllocation.find(a=>a.projectId===p.id)?.minutes;
+    const evidence = [time ? duration(time)+' attributed' : 'No attributed minutes', open.length+' open tasks',
+      recent ? recent.length+' saved integration alerts this week' : 'Integration alerts unavailable',
+      failure ? failure.kind.replaceAll('_',' ')+' reported this week' : ''].filter(Boolean).join(' · ');
+    const next = failure ? 'Check the latest run before retrying. If it still fails, open the first failing step and reproduce it locally.' :
+      p.risks_blockers?.trim() ? 'Review the recorded blocker with its owner before starting another task.' :
+      pick ? 'Start with “'+pick.task.title+'”. '+(pick.reasons[0]||'') :
+      calculateProjectHealth({project:p,tasks,milestones,todayStr:reportDate}).nextAction;
+    return {name:p.name,id:p.id,evidence,next};
+  }));
+  const sources: Review['sources'] = [];
+  function source(name:string,detail:string | undefined,href:string){
+    sources.push({name,detail:detail||'Data unavailable for this report.',href});
+  }
+  source('Study',`${completedTodayMinutes} of ${targetMinutes} min logged. ${dueRevisions.length} revisions due.`,'/study');
+  source('Exam practice', [latestMock ? `Latest mock on ${latestMock.test_date} · ${latestMock.total_marks}/${latestMock.max_marks}` : mocks?'No mock recorded':'Mock results unavailable', mistakes ? mistakes.filter(m=>!m.retested).length+' mistakes awaiting retest':'Mistakes unavailable'].join('. '),'/study');
+  source('Tasks',`${completedTodayTasks.length} closed today · ${openTasks.length} open · ${overdueTasks.length} overdue`,'/plan');
+  source('Schedule',calendarHeadline,'/calendar');
+  const todayLocalStr = formatLocalDate(new Date(), tz);
+  const generatedHourLocal = Number.parseInt(
+    new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', hour12: false }).format(new Date()),
+    10
+  );
+  const isProvisional =
+    params.reportType === 'nightly' &&
+    (reportDate > todayLocalStr || (reportDate === todayLocalStr && generatedHourLocal < 20));
+  const containsFinanceTotals = Boolean(ledger && formats.length > 0);
+  const containsAppDurations = Boolean(productivitySummary && !localOnlyTracking && prodSnap.appUsage.length > 0);
+  source('Work & tools', localOnlyTracking
+    ? 'Local-only privacy mode enabled — app details stay on your device.'
+    : productivitySummary
+      ? [duration(prodSnap.kpis.activeMinutes)+' active',duration(prodSnap.kpis.focusedMinutes)+' focused',...prodSnap.appUsage.slice(0,4).map(a=>a.appName+' '+duration(a.minutes))].join(' · ')
+      : 'No active time reported yet. Check tracking before drawing conclusions.','/insights');
+  source('Habits',habits ? new Set(habits.filter(h=>h.log_date===reportDate&&h.completed).map(h=>h.habit_id)).size+' habits checked off today':undefined,'/progress');
+  source('Goals',goals ? goals.filter(g=>g.status==='active').length+' active goals':undefined,'/progress');
+  source('Money',ledger?formats.join(' · ')||'No transactions recorded for this date.':undefined,'/finance');
+  source('Contacts',`${interactionsRecordedToday} interactions recorded · ${dueFollowUps.length} follow-ups listed`,'/network');
+  source('Startup Diaries',contentStudioSummary?.nextAction||'No upcoming action in the report.','/content');
+  source('Ideas',ideaValidationNote||startupIdeas.length+' ideas on file','/ideas');
+  source('Vault',notes ? notes.filter(n=>formatIsoLocalDate(n.updated_at,tz)===reportDate).length+' notes updated today':undefined,'/vault');
+  source('Inbox',gmailHighlights.connected ? gmailHighlights.messages.length+' inbox highlights' : gmailHighlights.statusNote,'/settings');
+  source('LeadSense',leadSenseNote||'No integration summary available.','/projects');
+  source('Connections',[googleConnection?'Google '+googleConnection.status:'Google unlinked',devices?devices.length+' device records':'Device status unavailable',activitySettingsRows[0]?.paused?'Tracking paused':''].filter(Boolean).join(' · '),'/settings');
+  const review: Review = {
+    completed:completedTodayTasks.length, sources, projects:projectReviews,
+    firstName:params.profile.display_name?.trim().split(/\s+/)[0]?.slice(0,40)||'',
+    isProvisional,
+    generatedHourLocal: Number.isFinite(generatedHourLocal) ? generatedHourLocal : undefined,
+    activeMinutes: productivitySummary && !localOnlyTracking ? prodSnap.kpis.activeMinutes : undefined,
+    focusedMinutes: productivitySummary && !localOnlyTracking ? prodSnap.kpis.focusedMinutes : undefined,
+    localOnly: localOnlyTracking,
+    privacyMeta: {
+      containsFinanceTotals,
+      containsAppDurations,
+      localOnlyRespectApplied: localOnlyTracking,
+      retentionNote: 'Stored in owner-scoped briefing_reports (RLS auth.uid() = user_id). Contains aggregate per-day totals only — no raw window titles, paths, or message bodies.',
+    },
+    alerts:[
+      ...projectReviews.filter(p=>p.next.startsWith('Check the latest run')).map(p=>({
+        fact:p.name+' has a saved build or deployment failure this week.',
+        reason:'A later run may have resolved it.',fix:p.next,href:'/projects/'+p.id,
+      })),
+      ...(googleConnection && ['error','expired','revoked'].includes(googleConnection.status) ? [{
+        fact:'Google connection is '+googleConnection.status+'.',reason:'Calendar or inbox updates may be missing.',
+        fix:'Check the Google account in Settings, reconnect if required and refresh the report.',href:'/settings',
+      }]:[]),
+      ...(activitySettingsRows[0]?.paused?[{fact:'Activity tracking was paused.',reason:'App totals may be incomplete.',
+        fix:'Check Activity & Privacy. Keep tracking paused if that was intentional.',href:'/progress'}]:[]),
+      ...(upcomingIdeaValidations[0]?.overdue?[{fact:ideaValidationNote,reason:'The experiment is still pending.',
+        fix:'Review the test result and record the outcome, or select a new test date.',href:'/ideas'}]:[]),
+    ],
+    yesterday:`Yesterday you logged ${studyBetween(yesterday,yesterday)} study minutes and closed ${closedBetween(yesterday,yesterday)} tasks.`,
+    previous:tracked ? `Your priority from ${last.report_date}, “${tracked.title}”, is ${tracked.status==='done'?'complete':'still open'}.` : undefined,
+    week:[
+      `${startWeek} to ${reportDate} · ${duration(weekStudy)} of completed study and ${closed} tasks closed.`,
+      `Previous seven days · ${duration(lastStudy)} of study and ${lastClosed} tasks closed.`,
+      weekStudy<lastStudy && closed>lastClosed ? 'You finished more tasks while logged study fell. Protect the first study block before taking on another project task.' :
+      weekStudy<lastStudy ? 'Study logs are lower. Check for missed entries, then pick one topic for your next uninterrupted session.' :
+      weekStudy===0 && closed===0 ? 'There is too little recorded work to judge this week.' :
+      'Review the sessions that worked and reserve a similar slot for your next priority.',
+    ],
+  };
+
   const todayMorningBenchmark =
     params.reportType === 'nightly'
       ? existingBriefings.find(
@@ -779,7 +908,7 @@ export async function generateAndSaveBriefingReport(
     recommended_first_priority: recommendedFirstPriority,
     sections,
     speech_text: speechText,
-    source_metadata: {},
+    source_metadata: { managerV1: review },
     generated_by: params.generatedBy || 'manual',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -807,6 +936,7 @@ export async function generateAndSaveBriefingReport(
         sections,
         speech_text: conversationalSpeechText || speechText,
         source_metadata: {
+          managerV1: review,
           generatedAt: new Date().toISOString(),
           calendarConnected,
           gmailConnected: gmailHighlights.connected,

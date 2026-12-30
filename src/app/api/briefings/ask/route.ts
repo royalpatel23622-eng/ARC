@@ -1,3 +1,4 @@
+import { savedAnswer } from '@/lib/briefings/manager';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiAuth } from '@/lib/auth/session';
@@ -146,6 +147,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const grounded = savedAnswer(report,parsed.data.question);
+  if (grounded) return NextResponse.json({answer:grounded,speechText:cleanTextForSpeech(grounded,{maxLength:1000}),usedAi:false});
   if (!isAiConfigured()) {
     const answer = answerBriefingQuestionDeterministic(
       report,

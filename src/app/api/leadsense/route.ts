@@ -30,7 +30,10 @@ export async function GET() {
 
   const repo = getRepository();
   const prefs = await getOrCreateAgentPreferences(repo, auth.user.id);
-  const adapter = new LeadSenseAdapter({ baseUrl: prefs.leadsense_base_url || undefined });
+  const adapter = new LeadSenseAdapter({
+    baseUrl: prefs.leadsense_base_url || undefined,
+    cacheScope: auth.user.id,
+  });
   const snapshot = await adapter.getPipelineSnapshot();
 
   return NextResponse.json({
@@ -72,7 +75,10 @@ export async function POST(request: Request) {
 
   const repo = getRepository();
   const prefs = await getOrCreateAgentPreferences(repo, auth.user.id);
-  const adapter = new LeadSenseAdapter({ baseUrl: prefs.leadsense_base_url || undefined });
+  const adapter = new LeadSenseAdapter({
+    baseUrl: prefs.leadsense_base_url || undefined,
+    cacheScope: auth.user.id,
+  });
 
   if (parsed.data.action === 'inspect_local') {
     if (!isPathWithinAllowedDirectories(parsed.data.projectDir, prefs.allowed_directories)) {

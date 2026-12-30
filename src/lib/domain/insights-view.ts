@@ -6,6 +6,25 @@ export function formatInsightMinutes(minutes: number | null | undefined): string
   return n < 60 ? `${n}m` : `${Math.floor(n / 60)}h ${String(n % 60).padStart(2, '0')}m`;
 }
 
+export function formatSharePercent(
+  part: number | null | undefined,
+  total: number | null | undefined
+): string {
+  if (
+    part == null ||
+    total == null ||
+    !Number.isFinite(part) ||
+    !Number.isFinite(total) ||
+    total <= 0
+  ) {
+    return '—';
+  }
+  if (part <= 0) return '0%';
+  const pct = (part / total) * 100;
+  if (pct < 1) return '<1%';
+  return `${Math.min(100, Math.round(pct))}%`;
+}
+
 export function insightAppLabel(raw: string): string {
   const key = raw.toLowerCase().trim().replace(/\.exe$/, '').replace(/[^a-z0-9]/g, '');
   const labels: Record<string, string> = {
@@ -13,6 +32,7 @@ export function insightAppLabel(raw: string): string {
     chrome: 'Chrome', googlechrome: 'Chrome', msedge: 'Microsoft Edge', microsoftedge: 'Microsoft Edge',
     firefox: 'Firefox', brave: 'Brave', opera: 'Opera', explorer: 'File Explorer',
     windowsexplorer: 'File Explorer', chatgpt: 'ChatGPT', antigravity: 'Antigravity',
+    windowsterminal: 'Windows Terminal', powershell: 'PowerShell', pwsh: 'PowerShell', cmd: 'Command Prompt',
     arcfocustimer: 'ARC Focus Timer', arctasks: 'ARC Tasks',
   };
   return labels[key] ?? raw;

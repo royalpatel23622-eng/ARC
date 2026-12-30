@@ -1,0 +1,21 @@
+.wrap{border:1px solid var(--arc-border);border-radius:26px;background:linear-gradient(118deg,#ff9c6826,transparent 52%,#70c5ae22),color-mix(in srgb,var(--arc-surface-solid) 82%,transparent);box-shadow:0 9px 24px #5632180d;overflow:hidden}
+.lead{display:grid;grid-template-columns:100px minmax(0,1fr) auto;gap:24px;align-items:center;padding:clamp(16px,2vw,32px)}
+.lead .mark{width:100%;height:auto;filter:drop-shadow(0 9px 10px #95141030)}
+.lead h2{font-size:clamp(23px,2vw,36px);line-height:1.1;letter-spacing:-.02em}
+.lead p{font-size:15px;line-height:1.55;margin:8px 0;max-width:65ch}
+.lead a{color:var(--arc-accent-text);font-weight:600;font-size:14px}
+.rings,.caption,.bars{display:flex;gap:14px}
+.metric{font-size:12px;text-align:center}
+.ring{display:grid;place-items:center;width:96px;height:96px;margin:0 auto 8px;border-radius:50%;box-shadow:0 6px 16px #4b281110}
+.ring div{display:grid;place-items:center;border-radius:50%;background:var(--arc-surface-solid);font-size:22px;font-weight:600;width:79%;height:79%}
+.strip{border-top:1px solid var(--arc-border);padding:18px clamp(16px,2vw,32px)}
+.caption{justify-content:space-between;flex-wrap:wrap;font-size:14px;gap:6px}
+.strip small{display:block;color:var(--arc-text-secondary);line-height:1.5}
+.bars{gap:4px;overflow:auto;margin:10px 0}
+.bars button{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:end;min-width:31px;height:90px;cursor:pointer;border:1px solid transparent;border-radius:10px;padding:6px 0;gap:4px;font-size:11px;font-variant-numeric:tabular-nums;transition:background .14s}
+.bars button[aria-pressed=true],.bars button:hover,.bars button:focus-visible{border-color:var(--arc-border);background:var(--arc-surface-elevated)}
+.bars button span{width:70%;max-width:62px;border-radius:6px;background:#eb9069;display:flex;align-items:end;overflow:hidden}
+.bars i{width:100%;background:#328c7a}
+@media(max-width:960px){.lead{grid-template-columns:64px 1fr;gap:14px}.rings{grid-column:1/-1;justify-content:space-evenly}.metric{display:flex;align-items:center;gap:9px}.ring{width:64px;height:64px;margin:0}.ring div{font-size:15px}}
+@media(max-width:520px){.lead{display:block}.lead .mark{width:52px;float:right}.rings{margin-top:18px}.metric{flex-direction:column}.caption span{font-size:12px}}
+@media(prefers-reduced-motion:reduce){.bars button{transition:none}}

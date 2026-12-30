@@ -195,6 +195,7 @@ export async function GET(
   // Honest integration status check (never fake live metrics)
   const leadSenseAdapter = new LeadSenseAdapter({
     baseUrl: prefs?.leadsense_base_url || undefined,
+    cacheScope: `${auth.user.id}:${id}`,
   });
   const isLeadSenseRelevant =
     template === 'saas_startup' || project.name.toLowerCase().includes('leadsense');

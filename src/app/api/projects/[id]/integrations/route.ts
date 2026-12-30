@@ -160,6 +160,7 @@ async function runSyncForConfig(
   const snap = await fetchExtendedLeadSenseSnapshot({
     baseUrl: cfg.target,
     apiToken: token || undefined,
+    cacheScope: `${cfg.userId}:${cfg.id}`,
   });
   const masked = await store.updateSyncState(cfg.userId, cfg.projectId, cfg.id, {
     lastSyncedAt: nowIso,

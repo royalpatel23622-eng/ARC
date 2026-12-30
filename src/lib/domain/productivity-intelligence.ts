@@ -149,7 +149,7 @@ export function classifyAppCategory(
   const ctx = `${app} ${(hint || '').toLowerCase()}`;
 
   if (
-    /\b(code|vscode|cursor|windsurf|webstorm|intellij|pycharm|goland|rider|neovim|nvim|vim|zed|git|github desktop|terminal|windowsterminal|powershell|pwsh|cmd|wt|iterm|warp|postman|docker|pgadmin|dbeaver)\b/.test(
+    /\b(code|vscode|antigravity|cursor|windsurf|webstorm|intellij|pycharm|goland|rider|neovim|nvim|vim|zed|git|github desktop|terminal|windowsterminal|powershell|pwsh|cmd|wt|iterm|warp|postman|docker|pgadmin|dbeaver)\b/.test(
       app
     )
   ) {

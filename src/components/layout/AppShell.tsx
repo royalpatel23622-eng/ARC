@@ -961,7 +961,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={() => setQuickOpen(true)}
               aria-label="Quick Capture"
               title="Quick Capture (Alt+N)"
-              className="arc-glass-btn-primary hidden sm:flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold cursor-pointer"
+              className={cn(
+                'arc-glass-btn-primary h-10 items-center justify-center gap-1.5 rounded-full text-xs font-semibold cursor-pointer',
+                pathname.startsWith('/briefings') || pathname.startsWith('/insights')
+                  ? 'flex w-10 sm:w-auto sm:px-3.5'
+                  : 'hidden sm:flex px-3.5'
+              )}
             >
               <Plus className="h-4 w-4 stroke-[2.3]" />
               <span className="hidden xl:inline">Capture</span>
@@ -1114,14 +1119,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </PageTransition>
       </main>
 
-      {/* Mobile Floating Quick Capture Button (<640px) — hidden on /arc so composer stays clear */}
+      {/* Mobile Floating Quick Capture Button (<640px) — hidden on /arc, /briefings & /insights so composers/reading/controls stay clear */}
       <button
         type="button"
         onClick={() => setQuickOpen(true)}
         aria-label="Quick Capture"
         className={cn(
           'sm:hidden fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--arc-accent)] hover:bg-[var(--arc-accent-hover)] text-[var(--arc-accent-ink)] border border-[#222222]/25 shadow-lg active:scale-95 transition-transform cursor-pointer',
-          isFullViewportChat && 'hidden'
+          (isFullViewportChat || pathname.startsWith('/briefings') || pathname.startsWith('/insights')) && 'hidden'
         )}
       >
         <Plus className="h-5 w-5 stroke-[2.4]" />

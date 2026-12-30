@@ -201,6 +201,7 @@ export function createBuiltInSkillRegistry(repo: ArcRepository): ArcSkillRegistr
       const prefs = await getOrCreateAgentPreferences(repo, ctx.userId);
       const adapter = new LeadSenseAdapter({
         baseUrl: prefs.leadsense_base_url || undefined,
+        cacheScope: ctx.userId,
       });
 
       const evidence: ArcSkillResult['evidence'] = [];

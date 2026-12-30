@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeIntegrationFetch } from '@/lib/integrations/ssrf-guard';
@@ -20,15 +21,84 @@ export const LEADSENSE_ENDPOINTS = {
   tasks: '/api/tasks',
 } as const;
 
+const LEADSENSE_SUMMARY_CACHE = new Map<string, { snapshot: LeadSensePipelineSnapshot; cachedAt: string }>();
+
+export function clearLeadSenseCacheForTests(): void {
+  LEADSENSE_SUMMARY_CACHE.clear();
+}
+
+function cacheKeyFor(cacheScope: string, baseUrl: string, apiToken: string): string | null {
+  const scope = cacheScope.trim();
+  if (!scope) return null; // Fail closed: never share cached summaries across unscoped callers
+  return crypto.createHash('sha256').update(`${scope}|${baseUrl}|${apiToken}`).digest('hex');
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+function isTransientError(err: unknown): boolean {
+  if (!(err instanceof Error)) return true;
+  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
+  return /aborted|timed out|timeout|fetch failed|econnreset|etimedout|socket hang up/i.test(err.message);
+}
+
 export class LeadSenseAdapter {
   private readonly baseUrl: string;
   private readonly apiToken: string;
   private readonly allowLoopback: boolean;
+  private readonly cacheScope: string;
+  private readonly maxAttempts: number;
+  private readonly retryDelayMs: number;
+  private readonly healthTimeoutMs: number;
+  private readonly summaryTimeoutMs: number;
 
-  constructor(options?: { baseUrl?: string; apiToken?: string; allowLoopback?: boolean }) {
+  constructor(options?: {
+    baseUrl?: string;
+    apiToken?: string;
+    allowLoopback?: boolean;
+    cacheScope?: string;
+    maxAttempts?: number;
+    retryDelayMs?: number;
+    healthTimeoutMs?: number;
+    summaryTimeoutMs?: number;
+  }) {
     this.baseUrl = (options?.baseUrl || process.env.LEADSENSE_API_URL || '').trim().replace(/\/$/, '');
     this.apiToken = (options?.apiToken || process.env.LEADSENSE_API_TOKEN || '').trim();
     this.allowLoopback = options?.allowLoopback ?? process.env.LEADSENSE_ALLOW_LOOPBACK === '1';
+    this.cacheScope = (options?.cacheScope || '').trim();
+    this.maxAttempts = Math.min(3, Math.max(1, options?.maxAttempts ?? 2));
+    this.retryDelayMs = Math.max(0, options?.retryDelayMs ?? 400);
+    this.healthTimeoutMs = Math.max(250, options?.healthTimeoutMs ?? 6000);
+    this.summaryTimeoutMs = Math.max(250, options?.summaryTimeoutMs ?? 10000);
+  }
+
+  private async safeFetchWithRetry(
+    endpointPath: string,
+    init: Omit<RequestInit, 'signal'>,
+    timeoutMs: number
+  ): Promise<Response> {
+    let lastErr: unknown = null;
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+      try {
+        const res = await this.safeFetch(endpointPath, {
+          ...init,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!isRetryableStatus(res.status) || attempt === this.maxAttempts) {
+          return res;
+        }
+      } catch (err) {
+        lastErr = err;
+        if (!isTransientError(err) || attempt === this.maxAttempts) {
+          throw err;
+        }
+      }
+      if (this.retryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs * attempt));
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('LeadSense request failed.');
   }
 
   private safeFetch(endpointPath: string, init: RequestInit): Promise<Response> {
@@ -65,10 +135,11 @@ export class LeadSenseAdapter {
     }
 
     try {
-      const res = await this.safeFetch(LEADSENSE_ENDPOINTS.health, {
-        headers: this.buildHeaders(),
-        signal: AbortSignal.timeout(4000),
-      });
+      const res = await this.safeFetchWithRetry(
+        LEADSENSE_ENDPOINTS.health,
+        { headers: this.buildHeaders() },
+        this.healthTimeoutMs
+      );
       return {
         state: res.ok ? 'connected' : 'unavailable',
         configured: true,
@@ -201,43 +272,71 @@ export class LeadSenseAdapter {
   }
 
   private async getArcReadonlySummarySnapshot(checkedAt: string): Promise<LeadSensePipelineSnapshot> {
-    const failSnapshot = (statusNote: string): LeadSensePipelineSnapshot => ({
-      state: 'unavailable',
-      health: {
+    const cacheKey = cacheKeyFor(this.cacheScope, this.baseUrl, this.apiToken);
+    const failSnapshot = (statusNote: string, allowCachedFallback = true): LeadSensePipelineSnapshot => {
+      const cachedEntry = allowCachedFallback && cacheKey ? LEADSENSE_SUMMARY_CACHE.get(cacheKey) : undefined;
+      if (cachedEntry) {
+        return {
+          ...cachedEntry.snapshot,
+          state: 'degraded',
+          health: {
+            ...cachedEntry.snapshot.health,
+            state: 'degraded',
+            reachable: false,
+            statusNote: `Using cached summary from ${cachedEntry.cachedAt} (${statusNote})`,
+            checkedAt,
+          },
+          cached: true,
+          stale: true,
+          cachedAt: cachedEntry.cachedAt,
+          lastError: statusNote,
+          checkedAt,
+        };
+      }
+      return {
         state: 'unavailable',
-        configured: true,
-        reachable: false,
-        baseUrl: this.baseUrl,
-        statusNote,
+        health: {
+          state: 'unavailable',
+          configured: true,
+          reachable: false,
+          baseUrl: this.baseUrl,
+          statusNote,
+          checkedAt,
+          endpoints: { ...LEADSENSE_ENDPOINTS },
+        },
+        prospects: null,
+        prospectsCount: null,
+        prospectsError: statusNote,
+        stageDistribution: null,
+        clientsCount: null,
+        clientsError: statusNote,
+        remindersCount: null,
+        remindersError: statusNote,
+        openOpportunities: null,
+        dueFollowUps: null,
+        pendingTasks: null,
+        pipelineValueTotal: null,
+        wonRevenueTotal: null,
+        recentActivities7d: null,
+        activityByKind7d: null,
+        conversionRatePercent: null,
+        readOnlyAggregate: true,
+        cached: false,
+        stale: false,
+        lastError: statusNote,
         checkedAt,
-        endpoints: { ...LEADSENSE_ENDPOINTS },
-      },
-      prospects: null,
-      prospectsCount: null,
-      prospectsError: statusNote,
-      stageDistribution: null,
-      clientsCount: null,
-      clientsError: statusNote,
-      remindersCount: null,
-      remindersError: statusNote,
-      openOpportunities: null,
-      dueFollowUps: null,
-      pendingTasks: null,
-      pipelineValueTotal: null,
-      wonRevenueTotal: null,
-      recentActivities7d: null,
-      activityByKind7d: null,
-      conversionRatePercent: null,
-      readOnlyAggregate: true,
-      checkedAt,
-    });
+      };
+    };
 
     try {
-      const res = await this.safeFetch(LEADSENSE_ENDPOINTS.arcSummary, {
-        headers: this.buildHeaders(),
-        cache: 'no-store',
-        signal: AbortSignal.timeout(6000),
-      });
+      const res = await this.safeFetchWithRetry(
+        LEADSENSE_ENDPOINTS.arcSummary,
+        {
+          headers: this.buildHeaders(),
+          cache: 'no-store',
+        },
+        this.summaryTimeoutMs
+      );
       if (!res.ok) {
         const hint =
           res.status === 401 || res.status === 403
@@ -247,7 +346,8 @@ export class LeadSenseAdapter {
               : res.status === 429
                 ? 'LeadSense rate-limited or edge-challenged the request (HTTP 429).'
                 : `LeadSense summary returned HTTP ${res.status}.`;
-        return failSnapshot(hint);
+        // Never serve cached metrics when credentials are rejected
+        return failSnapshot(hint, res.status !== 401 && res.status !== 403);
       }
 
       const raw = (await res.json().catch(() => null)) as Record<string, unknown> | null;
@@ -282,7 +382,8 @@ export class LeadSenseAdapter {
       }
 
       const activityByKind7d = isStageMap(raw.activityByKind7d) ? raw.activityByKind7d : null;
-      return {
+      const asOf = typeof raw.asOf === 'string' ? raw.asOf : checkedAt;
+      const liveSnapshot: LeadSensePipelineSnapshot = {
         state: 'connected',
         health: {
           state: 'connected',
@@ -290,7 +391,7 @@ export class LeadSenseAdapter {
           reachable: true,
           baseUrl: this.baseUrl,
           statusNote: 'Connected via read-only aggregate summary endpoint (zero customer PII).',
-          checkedAt: typeof raw.asOf === 'string' ? raw.asOf : checkedAt,
+          checkedAt: asOf,
           endpoints: { ...LEADSENSE_ENDPOINTS },
         },
         prospects: null,
@@ -310,8 +411,16 @@ export class LeadSenseAdapter {
         activityByKind7d,
         conversionRatePercent: raw.conversionRatePercent as number | null,
         readOnlyAggregate: true,
-        checkedAt: typeof raw.asOf === 'string' ? raw.asOf : checkedAt,
+        cached: false,
+        stale: false,
+        cachedAt: asOf,
+        lastError: null,
+        checkedAt: asOf,
       };
+      if (cacheKey) {
+        LEADSENSE_SUMMARY_CACHE.set(cacheKey, { snapshot: liveSnapshot, cachedAt: asOf });
+      }
+      return liveSnapshot;
     } catch (err) {
       return failSnapshot(
         err instanceof Error ? err.message : 'Unable to reach LeadSense summary endpoint.'

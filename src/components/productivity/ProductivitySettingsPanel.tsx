@@ -411,7 +411,7 @@ export function ProductivitySettingsPanel({
           <Input
             value={ruleApps}
             onChange={(e) => setRuleApps(e.target.value)}
-            placeholder="Apps (e.g. code, premiere)"
+            placeholder="Apps (e.g. code, antigravity, windowsterminal, chrome)"
             className="sm:col-span-3"
           />
           <Input

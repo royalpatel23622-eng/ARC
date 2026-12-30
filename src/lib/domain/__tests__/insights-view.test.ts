@@ -7,7 +7,7 @@ import {
   describeCaptureBadge,
   resolveEffectiveAgentStatus,
 } from '@/components/productivity/ActivityDiagnosticsPanel';
-import { formatInsightMinutes, groupInsightApps, insightAppLabel } from '../insights-view';
+import { formatInsightMinutes, formatSharePercent, groupInsightApps, insightAppLabel } from '../insights-view';
 
 function mkEntry(overrides: Partial<TimelineEntry>): TimelineEntry {
   return {
@@ -56,6 +56,16 @@ describe('insight display helpers', () => {
     ]);
     expect(insightAppLabel('ARC Focus Timer')).toBe('ARC Focus Timer');
     expect(insightAppLabel('Arc')).toBe('Arc');
+  });
+
+  it('formats nonzero project shares below 1% as <1% and distinguishes missing base from zero', () => {
+    expect(formatSharePercent(6, 0)).toBe('—');
+    expect(formatSharePercent(undefined, 100)).toBe('—');
+    expect(formatSharePercent(0, 100)).toBe('0%');
+    expect(formatSharePercent(6, 2278)).toBe('<1%');
+    expect(formatSharePercent(15, 2278)).toBe('<1%');
+    expect(formatSharePercent(27, 2278)).toBe('1%');
+    expect(formatSharePercent(1671, 2278)).toBe('73%');
   });
 });
 

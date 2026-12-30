@@ -1,3 +1,4 @@
+import { managerBrief } from './manager';
 import type { ArcCompanionState } from '@/components/brand/ArcCompanion';
 import type { BriefingReport } from '@/lib/types';
 
@@ -663,6 +664,12 @@ export function buildCreativeBriefingView(
     morningVerdict
   );
 
+  const brief = managerBrief(report);
+  if (chapters[0] && brief.review) {
+    const salutation = choice === 'auto' ? (report.report_type==='morning'?'Good morning.':'Good evening.') : greeting;
+    chapters[0].text = [salutation, brief.conclusion, brief.review.previous, persona==='flash' ? '' : brief.review.projects.slice(0,2).map(p=>p.name+'. '+p.next).join(' ')].filter(Boolean).join(' ');
+    chapters[0].label = 'My recommendation';
+  }
   const defaultMood: ArcCompanionState =
     morningVerdict?.status === 'nailed' || persona === 'victory'
       ? 'excited'

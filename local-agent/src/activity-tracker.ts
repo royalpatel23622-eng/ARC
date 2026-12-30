@@ -249,7 +249,7 @@ while ($true) {
 export function classifyLocalAppCategory(appName: string, label: string): string {
   const app = normalizeApp(appName);
   const hay = `${app} ${label}`.toLowerCase();
-  if (/(^|\b)(code|vscode|cursor|windsurf|webstorm|intellij|pycharm|rider|goland|neovim|nvim|vim|zed|terminal|windowsterminal|powershell|pwsh|cmd|wt|git|postman|docker|pgadmin|dbeaver)(\b|$)/.test(app)) {
+  if (/(^|\b)(code|vscode|antigravity|cursor|windsurf|webstorm|intellij|pycharm|rider|goland|neovim|nvim|vim|zed|terminal|windowsterminal|powershell|pwsh|cmd|wt|git|postman|docker|pgadmin|dbeaver)(\b|$)/.test(app)) {
     return 'coding';
   }
   if (/(premiere|after effects|davinci|resolve|capcut|audacity|obs|photoshop|figma|blender|canva)/.test(app)) {
@@ -271,7 +271,7 @@ export function classifyLocalAppCategory(appName: string, label: string): string
 
 function isWorkspaceEditorApp(appName: string): boolean {
   const app = normalizeApp(appName);
-  return /(^|\b)(code|vscode|cursor|windsurf|webstorm|intellij|pycharm|rider|goland|zed|premiere|adobe premiere pro|after effects|davinci|resolve)(\b|$)/.test(
+  return /(^|\b)(code|vscode|antigravity|cursor|windsurf|webstorm|intellij|pycharm|rider|goland|zed|premiere|adobe premiere pro|after effects|davinci|resolve)(\b|$)/.test(
     app
   );
 }
@@ -361,10 +361,10 @@ export function extractSafeRepoHint(
       return workspace;
     }
   }
-  // Single-folder VS Code window: "WorkspaceName - Visual Studio Code"
-  if (parts.length === 2 && /visual studio code|cursor|windsurf/i.test(parts[1])) {
+  // Single-folder editor window: "WorkspaceName - Visual Studio Code" / "ARC - Antigravity"
+  if (parts.length === 2 && /visual studio code|cursor|windsurf|antigravity/i.test(parts[1])) {
     const workspace = parts[0];
-    if (workspace && !/^(welcome|settings|extensions|getting started|visual studio code)$/i.test(workspace)) {
+    if (workspace && !/^(welcome|settings|extensions|getting started|visual studio code|antigravity|untitled|new tab)$/i.test(workspace)) {
       return workspace.slice(0, 60);
     }
   }

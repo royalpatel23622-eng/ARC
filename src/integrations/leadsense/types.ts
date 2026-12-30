@@ -55,6 +55,10 @@ export interface LeadSensePipelineSnapshot {
   activityByKind7d?: Record<string, number> | null;
   conversionRatePercent?: number | null;
   readOnlyAggregate?: boolean;
+  cached?: boolean;
+  stale?: boolean;
+  cachedAt?: string;
+  lastError?: string | null;
   checkedAt: string;
 }
 
