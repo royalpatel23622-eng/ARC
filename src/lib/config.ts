@@ -350,6 +350,10 @@ export function isCronSecretConfigured(): boolean {
   return getCronSecret().length >= 24;
 }
 
+export function getEssentialCronSecret(): string {
+  return process.env.ARC_ESSENTIAL_CRON_SECRET?.trim() || '';
+}
+
 /**
  * Distinguishes remote cloud deployments (Vercel or explicit ARC_AGENT_MODE=cloud)
  * from local desktop sessions where 127.0.0.1:47821 loopback is reachable.

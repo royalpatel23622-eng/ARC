@@ -6,6 +6,9 @@ import { sanitizePostLoginRedirect } from '@/lib/auth/redirect';
 
 const PUBLIC_PATHS = [
   '/login',
+  '/essential',
+  '/essential.webmanifest',
+  '/api/essential', // Dedicated customer session checked inside this handler.
   '/manifest.webmanifest',
   '/sw.js',
   '/favicon.ico',
